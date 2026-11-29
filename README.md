@@ -33,7 +33,7 @@ Integra OBC contains no licensing of any kind: no licence keys, dongles, activat
 | OBC Editor | ✅ | 🟡 port in progress | planned |
 | OBC Renderer | ✅ | 🟡 port in progress | planned |
 | OBC Database | ✅ | ✅ | planned |
-| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04) | installer | – |
+| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04), AppImage (Ubuntu 24.04 and newer, other distributions) | installer | – |
 
 All builds are 64-bit (x86-64). The renderer needs a Vulkan driver or OpenGL 3.3.
 
@@ -43,6 +43,10 @@ Packages are attached to the [releases](https://github.com/mattu77/integra-obc/r
 `integra-obc`, holds the editor, the renderer, the database and the plugins; `integra-obc-sdk` is the optional
 plugin SDK. After installing, start **OBC Database** from the menu (it offers to create a database on a new
 machine), then **OBC Editor**.
+
+The AppImage holds all four programs with Qt and FFmpeg bundled. Make it executable and run it for the editor;
+name another program first for the rest, for example `./IntegraOBC-<version>-x86_64.AppImage obc-db serve` or
+`… obc-renderer`. It installs no menu entries and no service.
 
 ## Build
 
