@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# packaging/build-appimage.sh <git-ref> <out-dir>: builds IntegraOBC-<version>-x86_64.AppImage from
-# `git archive` in an Ubuntu 24.04 container (glibc 2.39: the image runs there and on anything newer).
+# packaging/build-bundle.sh <git-ref> <out-dir>: builds the packages that carry their own Qt, from
+# `git archive` in an Ubuntu 24.04 container (its Qt 6.4 is older than OBC needs):
+#   IntegraOBC-<version>-x86_64.AppImage         runs on Ubuntu 24.04 (glibc 2.39) and anything newer
+#   integra-obc_<version>-1ubuntu24.04_amd64.deb the same files under /opt/integra-obc, with the menu
+#                                                entries, the programs in /usr/bin and the renderer's unit
 #
 # Bundled: Qt (the official binaries, fetched with aqtinstall), FFmpeg and what they need. Left to the
 # host: glibc, libstdc++, OpenGL / Vulkan / DRM, X11 and Wayland client libraries, fontconfig, freetype.
 # Fetched from the network besides the distribution's packages: aqtinstall (PyPI), Qt (download.qt.io),
-# the AppImage type-2 runtime (github.com/AppImage/type2-runtime); their checksums go to <out>/appimage-inputs.txt.
+# the AppImage type-2 runtime (github.com/AppImage/type2-runtime); their checksums go to <out>/bundle-inputs.txt.
 #
 # One image holds the four programs. It starts OBC Editor; another program is named first:
 #     IntegraOBC.AppImage                      the editor
@@ -16,12 +19,12 @@ ref=$1; out=$2
 # OBC_SRC_REPO: another repository to take <git-ref> from (default: the one this script is in).
 root=${OBC_SRC_REPO:-$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)}
 mkdir -p "$out"; out=$(cd "$out" && pwd)
-work=$(mktemp -d "${TMPDIR:-$HOME/.cache}/obc-appimage.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-$HOME/.cache}/obc-bundle.XXXXXX")
 trap 'podman unshare rm -rf "$work"' EXIT
 git -C "$root" archive --format=tar "$ref" | tar -xf - -C "$work"
 QT=${OBC_APPIMAGE_QT:-6.10.1}
 
-cat > "$work/appimage-inner.sh" <<'INNER'
+cat > "$work/bundle-inner.sh" <<'INNER'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -47,7 +50,6 @@ A=/AppDir
 for c in obc-renderer obc-editor obc-db plugins; do
     DESTDIR=$A cmake --install /b --component "$c" --strip >/dev/null
 done
-rm -rf "$A/usr/share/obc/systemd"
 
 # Qt's plugins the programs load at run time.
 mkdir -p "$A/usr/plugins" "$A/usr/lib"
@@ -55,6 +57,8 @@ for d in platforms xcbglintegrations wayland-shell-integration wayland-graphics-
          platforminputcontexts imageformats iconengines tls networkinformation egldeviceintegrations; do
     if [ -d "$QTDIR/plugins/$d" ]; then cp -a "$QTDIR/plugins/$d" "$A/usr/plugins/"; fi
 done
+# OBC Database keeps its data in SQLite (the other SQL drivers need client libraries nobody has).
+mkdir -p "$A/usr/plugins/sqldrivers" && cp "$QTDIR/plugins/sqldrivers/libqsqlite.so" "$A/usr/plugins/sqldrivers/"
 rm -f "$A"/usr/plugins/*/*.debug
 printf '[Paths]\nPrefix = ..\nPlugins = plugins\n' > "$A/usr/bin/qt.conf"
 
@@ -66,7 +70,8 @@ bundle() { # copies the non-host libraries of the ELF files given, until nothing
         f=${queue[0]}; queue=("${queue[@]:1}")
         while read -r lib; do
             name=$(basename "$lib")
-            if [[ $name =~ $host ]] || [ -e "$A/usr/lib/$name" ]; then continue; fi
+            if [[ $name =~ $host ]]; then echo "$name" >> /host-libs.txt; continue; fi
+            if [ -e "$A/usr/lib/$name" ]; then continue; fi
             cp -L "$lib" "$A/usr/lib/$name"
             queue+=("$A/usr/lib/$name")
         done < <(LD_LIBRARY_PATH="$QTDIR/lib" ldd "$f" 2>/dev/null | awk '$3 ~ /^\// { print $3 }')
@@ -83,6 +88,34 @@ find "$A/usr/libexec" -type f -exec sh -c 'file -b "$1" | grep -q "^ELF" && patc
 for f in "$A"/usr/lib/*.so*; do patchelf --set-rpath '$ORIGIN' "$f"; done
 for f in "$A"/usr/plugins/*/*.so; do patchelf --set-rpath '$ORIGIN/../../lib' "$f"; done
 
+# --- the .deb: the bundle under /opt/integra-obc -------------------------------------------------
+D=/deb
+mkdir -p "$D/opt/integra-obc" "$D/usr/bin" "$D/DEBIAN"
+cp -a "$A/usr/bin" "$A/usr/lib" "$A/usr/plugins" "$D/opt/integra-obc/"
+if [ -d "$A/usr/libexec" ]; then cp -a "$A/usr/libexec" "$D/opt/integra-obc/"; fi
+cp -a "$A/usr/share" "$D/usr/share"
+for p in obc-editor obc-renderer obc-db obc-db-tray; do ln -s "/opt/integra-obc/bin/$p" "$D/usr/bin/$p"; done
+# The host libraries the bundle uses, as the packages that own them here.
+depends=$(sort -u /host-libs.txt | while read -r n; do dpkg -S "*/$n" 2>/dev/null | head -1 | cut -d: -f1; done | sort -u | paste -sd, | sed 's/,/, /g')
+cat > "$D/DEBIAN/control" <<CONTROL
+Package: integra-obc
+Version: $version-1
+Architecture: amd64
+Maintainer: INTEGRA Mateusz Ryczko <noreply@integra.fun>
+Installed-Size: $(du -sk "$D" | cut -f1)
+Depends: $depends
+Section: video
+Priority: optional
+Homepage: https://github.com/mattu77/integra-obc
+Description: OBC Editor, OBC Renderer and OBC Database
+ Scene editor, renderer and asset database for broadcast graphics.
+ This package carries its own Qt and FFmpeg under /opt/integra-obc.
+CONTROL
+dpkg-deb --root-owner-group --build "$D" "/out/integra-obc_$version-1ubuntu24.04_amd64.deb" >/dev/null
+echo "Depends: $depends" > /out/bundle-deb-depends.txt
+
+# --- the AppImage ------------------------------------------------------------------------------
+rm -rf "$A/usr/share/obc/systemd"
 cat > "$A/AppRun" <<'RUN'
 #!/bin/sh
 # Starts one of the programs: by the name the image was called with, by the first argument, else the editor.
@@ -114,10 +147,10 @@ chmod +x "/out/$name"
     echo "runtime-x86_64 sha256 $(sha256sum /runtime | cut -d' ' -f1)"
     echo "bundled libraries: $(ls "$A/usr/lib" | grep -c '\.so')"
     du -sh "$A" | sed 's/\t.*/ AppDir/'
-} > /out/appimage-inputs.txt
-ls "$A/usr/lib" | grep '\.so' > /out/appimage-libs.txt
-echo "built /out/$name"
+} > /out/bundle-inputs.txt
+ls "$A/usr/lib" | grep '\.so' > /out/bundle-libs.txt
+echo "built /out/$name and the .deb"
 INNER
 
 podman run --rm --network=host --security-opt label=disable -e QT="$QT" -e JOBS="${JOBS:-12}" \
-    -v "$work:/src" -v "$out:/out" docker.io/library/ubuntu:24.04 bash /src/appimage-inner.sh
+    -v "$work:/src" -v "$out:/out" docker.io/library/ubuntu:24.04 bash /src/bundle-inner.sh
