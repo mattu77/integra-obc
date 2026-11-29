@@ -59,7 +59,7 @@ rm -f "$A"/usr/plugins/*/*.debug
 printf '[Paths]\nPrefix = ..\nPlugins = plugins\n' > "$A/usr/bin/qt.conf"
 
 # Libraries left to the host (the AppImage project's exclude list, shortened to what appears here).
-host='^(ld-linux|libc|libm|libdl|libpthread|librt|libutil|libresolv|libnss_[a-z]+|libanl|libBrokenLocale|libstdc\+\+|libgcc_s|libGL|libEGL|libGLX|libGLdispatch|libOpenGL|libGLESv2|libvulkan|libdrm|libgbm|libX11|libX11-xcb|libxcb|libxcb-dri[23]|libXext|libXau|libXdmcp|libwayland-(client|cursor|egl|server)|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libuuid|libasound|libjack|libpipewire-[0-9.]+|libcom_err|libgpg-error|libp11-kit|libICE|libSM|libusb-1\.0|libfribidi|libgmp)\.so'
+host='^(ld-linux|libc|libm|libdl|libpthread|librt|libutil|libresolv|libnss_[a-z]+|libanl|libBrokenLocale|libstdc\+\+|libgcc_s|libGL|libEGL|libGLX|libGLdispatch|libOpenGL|libGLESv2|libvulkan|libdrm|libgbm|libX11|libX11-xcb|libxcb|libxcb-dri[23]|libXext|libXau|libXdmcp|libwayland-(client|cursor|egl|server)|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libuuid|libasound|libpipewire-[0-9.]+|libcom_err|libgpg-error|libp11-kit|libICE|libSM|libgmp)\.so'
 bundle() { # copies the non-host libraries of the ELF files given, until nothing new comes
     local queue=("$@") f lib name
     while [ ${#queue[@]} -gt 0 ]; do
