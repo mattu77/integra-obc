@@ -53,8 +53,9 @@ them, and the tests that replay recorded vectors are built only where they are p
 A scene saved by OBC starts from a template of an empty scene, and the plugin list comes from
 a catalogue. This repository has OBC's own: templates built by `src/native/OwnTemplates.cpp`
 from the fields OBC understands, a catalogue made from OBC's own plugin modules, and a
-generated sky as the default environment. Scenes saved from OBC's own templates have not
-been load-tested in Viz.
+generated sky as the default environment. Small V3 and V4 scenes saved from OBC's own
+templates (geometry, materials, text, alpha, key) were loaded in Viz Engine 5.3, read back
+with the same values and saved again by it; rendering there and larger scenes are untested.
 
 A build can use data recorded from a licensed engine instead (the `OBC_ENGINE_DATA` CMake
 option, on when `resources/native/tpl_v4.vdb` exists). That data is not part of this
