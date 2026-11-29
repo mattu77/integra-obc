@@ -47,6 +47,8 @@ void dropChannels(Runtime &rt, Container &k, const QString &owner);
 void cacheItem(Runtime &rt, const codec::AssetItem &it);
 // An icon unit stream with its JPEG replaced by `image` (CmdArchive.cpp).
 QByteArray iconStreamWith(const QByteArray &stream, const QImage &image);
+// A TransparentIcon unit stream with its pixels replaced by `image` (RGBA, scaled to the unit's size).
+QByteArray transparentIconStreamWith(const QByteArray &stream, const QImage &image);
 // The classic material slot with the default material (CmdSlots.cpp).
 bool installClassicMaterial(Runtime &rt, Container &k);
 // The value (0410) of container slot `key` for writing (CmdSlots.cpp). A saved

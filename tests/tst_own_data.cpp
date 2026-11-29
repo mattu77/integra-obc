@@ -10,8 +10,10 @@
 #include "native/Runtime.h"
 #include "native/SceneMirror.h"
 #include "native/Templates.h"
+#include "native/Thumbnails.h"
 #include "native/ViewFeed.h"
 
+#include "codec/AssetData.h"
 #include "codec/AssetPackage.h"
 #include "codec/ElementStream.h"
 #include "codec/VdbFile.h"
@@ -465,6 +467,57 @@ private slots:
 
     void sceneV4() { roundTrip(true); }
     void sceneV3() { roundTrip(false); }
+
+    // A save draws the scene's icons with the host's renderer: IconLarge the frame, Icon and
+    // IconSmall the frame between grey bars, TransparentIcon the frame with its key.
+    void sceneIcons()
+    {
+        Fixture fx;
+        QSize asked;
+        fx.in.setSceneFrameRenderer([&asked](Scene &, QSize size) {
+            asked = size;
+            QImage frame(size, QImage::Format_RGBA8888);
+            frame.fill(QColor(200, 40, 40, 255));
+            for (int y = 0; y < size.height(); ++y)
+                for (int x = 0; x < size.width() / 2; ++x)
+                    frame.setPixelColor(x, y, QColor(0, 0, 0, 0)); // the left half is clear
+            return frame;
+        });
+        const QString s = fx.newScene();
+        const QString uuid = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_icons\"").arg(s, kFolder));
+        QCOMPARE(asked, QSize(640, 360));
+        bool okId = false;
+        const auto *file = fx.store->file(codec::AssetId::parse(uuid, &okId));
+        QVERIFY(okId && file);
+        const auto large = thumbs::storedIcon(file->item, QByteArrayLiteral("IconLarge"));
+        QVERIFY(large);
+        QCOMPARE(large->size(), QSize(640, 360));
+        QVERIFY(qRed(large->pixel(480, 180)) > 170 && qGreen(large->pixel(480, 180)) < 80);
+        QVERIFY(qRed(large->pixel(100, 180)) < 30);
+        const auto icon = thumbs::storedIcon(file->item, QByteArrayLiteral("Icon"));
+        QVERIFY(icon);
+        QCOMPARE(icon->size(), QSize(153, 115));
+        QVERIFY(qRed(icon->pixel(76, 3)) > 180 && qBlue(icon->pixel(76, 3)) > 190);     // the bar above the picture
+        QVERIFY(qRed(icon->pixel(120, 57)) > 170 && qBlue(icon->pixel(120, 57)) < 80); // the picture
+        const auto small = thumbs::storedIcon(file->item, QByteArrayLiteral("IconSmall"));
+        QVERIFY(small);
+        QCOMPARE(small->size(), QSize(64, 64));
+        const codec::AssetUnit *t = file->item.unit("TransparentIcon");
+        QVERIFY(t);
+        const codec::ParseResult pr = codec::ElementStream::parse(t->decoded().raw);
+        QVERIFY(pr.ok);
+        const auto transparent = codec::TransparentIcon::decode(pr.root);
+        QVERIFY(transparent && transparent->pixels.size() == 640 * 360 * 4);
+        const auto px = [&](int x, int y) { return reinterpret_cast<const uchar *>(transparent->pixels.constData()) + (y * 640 + x) * 4; };
+        QCOMPARE(int(px(100, 180)[3]), 0);
+        QCOMPARE(int(px(480, 180)[0]), 200);
+        QCOMPARE(int(px(480, 180)[3]), 255);
+        // Without a renderer the stored icons stay as they are.
+        fx.in.setSceneFrameRenderer({});
+        const QString again = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_icons2\"").arg(s, kFolder));
+        const auto *file2 = fx.store->file(codec::AssetId::parse(again, &okId));
+        QVERIFY(okId && file2 && file2->item.unit("IconLarge"));
+    }
 
     // The cameras and lights of a new scene: cameras 2, 3 and 4 beside the default one and
     // panned towards the origin, the eight lights on the corners of a box, pointing at it.

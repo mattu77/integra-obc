@@ -235,9 +235,10 @@ QByteArray withTransparentIcon(const QByteArray &stream, const QImage &image)
     codec::ParseResult pr = codec::ElementStream::parse(stream);
     if (!pr.ok)
         return stream;
-    for (codec::Element &top : pr.root.children) {
-        codec::Element *dims = top.child(0x20D2);
-        codec::Element *holder = top.child(0x20D1);
+    // V§5.4: the size 20D2 and the pixels 20D1 are children of the stream's root.
+    for (codec::Element *top : {&pr.root}) {
+        codec::Element *dims = top->child(0x20D2);
+        codec::Element *holder = top->child(0x20D1);
         codec::Element *blob = holder ? holder->child(codec::Element::BlobId) : nullptr;
         if (!dims || !blob || dims->payloadSize() != 8)
             continue;
@@ -247,7 +248,7 @@ QByteArray withTransparentIcon(const QByteArray &stream, const QImage &image)
         QByteArray px;
         for (int y = 0; y < t.height(); ++y)
             px.append(reinterpret_cast<const char *>(t.constScanLine(y)), t.width() * 4);
-        blob->blob = px; // channel order and row order not verified (C-V4) [I]
+        blob->blob = px; // RGBA, rows top-down (as the engine's saves decode)
     }
     return codec::ElementStream::serialize(pr.root);
 }
@@ -294,6 +295,11 @@ std::optional<codec::AssetItem> imageItem(const codec::AssetItem &tpl, const QIm
 QByteArray iconStreamWith(const QByteArray &stream, const QImage &image)
 {
     return withIcon(stream, image);
+}
+
+QByteArray transparentIconStreamWith(const QByteArray &stream, const QImage &image)
+{
+    return withTransparentIcon(stream, image);
 }
 
 // --- NC§21 ---------------------------------------------------------------------------

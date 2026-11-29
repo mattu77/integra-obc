@@ -105,7 +105,9 @@ void PreviewRenderer::run()
         QImage img = render(r, &error);
         ++m_rendered;
         --m_pending;
-        if (r.done && r.context) {
+        if (r.done && !r.context) {
+            r.done(img, error); // the requester waits for it (a scene save's icons)
+        } else if (r.done) {
             QPointer<QObject> ctx = r.context;
             QMetaObject::invokeMethod(r.context, [ctx, done = r.done, img, error] {
                 if (ctx)

@@ -43,7 +43,7 @@ struct PreviewRequest {
     QSize outputSize;            // the PREVIEW_SIZE box (empty: renderSize)
     int samples = -1;            // program.msaa
     // Called on `context`'s thread with the image (RGBA8888 premultiplied,
-    // top-down) or an error.
+    // top-down) or an error; without a context, on the preview thread.
     std::function<void(QImage image, QString error)> done;
     QObject *context = nullptr;
 };

@@ -6,6 +6,7 @@
 #include "Model.h"
 #include "ScriptBridge.h"
 #include "Stage.h"
+#include "Thumbnails.h"
 
 #include "codec/VdbFile.h"
 
@@ -230,6 +231,38 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
     return item;
 }
 
+// The icons of a saved scene, drawn from the scene as it is now (the engine does the same
+// at every save): IconLarge the frame over black, Icon and IconSmall that picture fitted
+// into the unit's size between bars of (206, 209, 216), TransparentIcon the frame with its
+// key. Without a renderer (or a frame) the stored icons stay.
+static void drawSceneIcons(Commands &cmd, Scene &s, codec::AssetItem &item)
+{
+    const Interpreter::SceneFrameRenderer &render = cmd.interp().sceneFrameRenderer();
+    if (!render)
+        return;
+    const QImage frame = render(s, QSize(640, 360));
+    if (frame.isNull())
+        return;
+    // Premultiplied colour is the frame over black.
+    const QImage large = frame.convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888).convertToFormat(QImage::Format_RGB888);
+    for (const char *unit : {"IconSmall", "Icon", "IconLarge"}) {
+        codec::AssetUnit *u = item.unit(unit);
+        if (!u)
+            continue;
+        QImage picture = large;
+        if (qstrcmp(unit, "IconLarge") != 0) {
+            // The unit's parameter names its size ("s=153*115").
+            const QByteArray size = u->attributes.value(1);
+            const QList<QByteArray> wh = size.mid(2).split('*');
+            const int w = size.startsWith("s=") && wh.size() == 2 ? wh[0].toInt() : 64, h = wh.size() == 2 ? wh[1].toInt() : 64;
+            picture = thumbs::letterbox(large, w > 0 ? w : 64, h > 0 ? h : 64, qRgb(206, 209, 216));
+        }
+        item.setUnitStream(unit, iconStreamWith(u->decoded().raw, picture));
+    }
+    if (codec::AssetUnit *u = item.unit("TransparentIcon"))
+        item.setUnitStream("TransparentIcon", transparentIconStreamWith(u->decoded().raw, frame));
+}
+
 static void savedBroadcasts(Commands &cmd, Scene &s, bool saveAs)
 {
     // V:07, V:10: SCRIPT REFRESH (Save As), ANIMATOR SET_TIME (a stage),
@@ -289,7 +322,8 @@ Reply saveAs(Commands &cmd, ParsedCommand &c, Interpreter::Outcome *)
         return fail(QStringLiteral("could not create object"));
     QStringList notSaved;
     cmd.interp().scripts().host().sceneSaving(s->handle, false); // VS-SC33: OnScenePreSave
-    const codec::AssetItem item = buildItem(cmd, *s, &notSaved);
+    codec::AssetItem item = buildItem(cmd, *s, &notSaved);
+    drawSceneIcons(cmd, *s, item);
     Interpreter *in = &cmd.interp();
     ClientContext *client = &cmd.client();
     const Handle sh = s->handle;
@@ -330,7 +364,8 @@ Reply save(Commands &cmd, ParsedCommand &c, Interpreter::Outcome *)
     const codec::AssetId id = codec::AssetId::parse(s->uuid, &okId);
     QStringList notSaved;
     cmd.interp().scripts().host().sceneSaving(s->handle, false);
-    const codec::AssetItem item = buildItem(cmd, *s, &notSaved);
+    codec::AssetItem item = buildItem(cmd, *s, &notSaved);
+    drawSceneIcons(cmd, *s, item);
     Interpreter *in = &cmd.interp();
     ClientContext *client = &cmd.client();
     const Handle sh = s->handle;

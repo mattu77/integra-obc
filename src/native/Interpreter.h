@@ -7,6 +7,7 @@
 #include "Runtime.h"
 
 #include <QHash>
+#include <QImage>
 #include <QLoggingCategory>
 #include <QObject>
 #include <QString>
@@ -96,6 +97,12 @@ public:
     void closeView(int number);
     void setAssetStore(std::shared_ptr<AssetStore> store);
     AssetStore *assetStore() const { return m_store.get(); }
+    // Renders a frame of a scene as it is now at `size` (RGBA8888 premultiplied, the key in
+    // alpha), waiting for it; null when it cannot. Set by the host that has a renderer: a
+    // scene save draws the scene's icons with it, as the engine does. Unset: the icons stay.
+    using SceneFrameRenderer = std::function<QImage(Scene &scene, QSize size)>;
+    void setSceneFrameRenderer(SceneFrameRenderer renderer) { m_sceneFrame = std::move(renderer); }
+    const SceneFrameRenderer &sceneFrameRenderer() const { return m_sceneFrame; }
     // The Live channel sources' keys (LiveInputControl.h); null: not available.
     void setLiveInputControl(std::shared_ptr<LiveInputControl> control) { m_liveInputs = std::move(control); }
     LiveInputControl *liveInputControl() const { return m_liveInputs.get(); }
@@ -122,6 +129,7 @@ private:
     friend class Commands;
     std::unique_ptr<Runtime> m_rt;
     std::shared_ptr<AssetStore> m_store;
+    SceneFrameRenderer m_sceneFrame;
     std::shared_ptr<LiveInputControl> m_liveInputs;
     std::shared_ptr<ClipPlayerControl> m_clipPlayers;
     std::unordered_map<int, std::unique_ptr<NativeViewHost>> m_hosts;

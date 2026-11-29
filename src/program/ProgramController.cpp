@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <cmath>
 
 namespace obc::program {
@@ -188,6 +189,29 @@ ProgramController::ProgramController(native::Interpreter &interpreter, ProgramCh
         m_settings.versionReply = QStringLiteral("5.3.0.0 OBC " OBC_APP_VERSION);
     native::Runtime &rt = m_in.runtime();
     applyFormat();
+    // A scene save draws the scene's icons on the preview renderer and waits for them here,
+    // on the interpreter's thread (the preview thread reads only the snapshot it is given).
+    m_in.setSceneFrameRenderer([this](native::Scene &scene, QSize size) -> QImage {
+        PreviewRequest r;
+        r.layers = {previewLayer(scene.handle, {})};
+        r.renderSize = m_channel.format().size;
+        r.outputSize = size;
+        r.samples = m_channel.settings().samples;
+        auto promise = std::make_shared<std::promise<QImage>>();
+        std::future<QImage> result = promise->get_future();
+        r.done = [promise](QImage image, QString error) {
+            if (image.isNull())
+                qCWarning(lcController).noquote() << "scene icon not drawn:" << error;
+            promise->set_value(image);
+        };
+        if (!previewRenderer()->submit(std::move(r)))
+            return {};
+        if (result.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+            qCWarning(lcController) << "scene icon not drawn: the preview renderer did not answer";
+            return {};
+        }
+        return result.get();
+    });
     // The main layer's view first: the interpreter's MAIN_SCENE (scripts) is the first view.
     for (LayerId l : {LayerId::Main, LayerId::Back, LayerId::Front}) {
         native::Runtime::View &v = rt.ensureView(viewNumber(l));
@@ -231,6 +255,7 @@ ProgramController::ProgramController(native::Interpreter &interpreter, ProgramCh
 ProgramController::~ProgramController()
 {
     m_channel.setTickHandler({});
+    m_in.setSceneFrameRenderer({});
     if (m_preview)
         m_preview->stop();
 }
