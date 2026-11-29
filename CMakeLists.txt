@@ -17,7 +17,7 @@ endif()
 option(OBC_BUILD_TESTS "Build unit tests" ON)
 option(OBC_BUILD_TOOLS "Build obcctl / obchost tools" ON)
 # Engine-recorded data (scene templates, the plugin catalogue, the default environment):
-# kept outside the public tree. Without it the programs use OBC's own data (README, "Engine data").
+# kept outside the public tree. Without it the programs use OBC's own data (docs/provenance.md, "Engine data").
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/native/tpl_v4.vdb")
     set(_obc_engine_data_default ON)
 else()
