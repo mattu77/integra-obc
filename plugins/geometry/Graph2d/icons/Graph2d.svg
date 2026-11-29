@@ -1,0 +1,4 @@
+<!-- Graph2d: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M8 8 V56 H56"/><path d="M12 48 L24 36 L34 42 L52 20"/></g>
+</svg>

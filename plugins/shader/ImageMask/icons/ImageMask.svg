@@ -1,0 +1,6 @@
+<!-- ImageMask: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="8" y="12" width="48" height="40" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M12 46 L26 30 L36 40 L44 32 L52 46 Z" fill="currentColor"/>
+  <circle cx="44" cy="22" r="4" fill="currentColor"/>
+</svg>

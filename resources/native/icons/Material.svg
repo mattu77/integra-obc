@@ -1,0 +1,4 @@
+<!-- Classic (V3) material: an icon drawn for OBC -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><circle cx="32" cy="32" r="22"/></g><path d="M54 32 A22 22 0 0 1 16 47 A28 28 0 0 0 46 15 A22 22 0 0 1 54 32 Z" fill="currentColor" fill-opacity="0.45"/>
+</svg>

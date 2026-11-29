@@ -1,0 +1,5 @@
+<!-- 2DPatch: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M10 12 C24 4 40 20 54 10 C58 24 50 40 56 54 C40 60 24 48 8 54 C6 40 14 26 10 12 Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M10 33 C24 26 40 40 55 32 M32 8 C28 24 36 40 32 57" fill="none" stroke="currentColor" stroke-width="2"/>
+</svg>

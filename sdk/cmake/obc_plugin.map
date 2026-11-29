@@ -1,0 +1,9 @@
+/* OBC plugin modules export exactly the three entry points (SKB§2.2). */
+{
+    global:
+        obc_plugin_abi;
+        obc_plugin_init;
+        obc_plugin_exit;
+    local:
+        *;
+};

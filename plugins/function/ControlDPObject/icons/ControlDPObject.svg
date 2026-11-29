@@ -1,0 +1,4 @@
+<!-- ControlDPObject: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M12 14 H36 V38 H12 Z M28 26 H52 V50 H28 Z"/></g>
+</svg>

@@ -1,0 +1,4 @@
+<!-- Temo: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M8 8 H56 V56 H8 Z M24 8 V56 M40 8 V56 M8 24 H56 M8 40 H56"/><rect x="24" y="24" width="16" height="16" fill="currentColor"/></g>
+</svg>

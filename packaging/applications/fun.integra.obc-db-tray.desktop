@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OBC Database
+Comment=Asset database server: status and start/stop in the tray, web interface
+Exec=obc-db-tray --show
+Icon=fun.integra.obc-db-tray
+Terminal=false
+Categories=AudioVideo;Video;Database;
+StartupNotify=false

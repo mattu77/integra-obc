@@ -1,0 +1,23 @@
+# A user unit per renderer instance (specs/output/outputs.md OO§6.3, specs/native/split/migration.md SM§5):
+#   systemctl --user enable --now obc-renderer@1
+# The instance number selects ~/.config/Integra/obc-renderer[-<n>].conf and the ports (SG§1).
+# Logging goes to the journal (SC§7: priority prefixes, no timestamps). The hub
+# password comes from a credential (never the command line): either
+# `hub.passwordFile` in the configuration or `--set hub.passwordFile=%d/gh`
+# with LoadCredential=gh:/path/to/secret below.
+[Unit]
+Description=OBC Renderer instance %i (on air)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=obc-renderer --mode onair --instance %i --no-console-stdin
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGTERM
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=2
+#LoadCredential=gh:%h/.config/Integra/gh-password
+
+[Install]
+WantedBy=default.target

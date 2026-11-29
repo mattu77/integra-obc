@@ -1,0 +1,530 @@
+// OBC's own data (the build without OBC_ENGINE_DATA): the templates a new
+// scene and new objects are made from (native/OwnTemplates.cpp) and the plugin
+// catalogue (native/OwnCatalog.cpp). Everything here is made by OBC itself:
+// the test reads no recorded scene, catalogue, vector or fixture.
+#include "native/AssetStore.h"
+#include "native/Catalog.h"
+#include "native/Commands.h"
+#include "native/Elements.h"
+#include "native/Interpreter.h"
+#include "native/Runtime.h"
+#include "native/SceneMirror.h"
+#include "native/Templates.h"
+#include "native/ViewFeed.h"
+
+#include "codec/AssetPackage.h"
+#include "codec/ElementStream.h"
+#include "codec/VdbFile.h"
+#include "render/Renderer.h"
+#include "render/SceneEvaluator.h"
+
+#include <QGuiApplication>
+#include <QImage>
+#include <QLoggingCategory>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace obc;
+using namespace obc::native;
+
+namespace {
+
+const QString kFolder = QStringLiteral("/own-data");
+
+struct Fixture {
+    std::shared_ptr<MemoryAssetStore> store = std::make_shared<MemoryAssetStore>();
+    Interpreter in;
+    ClientContext client;
+
+    Fixture()
+    {
+        store->addFolder(kFolder);
+        in.setAssetStore(store);
+    }
+    QString run(const QString &command)
+    {
+        const Reply r = in.run(command, client);
+        return r.wire(command);
+    }
+    QString newScene() { return run(QStringLiteral("SCENE NEW \"\" \"\"")).section(u'*', 1); }
+    QString create(const QString &scene, const QString &name)
+    {
+        const QString c = run(QStringLiteral("%1*TREE CREATE TOP").arg(scene));
+        run(QStringLiteral("%1*NAME SET %2").arg(c, name));
+        return c;
+    }
+    // The handle of the container named `name` in a scene's tree.
+    QString named(const QString &scene, const QString &name)
+    {
+        const QString tree = run(QStringLiteral("%1*TREE GET_EX 1 0 0 1").arg(scene));
+        const QString h = QRegularExpression(QStringLiteral("\\{[\\d/]+ (\\d+) %1 ").arg(QRegularExpression::escape(name))).match(tree).captured(1);
+        return h.isEmpty() ? QString() : u'#' + h;
+    }
+    // An image made here, stored as an image asset; its location for the commands.
+    QString addImage(const QString &name, QRgb color)
+    {
+        QImage picture(16, 16, QImage::Format_RGBA8888);
+        picture.fill(color);
+        auto item = importImageItem(in.runtime(), picture, name);
+        if (!item)
+            return {};
+        item->id = codec::AssetId::createRandom();
+        store->put(*item, kFolder);
+        return item->id.toEngineString(true);
+    }
+};
+
+void setDefaultEngine(const char *engine)
+{
+    QSettings(QStringLiteral("Integra"), QStringLiteral("OBC Editor"))
+        .setValue(QStringLiteral("native/config/SCENE_DEFAULTS/RENDERENGINE_VERSION"), QLatin1String(engine));
+}
+
+// One SET and the GET that must answer it.
+struct Probe {
+    QString location; // "<container name>*PROPERTY" or "*PROPERTY" for the scene
+    QString set, get;
+};
+
+bool isError(const QString &reply)
+{
+    return reply.startsWith(QLatin1String("ERROR"));
+}
+
+} // namespace
+
+class TestOwnData : public QObject
+{
+    Q_OBJECT
+
+    // Builds the content every scenario uses; returns the probes to read back.
+    QList<Probe> populate(Fixture &f, const QString &s, bool v4, QString *failure)
+    {
+        QList<Probe> probes;
+        auto must = [&](const QString &command) {
+            const QString r = f.run(command);
+            if (isError(r) && failure->isEmpty())
+                *failure = command + QStringLiteral(" -> ") + r;
+            return r;
+        };
+        auto probe = [&](const QString &container, const QString &property, const QString &set, const QString &get) {
+            const QString owner = container.isEmpty() ? s : f.named(s, container);
+            must(QStringLiteral("%1*%2 SET %3").arg(owner, property, set));
+            probes.append({container + u'*' + property, set, get});
+        };
+
+        // A rectangle with a transformation.
+        const QString rect = f.create(s, QStringLiteral("rect"));
+        must(rect + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+        probe(QStringLiteral("rect"), QStringLiteral("GEOM*width"), QStringLiteral("150"), QStringLiteral("150"));
+        probe(QStringLiteral("rect"), QStringLiteral("TRANSFORMATION*POSITION"), QStringLiteral("10 20 30"), QStringLiteral("10.000000 20.000000 30.000000"));
+        probe(QStringLiteral("rect"), QStringLiteral("TRANSFORMATION*ROTATION"), QStringLiteral("0 0 15"), QStringLiteral("0.000000 0.000000 15.000000"));
+        probe(QStringLiteral("rect"), QStringLiteral("TRANSFORMATION*SCALING"), QStringLiteral("2 2 1"), QStringLiteral("2.000000 2.000000 1.000000"));
+
+        // A text of the scene's engine.
+        const QString text = f.create(s, QStringLiteral("text"));
+        must(text + (v4 ? QStringLiteral("*GEOM SET BUILT_IN*GEOM*TEXT") : QStringLiteral("*GEOM SET BUILT_IN*GEOM*CLASSIC_TEXT")));
+        // A classic text answers with the line feed it stores after the string.
+        probe(QStringLiteral("text"), v4 ? QStringLiteral("GEOM*UTF8_TEXT") : QStringLiteral("GEOM*TEXT"), QStringLiteral("Own"),
+              v4 ? QStringLiteral("Own") : QStringLiteral("Own\n"));
+        probe(QStringLiteral("text"), QStringLiteral("TRANSFORMATION*POSITION"), QStringLiteral("-150 60 0"), QStringLiteral("-150.000000 60.000000 0.000000"));
+
+        // Another geometry plugin, with a function plugin, a classic material and an alpha.
+        const QString ball = f.create(s, QStringLiteral("ball"));
+        must(ball + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Sphere"));
+        must(ball + QStringLiteral("*FUNCTION SET BUILT_IN*FUNCTION*Coco"));
+        probe(QStringLiteral("ball"), QStringLiteral("FUNCTION*Coco*number"), QStringLiteral("7"), QStringLiteral("7"));
+        must(ball + QStringLiteral("*MATERIAL CREATE"));
+        probe(QStringLiteral("ball"), QStringLiteral("MATERIAL*DIFFUSE"), QStringLiteral("1 0 0"), QStringLiteral("1.000000 0.000000 0.000000 1.000000"));
+        probe(QStringLiteral("ball"), QStringLiteral("MATERIAL*SHININESS"), QStringLiteral("64"), QStringLiteral("64"));
+        must(ball + QStringLiteral("*ALPHA SET ALPHA*ALPHA"));
+        probe(QStringLiteral("ball"), QStringLiteral("ALPHA*ALPHA"), QStringLiteral("75"), QStringLiteral("75"));
+        probe(QStringLiteral("ball"), QStringLiteral("TRANSFORMATION*POSITION"), QStringLiteral("150 -60 0"), QStringLiteral("150.000000 -60.000000 0.000000"));
+
+        // A classic texture of an image made here.
+        const QString textured = f.create(s, QStringLiteral("textured"));
+        must(textured + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+        const QString image = f.addImage(QStringLiteral("own_green"), qRgba(0, 200, 0, 255));
+        if (image.isEmpty() && failure->isEmpty())
+            *failure = QStringLiteral("no image asset");
+        must(QStringLiteral("%1*IMAGE SET %2").arg(textured, image));
+        probe(QStringLiteral("textured"), QStringLiteral("TEXTURE*POSITION*X"), QStringLiteral("0.25"), QStringLiteral("0.25"));
+        probe(QStringLiteral("textured"), QStringLiteral("TRANSFORMATION*POSITION"), QStringLiteral("-150 -60 0"), QStringLiteral("-150.000000 -60.000000 0.000000"));
+
+        // The two lit material classes and a container light.
+        const QString phong = f.create(s, QStringLiteral("phong"));
+        must(phong + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Cube"));
+        must(phong + QStringLiteral("*MATERIAL_DEFINITION CREATE RenderSystemMaterialPhong"));
+        probe(QStringLiteral("phong"), QStringLiteral("MATERIAL_DEFINITION*DIFFUSE_COLOR"), QStringLiteral("0 0 1 1"), QStringLiteral("0.000000 0.000000 1.000000 1.000000"));
+        probe(QStringLiteral("phong"), QStringLiteral("MATERIAL_DEFINITION*SHININESS"), QStringLiteral("77"), QStringLiteral("77"));
+        const QString pbr = f.create(s, QStringLiteral("pbr"));
+        must(pbr + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Sphere"));
+        must(pbr + QStringLiteral("*MATERIAL_DEFINITION CREATE RenderSystemMaterialPBR"));
+        probe(QStringLiteral("pbr"), QStringLiteral("MATERIAL_DEFINITION*BASE_COLOR"), QStringLiteral("1 0.5 0 1"), QStringLiteral("1.000000 0.500000 0.000000 1.000000"));
+        probe(QStringLiteral("pbr"), QStringLiteral("MATERIAL_DEFINITION*ROUGHNESS_FACTOR"), QStringLiteral("0.5"), QStringLiteral("0.5"));
+        const QString lamp = f.create(s, QStringLiteral("lamp"));
+        must(lamp + QStringLiteral("*LIGHT CREATE PointLight"));
+        probe(QStringLiteral("lamp"), QStringLiteral("LIGHT*COLOR"), QStringLiteral("1 0.5 0"), QStringLiteral("1.000000 0.500000 0.000000 1.000000"));
+        probe(QStringLiteral("lamp"), QStringLiteral("LIGHT*INTENSITY"), QStringLiteral("3.5"), QStringLiteral("3.5"));
+
+        // A container script.
+        const QString scripted = f.create(s, QStringLiteral("scripted"));
+        must(scripted + QStringLiteral("*SCRIPT SET SCRIPT*SCRIPT"));
+        must(scripted + QStringLiteral("*SCRIPT*PLUGIN*SOURCE_CODE SET \"sub OnInit()\nend sub\n\""));
+
+        // Scene-level objects.
+        probe({}, QStringLiteral("CAMERA1*POSITION"), QStringLiteral("0 0 800"), QStringLiteral("0.000000 0.000000 800.000000"));
+        probe({}, QStringLiteral("LIGHT1*POSITION"), QStringLiteral("100 200 300"), QStringLiteral("100.000000 200.000000 300.000000"));
+        probe({}, QStringLiteral("BACKGROUND*COLOR*COLOR"), QStringLiteral("0 0 0.5"), QStringLiteral("0.000000 0.000000 0.500000 1.000000"));
+        probe({}, QStringLiteral("CAMERA_NEAR"), QStringLiteral("10"), QStringLiteral("10"));
+        probe({}, QStringLiteral("GLOBALS*BLOOM*INTENSITY"), QStringLiteral("3.5"), QStringLiteral("3.5"));
+
+        // A director with a position channel of two keys and an event.
+        must(s + QStringLiteral("*STAGE ADD Main"));
+        const QString channel = must(rect + QStringLiteral("*TRANSFORMATION CREATE_ANIMATION_CHANNEL POSITION Main"));
+        if (!channel.startsWith(u'#') && failure->isEmpty())
+            *failure = QStringLiteral("no position channel: ") + channel;
+        must(channel + QStringLiteral(" ADD_VALUE 0 10 20 30"));
+        must(channel + QStringLiteral(" ADD_VALUE 1 110 20 30"));
+        const QString fade = must(ball + QStringLiteral("*ALPHA CREATE_ANIMATION_CHANNEL ALPHA Main"));
+        if (!fade.startsWith(u'#') && failure->isEmpty())
+            *failure = QStringLiteral("no alpha channel: ") + fade;
+        must(fade + QStringLiteral(" ADD_VALUE 0 75"));
+        must(fade + QStringLiteral(" ADD_VALUE 2 25"));
+        return probes;
+    }
+
+    QString readBack(Fixture &f, const QString &s, const QList<Probe> &probes)
+    {
+        for (const Probe &p : probes) {
+            const QString container = p.location.section(u'*', 0, 0), property = p.location.section(u'*', 1);
+            const QString owner = container.isEmpty() ? s : f.named(s, container);
+            if (owner.isEmpty())
+                return QStringLiteral("container %1 not found").arg(container);
+            const QString got = f.run(QStringLiteral("%1*%2 GET").arg(owner, property));
+            if (got != p.get)
+                return QStringLiteral("%1 GET: \"%2\", expected \"%3\"").arg(p.location, got, p.get);
+        }
+        return {};
+    }
+
+    // The stage of a scene as its commands describe it: the directors and the rows of every
+    // channel, with the handles blanked.
+    QString stageText(Fixture &f, const QString &s)
+    {
+        const QString directors = f.run(s + QStringLiteral("*STAGE GET_ALL_DIRECTORS"));
+        QString rows = f.run(s + QStringLiteral("*STAGE GET ALL"));
+        rows.replace(QRegularExpression(QStringLiteral("#\\d+")), QStringLiteral("#"));
+        return QString(directors).replace(QRegularExpression(QStringLiteral("#\\d+")), QStringLiteral("#")) + u'\n' + rows;
+    }
+
+    void roundTrip(bool v4)
+    {
+        setDefaultEngine(v4 ? "V4" : "V3");
+        Fixture f;
+        const QString s = f.newScene();
+        QVERIFY2(s.startsWith(u'#'), qPrintable(s));
+        QCOMPARE(f.run(s + QStringLiteral("*RENDERENGINE_VERSION GET")), v4 ? QStringLiteral("V4") : QStringLiteral("V3"));
+        // A new scene: no container, 16 cameras, 8 lights, the hidden root director.
+        QCOMPARE(f.run(s + QStringLiteral("*TREE GET_EX 1 0 0 1")).trimmed(), QString());
+        QVERIFY(!isError(f.run(s + QStringLiteral("*CAMERA16*POSITION GET"))));
+        QVERIFY(!isError(f.run(s + QStringLiteral("*LIGHT8*POSITION GET"))));
+        QCOMPARE(f.run(QStringLiteral("SCENE IS_CHANGED %1").arg(s)), QStringLiteral("0"));
+
+        QString failure;
+        const QList<Probe> probes = populate(f, s, v4, &failure);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        QVERIFY(probes.size() > 20);
+        const QString before = readBack(f, s, probes);
+        QVERIFY2(before.isEmpty(), qPrintable(before));
+        QVERIFY(f.run(f.named(s, QStringLiteral("scripted")) + QStringLiteral("*SCRIPT*PLUGIN*SOURCE_CODE GET")).contains(QLatin1String("OnInit")));
+        const QString stage = stageText(f, s);
+        QVERIFY2(stage.contains(QLatin1String("Main")) && stage.contains(QLatin1String("Position")) && stage.contains(QLatin1String("Alpha")),
+                 qPrintable(stage));
+        const QString keyLocation = QStringLiteral("*TRANSFORMATION*ANIMATION*CHANNEL*$Main$Position*KEYN*1*DATA GET");
+        const QString key = f.run(f.named(s, QStringLiteral("rect")) + keyLocation);
+        QVERIFY2(key.contains(QLatin1String("CKeyframePos")) && key.contains(QLatin1String("110.000000 20.000000 30.000000")), qPrintable(key));
+
+        // Save to the store, close, load again: the same values.
+        const QString uuid = f.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_%3\"").arg(s, kFolder, v4 ? QStringLiteral("v4") : QStringLiteral("v3")));
+        QVERIFY2(uuid.startsWith(u'<'), qPrintable(uuid));
+        QVERIFY(!isError(f.run(QStringLiteral("SCENE CLOSE \"%1\" DEFAULT").arg(s))));
+        QVERIFY(isError(f.run(s + QStringLiteral("*RENDERENGINE_VERSION GET"))));
+        const QString l = f.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(l.startsWith(u'#'), qPrintable(l));
+        QCOMPARE(f.run(l + QStringLiteral("*RENDERENGINE_VERSION GET")), v4 ? QStringLiteral("V4") : QStringLiteral("V3"));
+        const QString after = readBack(f, l, probes);
+        QVERIFY2(after.isEmpty(), qPrintable(after));
+        QVERIFY(f.run(f.named(l, QStringLiteral("scripted")) + QStringLiteral("*SCRIPT*PLUGIN*SOURCE_CODE GET")).contains(QLatin1String("OnInit")));
+        QCOMPARE(stageText(f, l), stage);
+        QCOMPARE(f.run(f.named(l, QStringLiteral("rect")) + keyLocation), key);
+        // The animation runs: half way between the two keys of the position channel.
+        const QString director = QRegularExpression(QStringLiteral("\\{(#\\d+) \\d+ Main\\}")).match(f.run(l + QStringLiteral("*STAGE GET_ALL_DIRECTORS"))).captured(1);
+        QVERIFY(!director.isEmpty());
+        f.run(director + QStringLiteral(" SHOW 0.5"));
+        QCOMPARE(f.run(f.named(l, QStringLiteral("rect")) + QStringLiteral("*TRANSFORMATION*POSITION GET")), QStringLiteral("60.000000 20.000000 30.000000"));
+        f.run(director + QStringLiteral(" SHOW 0"));
+        QCOMPARE(f.run(f.named(l, QStringLiteral("ball")) + QStringLiteral("*FUNCTION GET")), QStringLiteral("FUNCTION*Coco"));
+        QCOMPARE(f.run(f.named(l, QStringLiteral("phong")) + QStringLiteral("*MATERIAL_DEFINITION*OBJECT_TYPE GET")), QStringLiteral("RenderSystemMaterialPhong"));
+        QCOMPARE(f.run(f.named(l, QStringLiteral("pbr")) + QStringLiteral("*MATERIAL_DEFINITION*OBJECT_TYPE GET")), QStringLiteral("RenderSystemMaterialPBR"));
+
+        // The stored file names OBC as its writer and keeps the unit layout of a scene.
+        bool okId = false;
+        const auto *file = f.store->file(codec::AssetId::parse(uuid, &okId));
+        QVERIFY(okId && file);
+        const auto version = codec::VersionUnit::parse(file->item.unit("VERSION")->bytes);
+        QVERIFY(version);
+        QVERIFY2(version->xml.contains("<app><name>obc</name>") && version->xml.count("<name>") == 1, version->xml.constData());
+        QVERIFY(!version->notes.isEmpty() && version->notes.first().text.startsWith("app=obc;"));
+        for (const char *unit : {"IconSmall", "Icon", "IconLarge", "Data", "Dependencies", "TransparentIcon", "VERSION"})
+            QVERIFY2(file->item.unit(unit), unit);
+        QCOMPARE(file->item.references.size(), 1); // the texture's image
+
+        // A frame of the loaded scene is not blank.
+        if (!m_renderer)
+            QSKIP("no QRhi backend: the frame is not rendered");
+        std::shared_ptr<ViewFeed> feed = f.in.viewFeed(1);
+        f.run(QStringLiteral("EDITOR*1*MAIN_LAYER SET_OBJECT \"%1\" USE_CONFIG_VALUE").arg(l));
+        f.in.runtime().publish();
+        std::shared_ptr<const SceneSource> source;
+        for (const ViewDelta &x : feed->take())
+            if (x.kind == ViewDelta::Structure && x.source)
+                source = x.source;
+        QVERIFY(source);
+        SceneMirror mirror(source, nullptr);
+        QVERIFY2(mirror.isValid(), qPrintable(mirror.error()));
+        render::EvalOptions eo;
+        eo.animate = false;
+        const render::EvaluatedScene scene = render::SceneEvaluator::evaluate(mirror.live(), eo);
+        QVERIFY2(scene.items.size() >= 4, qPrintable(QString::number(scene.items.size())));
+        render::RenderOptions options;
+        options.size = QSize(480, 270);
+        const render::RenderResult frame = m_renderer->render(scene, options);
+        QVERIFY2(frame.ok, qPrintable(frame.error));
+        QCOMPARE(frame.image.size(), options.size);
+        // Not one colour: the background and at least a few hundred pixels of something else.
+        const QRgb corner = frame.image.pixel(0, 0);
+        int different = 0;
+        QSet<QRgb> colours;
+        for (int y = 0; y < frame.image.height(); ++y)
+            for (int x = 0; x < frame.image.width(); ++x) {
+                const QRgb px = frame.image.pixel(x, y);
+                different += px != corner;
+                if (colours.size() < 64)
+                    colours.insert(px);
+            }
+        QVERIFY2(different > 500, qPrintable(QStringLiteral("%1 pixels differ from the background").arg(different)));
+        QVERIFY(colours.size() > 3);
+    }
+
+    std::unique_ptr<render::OffscreenRenderer> m_renderer;
+
+private slots:
+    void initTestCase()
+    {
+#ifdef OBC_ENGINE_DATA
+        QSKIP("built with the engine-recorded data (OBC_ENGINE_DATA): the own data is not compiled in");
+#endif
+        QString error;
+        m_renderer = render::OffscreenRenderer::create(render::OffscreenRenderer::Backend::Auto, &error);
+        if (!m_renderer)
+            qInfo("no QRhi backend (%s): frames are not rendered", qPrintable(error));
+    }
+
+    void cleanupTestCase() { m_renderer.reset(); }
+
+    // The templates exist and every parts container the commands ask for resolves, with the
+    // object that command copies from it.
+    void templates()
+    {
+        const Templates t;
+        QVERIFY2(t.isValid(), qPrintable(t.error()));
+        for (bool v4 : {true, false}) {
+            const codec::AssetItem &scene = t.scene(v4);
+            QCOMPARE(int(scene.type), 48);
+            const codec::AssetUnit *data = scene.unit("Data");
+            QVERIFY(data);
+            const codec::ParseResult parsed = codec::ElementStream::parse(data->decoded().raw);
+            QVERIFY2(parsed.ok, qPrintable(parsed.error));
+            const codec::Element *doc = parsed.root.child(0x0690);
+            QVERIFY(doc);
+            QCOMPARE(el::getU32(el::tableValue(doc, 11)), v4 ? 4u : 3u);
+            // The stream is well formed: serializing the parsed tree gives the same bytes.
+            QCOMPARE(codec::ElementStream::serialize(parsed.root), data->decoded().raw);
+            const auto version = codec::VersionUnit::parse(scene.unit("VERSION")->bytes);
+            QVERIFY(version && version->xml.contains("<name>obc</name>"));
+        }
+        struct Part {
+            const char *parts, *container;
+            std::initializer_list<quint16> path; // the element a command copies from it
+        };
+        const Part parts[] = {
+            {"parts_v4", "rect", {0x030D, 0x030D, 0x0581, 0x0500, 0x0524}},
+            {"parts_v4", "rect", {0x07B0, 0x07B0, 0x0223, 0x02A0}},
+            {"parts_v4", "rect", {0x030D, 0x030D, 0x0581, 0x0500, 0x0524, 0x0223, 0x02A0}},
+            {"parts_v4", "text", {0x030D, 0x030D, 0x0581, 0x0500, 0x20F3}},
+            {"parts_v4", "func", {0x030C, 0x04E0, 0x04E1, 0x0001, 0x04E1}},
+            {"parts_v4", "script_kid", {0x0700, 0x0700, 0x0704, 0x0704, 0x0702}},
+            {"parts_v4", "builtins", {0x0302, 0x0220, 0x0223, 0x02A0}},
+            {"parts_v4", "builtins", {0x0311, 0x05A0}},
+            {"parts_v4", "light", {}},
+            {"parts_v4", "phong_img", {}},
+            {"parts_v4", "pbr", {}},
+            {"parts_v3", "tex", {0x0314, 0x0600}},
+            {"parts_v3", "ctext", {0x030D, 0x030D, 0x0581, 0x0500, 0x0550, 0x056E}},
+            {"parts_v3", "ctext", {0x0302, 0x0220, 0x0226}},
+            {"parts_v3", "ctext", {0x0308, 0x0460}},
+            {"parts_v3b", "tex", {0x0322, 0x0770, 0x078B, 0x0004}},
+            {"parts_ext", "obc_vsi_ext", {0x030A, 0x0470, 0x0479}},
+        };
+        for (const Part &p : parts) {
+            const QByteArray what = QByteArray(p.parts) + '/' + p.container;
+            QVERIFY2(t.parts(QString::fromLatin1(p.parts)), what.constData());
+            const codec::Element *c = t.partsContainer(QString::fromLatin1(p.parts), QString::fromLatin1(p.container));
+            QVERIFY2(c, what.constData());
+            QCOMPARE(c->id, quint16(0x0300));
+            QVERIFY2(el::path(c, p.path), what.constData());
+        }
+        // The slot objects: light (slot 3), Phong and PBR (slot 1) with their class ids.
+        QCOMPARE(el::slotClass(el::tableValue(t.partsContainer(QStringLiteral("parts_v4"), QStringLiteral("light")), 3)), 0x0121u);
+        QCOMPARE(el::slotClass(el::tableValue(t.partsContainer(QStringLiteral("parts_v4"), QStringLiteral("phong_img")), 1)), 0x0153u);
+        QCOMPARE(el::slotClass(el::tableValue(t.partsContainer(QStringLiteral("parts_v4"), QStringLiteral("pbr")), 1)), 0x0116u);
+        // The director "Main" with an event, the template of new directors and events.
+        const codec::Element *root = t.partsRoot(QStringLiteral("parts_v4"));
+        QVERIFY(root);
+        bool main = false;
+        if (const codec::Element *list = root->path({0x0690, 0x0740, 0x0740, 0x0744}))
+            for (const codec::Element &e : list->children)
+                if (e.id == 0x042F && el::getString(e.path({0x0429, 0x0422})) == QLatin1String("Main"))
+                    main = e.path({0x0429, 0x042A, 0x02CE, 0x02AE, 0x05B7}) != nullptr;
+        QVERIFY(main);
+        // The asset layouts.
+        for (const char *unit : {"IconSmall", "Icon", "IconLarge", "Data", "Original", "Dependencies", "VERSION"})
+            QVERIFY2(t.image().unit(unit), unit);
+        for (const char *unit : {"IconSmall", "Icon", "IconLarge", "Data", "VERSION"})
+            QVERIFY2(t.material().unit(unit), unit);
+        const codec::ParseResult material = codec::ElementStream::parse(t.material().unit("Data")->decoded().raw);
+        QVERIFY(material.ok && material.root.child(0x0600));
+    }
+
+    // The catalogue lists the plugin modules with their parameters and the built-in classes.
+    void catalogue()
+    {
+        Fixture f;
+        const Catalog &cat = f.in.catalog();
+        QVERIFY2(cat.isValid(), qPrintable(cat.error()));
+        for (const char *id : {"BUILT_IN*GEOM*Rectangle", "BUILT_IN*GEOM*Cube", "BUILT_IN*GEOM*Sphere", "BUILT_IN*FUNCTION*Coco",
+                               "BUILT_IN*FUNCTION*Autofollow", "BUILT_IN*SHADER*SoftMask"}) {
+            const PluginClass *p = cat.plugin(QString::fromLatin1(id));
+            QVERIFY2(p, id);
+            QVERIFY2(!p->parameterError && !p->params.isEmpty(), id);
+            QCOMPARE(p->guiType, QStringLiteral("PLUGIN_GUI_TYPE_GENERATED"));
+            QVERIFY2(!p->displayName.isEmpty(), id);
+        }
+        const PluginClass *rectangle = cat.plugin(QStringLiteral("GEOM"), QStringLiteral("Rectangle"));
+        QVERIFY(rectangle);
+        const auto width = std::find_if(rectangle->params.cbegin(), rectangle->params.cend(), [](const ParamDescriptor &d) { return d.name == QLatin1String("width"); });
+        QVERIFY(width != rectangle->params.cend());
+        QCOMPARE(width->type, QStringLiteral("FLOAT"));
+        QCOMPARE(width->def, 100.0);
+        // Built-in classes: no descriptor, as a class without one answers.
+        for (const char *id : {"BUILT_IN*GEOM*TEXT", "BUILT_IN*GEOM*CLASSIC_TEXT", "BUILT_IN*GEOM*RECT", "BUILT_IN*IMAGE*LIVE1", "BUILT_IN*IMAGE*CLIP32",
+                               "BUILT_IN*IMAGE*GFX1", "BUILT_IN*IMAGE*IMAGECHANNEL32"}) {
+            const PluginClass *p = cat.plugin(QString::fromLatin1(id));
+            QVERIFY2(p, id);
+            QVERIFY2(p->parameterError, id);
+        }
+        QVERIFY(!cat.plugin(QStringLiteral("BUILT_IN*GEOM*NoSuchPlugin")));
+        // Many classes, every one with an id of three steps (BUILT_IN*<KIND>*<Name>).
+        QVERIFY2(cat.ids().size() > 300, qPrintable(QString::number(cat.ids().size())));
+        for (const QString &id : cat.ids())
+            QVERIFY2(id.startsWith(QLatin1String("BUILT_IN*")) && id.count(u'*') >= 2, qPrintable(id));
+
+        // The replies of the catalogue commands.
+        const QString mocked = f.run(QStringLiteral("MAIN GET_MOCKED_PLUGINS"));
+        for (const char *entry : {"{ALPHA \"Alpha\" \"\" { V3 V4} 1}", "{MATERIAL_DEFINITION*RenderSystemMaterialPBR \"PBRMaterial\" \"MATERIAL_DEFINITION\" { V4} 1}",
+                                  "{BUILT_IN*GEOM*TEXT \"Text\" \"GEOM\" { V4} 1}", "{LIGHT \"Light\" \"\" { V4} 1}"})
+            QVERIFY2(mocked.contains(QLatin1String(entry)), entry);
+        const QString geometries = f.run(QStringLiteral("GEOM GET_BUILT_IN_GROUPS NO_VIP_NAME INCLUDE_DISPLAY_NAME"));
+        QVERIFY2(geometries.contains(QLatin1String("{ BUILT_IN*GEOM*Rectangle {Default} {Rectangle} {}}")), qPrintable(geometries.left(400)));
+        QVERIFY(geometries.contains(QLatin1String("{BUILT_IN*GEOM*TEXT {Default} {} {V4}}")));
+        const QString functions = f.run(QStringLiteral("FUNCTION GET_BUILT_IN_GROUPS PLUGINTYPE_CONTAINER NO_VIP_NAME INCLUDE_DISPLAY_NAME"));
+        QVERIFY(functions.contains(QLatin1String("{ BUILT_IN*FUNCTION*Coco {")));
+        QVERIFY(f.run(QStringLiteral("FUNCTION GET_BUILT_IN_GROUPS PLUGINTYPE_SCENE NO_VIP_NAME INCLUDE_DISPLAY_NAME")).contains(QLatin1String("BUILT_IN*FUNCTION*")));
+        QVERIFY(f.run(QStringLiteral("SHADER GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME")).contains(QLatin1String("BUILT_IN*SHADER*SoftMask")));
+        QCOMPARE(f.run(QStringLiteral("RENDERER_SHADER_PLUGIN GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME")), QString());
+        QVERIFY(f.run(QStringLiteral("IMAGE GET_BUILT_IN_GROUPS")).contains(QLatin1String("{BUILT_IN*IMAGE*LIVE1 {Live Channels} {}}")));
+        const QString descriptor = f.run(QStringLiteral("BUILT_IN*GEOM*Rectangle*PARAMETER GET_WITH_ESCAPED_CHARS"));
+        QVERIFY2(descriptor.contains(QLatin1String("{ \"width\" \"Width\" FLOAT 100.000000 0.000000 100000.000000 }")), qPrintable(descriptor));
+        QCOMPARE(f.run(QStringLiteral("BUILT_IN*GEOM*Rectangle*DISPLAY_NAME GET")), QStringLiteral("Rectangle"));
+        QCOMPARE(f.run(QStringLiteral("BUILT_IN*GEOM*Rectangle*GUI_TYPE GET")), QStringLiteral("PLUGIN_GUI_TYPE_GENERATED"));
+        QVERIFY(isError(f.run(QStringLiteral("BUILT_IN*GEOM*TEXT*GUI_TYPE GET"))));
+    }
+
+    void sceneV4() { roundTrip(true); }
+    void sceneV3() { roundTrip(false); }
+
+    // The other objects a command makes from the parts: key, expert, extrusion, a shader,
+    // a scene plugin, an event, a float channel on a plugin parameter.
+    void otherParts()
+    {
+        setDefaultEngine("V3");
+        Fixture f;
+        const QString s = f.newScene();
+        const QString c = f.create(s, QStringLiteral("box"));
+        QVERIFY(!isError(f.run(c + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"))));
+        QVERIFY(!isError(f.run(c + QStringLiteral("*KEY SET KEY*KEY"))));
+        f.run(c + QStringLiteral("*KEY*ALPHA SET 40"));
+        QCOMPARE(f.run(c + QStringLiteral("*KEY*ALPHA GET")), QStringLiteral("40"));
+        QVERIFY(!isError(f.run(c + QStringLiteral("*EXPERT SET EXPERT*EXPERT"))));
+        f.run(c + QStringLiteral("*EXPERT*WIREFRAME_WIDTH SET 2.5"));
+        QCOMPARE(f.run(c + QStringLiteral("*EXPERT*WIREFRAME_WIDTH GET")), QStringLiteral("2.5"));
+        f.run(c + QStringLiteral("*EXPERT*BACKSIDE SET 1"));
+        QCOMPARE(f.run(c + QStringLiteral("*EXPERT*BACKSIDE GET")), QStringLiteral("1"));
+        QVERIFY(!isError(f.run(c + QStringLiteral("*EXTRUSION SET EXTRUSION*EXTRUSION"))));
+        f.run(c + QStringLiteral("*EXTRUSION*PATH*DEPTH SET 25"));
+        QCOMPARE(f.run(c + QStringLiteral("*EXTRUSION*PATH*DEPTH GET")), QStringLiteral("25"));
+        QVERIFY(!isError(f.run(c + QStringLiteral("*SHADER SET BUILT_IN*SHADER*SoftMask"))));
+        QVERIFY(!f.run(c + QStringLiteral("*SHADER GET")).isEmpty());
+        f.run(s + QStringLiteral("*STAGE ADD Main"));
+        const QString width = c + QStringLiteral("*GEOM*ANIMATION*CHANNEL_FORCED*$Main$width");
+        QVERIFY2(f.run(width + QStringLiteral(" ADD_VALUE 0 100")).startsWith(u'#'), qPrintable(f.run(width + QStringLiteral(" ADD_VALUE 0 100"))));
+        QVERIFY(f.run(width + QStringLiteral(" ADD_VALUE 1 300")).startsWith(u'#'));
+        QVERIFY(f.run(width + QStringLiteral("*KEYN*1*DATA GET")).contains(QLatin1String("300.000000 0.000000 100000.000000")));
+        QVERIFY(!isError(f.run(s + QStringLiteral("*STAGE*$Main*EVENT ADD_AT_TIME 1 stop1 STOP"))));
+        const QString stop = f.run(s + QStringLiteral("*STAGE*$Main*EVENT_CHANNEL*KEYN*0*DATA GET"));
+        QVERIFY2(!isError(stop), qPrintable(stop));
+
+        const QString uuid = f.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_parts\"").arg(s, kFolder));
+        QVERIFY2(uuid.startsWith(u'<'), qPrintable(uuid));
+        f.run(QStringLiteral("SCENE CLOSE \"%1\" DEFAULT").arg(s));
+        const QString l = f.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(l.startsWith(u'#'), qPrintable(l));
+        const QString k = f.named(l, QStringLiteral("box"));
+        QVERIFY(!k.isEmpty());
+        QCOMPARE(f.run(k + QStringLiteral("*KEY*ALPHA GET")), QStringLiteral("40"));
+        QCOMPARE(f.run(k + QStringLiteral("*EXPERT*WIREFRAME_WIDTH GET")), QStringLiteral("2.5"));
+        QCOMPARE(f.run(k + QStringLiteral("*EXPERT*BACKSIDE GET")), QStringLiteral("1"));
+        QCOMPARE(f.run(k + QStringLiteral("*EXTRUSION*PATH*DEPTH GET")), QStringLiteral("25"));
+        QVERIFY(!f.run(k + QStringLiteral("*SHADER GET")).isEmpty());
+        QVERIFY(f.run(l + QStringLiteral("*STAGE GET ALL")).contains(QLatin1String("width")));
+        QCOMPARE(f.run(l + QStringLiteral("*STAGE*$Main*EVENT_CHANNEL*KEYN*0*DATA GET")), stop);
+    }
+};
+
+int main(int argc, char **argv)
+{
+    // Settings, data and the plugin host's state stay in a directory of this run.
+    QTemporaryDir home;
+    qputenv("XDG_CONFIG_HOME", home.path().toLocal8Bit() + "/config");
+    qputenv("XDG_DATA_HOME", home.path().toLocal8Bit() + "/data");
+    qputenv("OBC_PLUGIN_STATE_DIR", home.path().toLocal8Bit() + "/state");
+    QLoggingCategory::setFilterRules(QStringLiteral("obc.plugin*.info=false")); // one line per loaded module
+    QGuiApplication app(argc, argv);
+    TestOwnData test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "tst_own_data.moc"

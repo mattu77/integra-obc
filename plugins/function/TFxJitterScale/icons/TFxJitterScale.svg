@@ -1,0 +1,4 @@
+<!-- TFxJitterScale: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M8 50 L16 26 L24 50 M11 42 H21"/><path d="M32 50 L44 12 L56 50 M36 38 H52" stroke-dasharray="3 3"/></g>
+</svg>

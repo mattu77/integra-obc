@@ -1,0 +1,4 @@
+<!-- ControlPie: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M36 36 L36 12 A24 24 0 1 1 12 36 Z M10 10 L18 18 L10 26"/></g>
+</svg>

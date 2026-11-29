@@ -1,0 +1,4 @@
+<!-- Colin: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><circle cx="10" cy="44" r="5"/><circle cx="54" cy="20" r="5"/><path d="M15 42L49 22" stroke-dasharray="4 3"/><rect x="24" y="24" width="16" height="10" transform="rotate(-30 32 29)" fill="currentColor" fill-opacity="0.5"/></g>
+</svg>

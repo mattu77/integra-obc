@@ -1,0 +1,4 @@
+<!-- BarChart: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M10 56 V40 H20 V56 M26 56 V28 H36 V56 M42 56 V14 H52 V56"/></g>
+</svg>

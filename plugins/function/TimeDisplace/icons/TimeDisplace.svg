@@ -1,0 +1,4 @@
+<!-- TimeDisplace: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="8" y="8" width="20" height="20" fill="currentColor" fill-opacity="0.3"/><rect x="8" y="8" width="10" height="10" fill="currentColor" fill-opacity="0.8" stroke="none"/><path d="M34 16h22M34 30h16M34 44h22M30 52h26"/><circle cx="16" cy="44" r="9"/><path d="M16 38v6l4 3"/></g>
+</svg>

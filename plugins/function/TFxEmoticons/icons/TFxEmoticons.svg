@@ -1,0 +1,4 @@
+<!-- TFxEmoticons: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M6 44L14 20l8 24M9 36h10"/><circle cx="40" cy="32" r="12"/><path d="M35 29v1M45 29v1M34 36c3 4 9 4 12 0"/></g>
+</svg>

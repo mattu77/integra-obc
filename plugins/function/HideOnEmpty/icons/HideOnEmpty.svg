@@ -1,0 +1,6 @@
+<!-- HideOnEmpty: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M6 22 Q32 0 58 22 Q32 44 6 22 Z" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="32" cy="22" r="6" fill="currentColor"/>
+  <path d="M18 40 H12 V58 H18 M46 40 H52 V58 H46" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

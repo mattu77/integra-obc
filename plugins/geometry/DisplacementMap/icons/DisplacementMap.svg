@@ -1,0 +1,5 @@
+<!-- DisplacementMap: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M6 52 L6 34 L18 40 L30 22 L42 30 L58 14 L58 52 Z" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M6 34 L18 40 L30 22 L42 30 L58 14" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+</svg>

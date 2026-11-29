@@ -1,0 +1,16 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+<qresource prefix="/obcnative">
+    <file alias="icons/LiveChannel.svg">../../resources/native/icons/LiveChannel.svg</file>
+    <file alias="icons/Rect.svg">../../resources/native/icons/Rect.svg</file>
+    <file alias="icons/Quad.svg">../../resources/native/icons/Quad.svg</file>
+    <file alias="icons/ClipChannel.svg">../../resources/native/icons/ClipChannel.svg</file>
+    <file alias="icons/Material.svg">../../resources/native/icons/Material.svg</file>
+    <file alias="icons/RenderSystemMaterialPBR.svg">../../resources/native/icons/RenderSystemMaterialPBR.svg</file>
+    <file alias="icons/RenderSystemMaterialPhong.svg">../../resources/native/icons/RenderSystemMaterialPhong.svg</file>
+    <file alias="icons/RenderSystemMaterialInvisible.svg">../../resources/native/icons/RenderSystemMaterialInvisible.svg</file>
+    <file alias="icons/RenderSystemMaterialPlaneReflection.svg">../../resources/native/icons/RenderSystemMaterialPlaneReflection.svg</file>
+    <file alias="icons/RenderSystemMaterialPrecisionKeyer.svg">../../resources/native/icons/RenderSystemMaterialPrecisionKeyer.svg</file>
+    <file alias="icons/RenderSystemMaterialRuntime.svg">../../resources/native/icons/RenderSystemMaterialRuntime.svg</file>
+</qresource>
+</RCC>

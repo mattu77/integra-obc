@@ -1,0 +1,5 @@
+<!-- Advanced_Counter: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="6" y="16" width="52" height="32" rx="4" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M14 26 L18 22 V42 M26 26 Q26 22 31 22 Q36 22 36 27 Q36 31 26 42 H37 M43 22 H51 L46 30 Q52 30 52 36 Q52 42 46 42 Q42 42 41 39" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

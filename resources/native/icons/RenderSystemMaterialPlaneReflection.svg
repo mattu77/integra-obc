@@ -1,0 +1,4 @@
+<!-- Plane reflection material: an icon drawn for OBC -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M15 36 A17 17 0 0 1 49 36"/><path d="M6 36 H58"/><path d="M15 36 A17 17 0 0 0 49 36" stroke-dasharray="4 5"/></g>
+</svg>

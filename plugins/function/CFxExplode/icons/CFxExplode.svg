@@ -1,0 +1,4 @@
+<!-- CFxExplode: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="26" y="40" width="12" height="12"/><rect x="8" y="14" width="10" height="10" transform="rotate(-20 13 19)"/><rect x="46" y="10" width="10" height="10" transform="rotate(25 51 15)"/><path d="M30 38L18 26M34 38l12-14"/></g>
+</svg>

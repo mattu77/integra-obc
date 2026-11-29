@@ -1,0 +1,4 @@
+<!-- TFxJitterAlpha: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M8 50 L18 18 L28 50 M12 40 H24"/><path d="M36 22 L42 30 L48 20 L54 32" stroke-opacity="0.5"/></g>
+</svg>

@@ -1,0 +1,3 @@
+_obc_plugin_abi
+_obc_plugin_init
+_obc_plugin_exit

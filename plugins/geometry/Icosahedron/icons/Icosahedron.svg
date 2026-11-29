@@ -1,0 +1,5 @@
+<!-- Icosahedron: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M32 4 L58 20 L52 48 L32 60 L12 48 L6 20 Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 4 L22 30 L32 60 M32 4 L42 30 L32 60 M6 20 L22 30 L42 30 L58 20 M12 48 L22 30 M52 48 L42 30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+</svg>

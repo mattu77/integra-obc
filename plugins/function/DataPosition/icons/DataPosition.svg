@@ -1,0 +1,4 @@
+<!-- DataPosition: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M32 10 V54 M10 32 H54 M26 16 L32 10 L38 16 M48 26 L54 32 L48 38"/></g>
+</svg>

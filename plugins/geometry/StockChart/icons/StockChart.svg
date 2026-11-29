@@ -1,0 +1,4 @@
+<!-- StockChart: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M18 8 V56 M32 14 V50 M46 10 V44"/><path d="M13 20 h10 v20 h-10 z M27 24 h10 v14 h-10 z M41 18 h10 v16 h-10 z"/></g>
+</svg>

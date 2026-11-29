@@ -1,0 +1,6 @@
+<!-- SplinePath: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M8 50 C20 10 30 60 44 24 C50 10 56 14 58 20" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" opacity="0.35"/>
+  <path d="M8 50 C20 10 30 60 44 24 C50 10 56 14 58 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="8" cy="50" r="4" fill="currentColor"/><circle cx="44" cy="24" r="4" fill="currentColor"/><circle cx="58" cy="20" r="4" fill="currentColor"/>
+</svg>

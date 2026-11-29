@@ -1,0 +1,4 @@
+<!-- ControlChart: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M10 54 V40 H20 V54 M27 54 V28 H37 V54 M44 54 V34 H54 V54 M14 12 H50 M14 20 H40"/></g>
+</svg>

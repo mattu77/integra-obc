@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OBC Renderer
+Comment=The renderer on air with its console (for on-air machines)
+Exec=obc-renderer --mode onair
+Icon=fun.integra.obc-renderer
+Terminal=false
+Categories=AudioVideo;Video;
+StartupWMClass=obc-renderer

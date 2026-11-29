@@ -1,0 +1,64 @@
+#version 440
+// Skinning on the graphics card (specs/render/gpu-skinning.md): the vertices of a skinned
+// mesh as stored, deformed by the bone matrices of this frame into the vertex buffer the
+// draw, shadow and picking passes read. The same arithmetic as skinnedMesh() on the CPU.
+layout(local_size_x = 64) in;
+
+// 15 floats per vertex: position, normal, uv, colour, tangent (the renderer's vertex layout).
+layout(std430, binding = 0) readonly buffer BaseVertices { float base[]; };
+struct Influence {
+    ivec4 bone;
+    vec4 weight;
+};
+layout(std430, binding = 1) readonly buffer Influences { Influence influence[]; };
+layout(std430, binding = 2) readonly buffer Bones { mat4 bones[]; };
+layout(std430, binding = 3) writeonly buffer Deformed { float deformed[]; };
+layout(std140, binding = 4) uniform Params {
+    uint vertexCount;
+    uint boneCount;
+};
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= vertexCount)
+        return;
+    uint o = i * 15u;
+    vec3 position = vec3(base[o], base[o + 1u], base[o + 2u]);
+    vec3 normal = vec3(base[o + 3u], base[o + 4u], base[o + 5u]);
+    vec3 tangent = vec3(base[o + 12u], base[o + 13u], base[o + 14u]);
+
+    mat4 m = mat4(0.0);
+    float total = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        int b = influence[i].bone[k];
+        float w = influence[i].weight[k];
+        if (b < 0 || uint(b) >= boneCount)
+            continue;
+        m += w * bones[b];
+        total += w;
+    }
+    if (total > 0.0) {
+        position = (m * vec4(position, 1.0)).xyz / total;
+        // A direction keeps its old value when the matrix flattens it to nothing.
+        vec3 n = mat3(m) * normal;
+        float nl = dot(n, n);
+        if (nl > 0.0)
+            normal = n * inversesqrt(nl);
+        vec3 t = mat3(m) * tangent;
+        float tl = dot(t, t);
+        if (tl > 0.0)
+            tangent = t * inversesqrt(tl);
+    }
+    deformed[o] = position.x;
+    deformed[o + 1u] = position.y;
+    deformed[o + 2u] = position.z;
+    deformed[o + 3u] = normal.x;
+    deformed[o + 4u] = normal.y;
+    deformed[o + 5u] = normal.z;
+    for (uint e = 6u; e < 12u; ++e)
+        deformed[o + e] = base[o + e];
+    deformed[o + 12u] = tangent.x;
+    deformed[o + 13u] = tangent.y;
+    deformed[o + 14u] = tangent.z;
+}

@@ -1,0 +1,4 @@
+<!-- Precision keyer material: an icon drawn for OBC -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="32" y="10" width="22" height="44" fill="currentColor" fill-opacity="0.45"/><path d="M10 10 H21 V21 H10 Z M21 21 H32 V32 H21 Z M10 32 H21 V43 H10 Z M21 43 H32 V54 H21 Z" fill="currentColor"/><rect x="10" y="10" width="44" height="44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

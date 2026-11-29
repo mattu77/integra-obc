@@ -1,0 +1,6 @@
+<!-- The built-in Rect geometry (scene-tree-commands.md §5.2.1): an icon drawn for OBC. A plain square anchored at its
+     corner (the dot), so it is not mistaken for the Rectangle plugin. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="14" y="10" width="40" height="40" fill="none" stroke="#c9cdd2" stroke-width="4" stroke-linejoin="miter"/>
+  <circle cx="14" cy="50" r="7" fill="#c9cdd2"/>
+</svg>

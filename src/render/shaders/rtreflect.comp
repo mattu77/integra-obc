@@ -1,0 +1,579 @@
+#version 460
+// Ray-traced reflections, an OBC extension (specs/render/v4/rt-reflections.md,
+// cited RTR§n): the trace of ssr.frag (v4/postfx-v4.md R4P§2) with hardware
+// ray queries against the scene's acceleration structure instead of a march
+// through the pre-pass depth, so that what is off screen, behind the camera
+// or hidden behind another object is reflected too. Vulkan only; run as a
+// raw compute pass inside the QRhi frame (render/RtReflections.cpp).
+//
+// Same output contract as ssr.frag: per REFLECTIVE pixel of the geometry
+// pre-pass the rays about the GGX lobe (mirror direction; MIN_RAYS … MAX_RAYS
+// by the roughness, a white noise reseeded every frame, the tail cut by
+// BRDF_BIAS); radiance × weight in rgb and the denoise radius in a of the
+// first image, the weight alone in the second (ssrtemporal.frag and
+// ssrblur.frag follow unchanged). A ray that hits nothing within
+// FADE_DISTANCE gives no radiance and no weight: the lighting keeps the
+// environment specular there (scene.frag adds the reflection to it).
+//
+// Hit shading (RTR§5): where the hit point is visible in the frame (its
+// projection meets the pre-pass depth) the previous frame's colour at its
+// reprojection, as SSR; elsewhere, and towards the frame's border, the hit's
+// material shaded here — base colour × colour texture, emissive, the V4
+// lights with Lambert + GGX (PBR) or Lambert (Phong), a shadow ray per shadow
+// light, the environment's diffuse and specular.
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int MaxLights = 16;
+const int EnvLevels = 11;
+const float Pi = 3.14159265358979;
+const float V4Gamma = 2.2;
+const float DielectricF0 = 0.0003; // scene.frag
+
+layout(std140, binding = 0) uniform Params {
+    mat4 proj;      // view → clip, clip-space corrected
+    mat4 view;      // world → view
+    mat4 invView;   // view → world
+    mat4 reproj;    // view → the previous frame's clip, clip-space corrected
+    vec4 size;      // xy pre-pass size, zw this target's size
+    vec4 params;    // x the history's border fade (uv), y FADE_DISTANCE, z the ray offset per unit of depth, w history mip levels
+    vec4 params2;   // x ROUGHNESS_SCALE, y MAX_ROUGHNESS, z blur scale, w 1 with a history
+    vec4 params3;   // x light count, y BRDF_BIAS, z 1 without a denoise (alpha: the weight), w the frame's noise seed
+    vec4 params4;   // x MIN_RAYS, y MAX_RAYS, z texture count, w 1 perspective / 0 orthogonal
+    vec4 cameraPos; // world
+    vec4 envParams; // x levels (0: no environment), y the diffuse scale, zw atlas size
+    vec4 envBand[EnvLevels];
+    vec4 envSh[9];
+    vec4 lightPos[MaxLights];   // w type: 1 directional, 2 point, 3 spot, 4 area
+    vec4 lightDir[MaxLights];   // w RADIUS
+    vec4 lightColor[MaxLights]; // w diffuse intensity
+    vec4 lightCone[MaxLights];  // xy cos of the half cones (area: half sizes), z specular intensity, w LTC
+    vec4 lightAxis[MaxLights];  // xyz area x axis, w LAYER
+    vec4 lightShadow[MaxLights]; // x 1 casts shadows, y SHADOW_LIGHT_MASK, z 1 pure shadow light
+} p;
+
+layout(binding = 1) uniform accelerationStructureEXT tlas;
+layout(binding = 2) uniform sampler2D normalDepth;
+layout(binding = 3) uniform sampler2D material;
+layout(binding = 4) uniform sampler2D history;
+layout(binding = 5) uniform sampler2D envAtlas;
+layout(binding = 6, rgba16f) uniform writeonly image2D outColor;
+layout(binding = 7, rgba16f) uniform writeonly image2D outWeight;
+
+// One record per instance (its custom index), std430.
+struct Instance {
+    uvec4 addr;     // xy the vertex buffer's address, zw the index buffer's
+    vec4 base;      // rgb base colour, a the item's alpha
+    vec4 emissive;  // rgb, a the kind: 0 unlit, 2 Phong, 3 PBR
+    vec4 pbr;       // x roughness, y metallic, z environment scale, w shadow receiver ALPHA
+    vec4 env;       // xy cos / sin of the environment rotation, zw the light mask's low / high 16 bits
+    vec4 texRow0;   // xyz the UV transform's first row, w the colour texture's index (< 0: none)
+    vec4 texRow1;   // xyz its second row, w flags: 1 sRGB texels, 2 linear mapping, 4 vertex colour × , 8 vertex colour replaces, 16 alpha (stochastic)
+    vec4 diffuse;   // Phong: diffuse colour × intensity
+    vec4 ambient;   // Phong: ambient colour × intensity; w the count of clip planes
+    vec4 clip[6];   // world planes of the item's Clipper: kept where dot(xyz, P) + w >= 0 (PB4F§2)
+};
+layout(std430, binding = 8) readonly buffer Instances { Instance inst[]; } instances;
+layout(binding = 9) uniform sampler2D dfgTable;
+layout(binding = 10) uniform sampler2D textures[];
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Floats { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Indices { uint i[]; };
+
+const int VertexFloats = 15; // position, normal, uv, colour, tangent (not read): the renderer's vertex layout
+const uint MaskReflect = 1u, MaskShadow = 2u;
+const float DistanceFade = 0.6; // ssr.frag
+const float MinDenoise = 6.0;   // ssr.frag
+const int RayCap = 8;           // ssr.frag
+
+uint hash(uint h)
+{
+    h = (h ^ 61u) ^ (h >> 16); h *= 9u; h ^= h >> 4; h *= 0x27d4eb2du; h ^= h >> 15;
+    return h;
+}
+float rand(inout uint state)
+{
+    state = state * 747796405u + 2891336453u;
+    uint w = ((state >> ((state >> 28) + 4u)) ^ state) * 277803737u;
+    w ^= w >> 22;
+    return float(w >> 8) * (1.0 / 16777216.0);
+}
+
+// The view-space position at uv with view depth d (as ssr.frag).
+vec3 viewPos(vec2 uv, float d)
+{
+    vec2 ndc = uv * 2.0 - 1.0;
+    float z = -d;
+    mat4 M = p.proj;
+    float a00 = M[0][0] - ndc.x * M[0][3], a01 = M[1][0] - ndc.x * M[1][3];
+    float a10 = M[0][1] - ndc.y * M[0][3], a11 = M[1][1] - ndc.y * M[1][3];
+    float b0 = ndc.x * (M[2][3] * z + M[3][3]) - M[2][0] * z - M[3][0];
+    float b1 = ndc.y * (M[2][3] * z + M[3][3]) - M[2][1] * z - M[3][1];
+    float det = a00 * a11 - a01 * a10;
+    return vec3((b0 * a11 - a01 * b1) / det, (a00 * b1 - b0 * a10) / det, z);
+}
+
+float denoiseRadius(float alpha, float distPx)
+{
+    float cone = p.params2.z * alpha * distPx;
+    return alpha > 1e-3 ? max(cone, MinDenoise) : cone;
+}
+
+// ---- the hit's surface ----
+
+struct Surface {
+    vec3 normal;   // world, geometric side of the ray
+    vec2 st;       // texture coordinates (t from the bottom)
+    vec4 color;    // vertex colour
+    float texLod;  // the colour texture's level per unit of ray footprint (log2 of texels per world unit)
+};
+
+void fetchSurface(Instance it, int prim, vec2 bary, mat4x3 objectToWorld, mat4x3 worldToObject, out Surface s)
+{
+    Floats vb = Floats(it.addr.xy);
+    Indices ib = Indices(it.addr.zw);
+    uint i0 = ib.i[3 * prim], i1 = ib.i[3 * prim + 1], i2 = ib.i[3 * prim + 2];
+    float w0 = 1.0 - bary.x - bary.y, w1 = bary.x, w2 = bary.y;
+    uint o0 = i0 * uint(VertexFloats), o1 = i1 * uint(VertexFloats), o2 = i2 * uint(VertexFloats);
+    vec3 p0 = vec3(vb.v[o0], vb.v[o0 + 1u], vb.v[o0 + 2u]);
+    vec3 p1 = vec3(vb.v[o1], vb.v[o1 + 1u], vb.v[o1 + 2u]);
+    vec3 p2 = vec3(vb.v[o2], vb.v[o2 + 1u], vb.v[o2 + 2u]);
+    vec3 n = w0 * vec3(vb.v[o0 + 3u], vb.v[o0 + 4u], vb.v[o0 + 5u]) + w1 * vec3(vb.v[o1 + 3u], vb.v[o1 + 4u], vb.v[o1 + 5u])
+           + w2 * vec3(vb.v[o2 + 3u], vb.v[o2 + 4u], vb.v[o2 + 5u]);
+    vec2 t0 = vec2(vb.v[o0 + 6u], vb.v[o0 + 7u]), t1 = vec2(vb.v[o1 + 6u], vb.v[o1 + 7u]), t2 = vec2(vb.v[o2 + 6u], vb.v[o2 + 7u]);
+    int flags = int(it.texRow1.w + 0.5);
+    if ((flags & 2) != 0) { // linear mapping: the object's xy (scene.vert)
+        t0 = p0.xy;
+        t1 = p1.xy;
+        t2 = p2.xy;
+    }
+    vec2 uv = w0 * t0 + w1 * t1 + w2 * t2;
+    vec2 q = vec2(dot(it.texRow0.xyz, vec3(uv, 1.0)), dot(it.texRow1.xyz, vec3(uv, 1.0)));
+    s.st = vec2(q.x, 1.0 - q.y);
+    s.color = w0 * vec4(vb.v[o0 + 8u], vb.v[o0 + 9u], vb.v[o0 + 10u], vb.v[o0 + 11u])
+            + w1 * vec4(vb.v[o1 + 8u], vb.v[o1 + 9u], vb.v[o1 + 10u], vb.v[o1 + 11u])
+            + w2 * vec4(vb.v[o2 + 8u], vb.v[o2 + 9u], vb.v[o2 + 10u], vb.v[o2 + 11u]);
+    vec3 nw = n * mat3(worldToObject); // the inverse transpose
+    float len = length(nw);
+    vec3 e1 = mat3(objectToWorld) * (p1 - p0), e2 = mat3(objectToWorld) * (p2 - p0);
+    vec3 g = cross(e1, e2);
+    s.normal = len > 1e-12 ? nw / len : normalize(g + vec3(0.0, 0.0, 1e-20));
+    // Texels per world unit of the triangle: sqrt(uv area / world area), × the texture size by the caller.
+    vec2 d1 = vec2(dot(it.texRow0.xy, t1 - t0), dot(it.texRow1.xy, t1 - t0)), d2 = vec2(dot(it.texRow0.xy, t2 - t0), dot(it.texRow1.xy, t2 - t0));
+    float uvArea = abs(d1.x * d2.y - d1.y * d2.x), worldArea = length(g);
+    s.texLod = worldArea > 1e-20 && uvArea > 1e-20 ? 0.5 * log2(uvArea / worldArea) : -20.0;
+}
+
+// The surface colour before lighting: (base or vertex colour) × colour texture; a: the coverage.
+vec4 surfaceColor(Instance it, Surface s, float footprint)
+{
+    int flags = int(it.texRow1.w + 0.5);
+    int kind = int(it.emissive.a + 0.5);
+    vec4 c = vec4(it.base.rgb, 1.0);
+    if ((flags & 8) != 0)
+        c = s.color;
+    else if ((flags & 4) != 0)
+        c *= s.color;
+    int ti = int(floor(it.texRow0.w + 0.5));
+    if (ti >= 0 && ti < int(p.params4.z + 0.5)) {
+        vec2 ts = vec2(textureSize(textures[nonuniformEXT(ti)], 0));
+        float lod = s.texLod + 0.5 * log2(max(ts.x * ts.y, 1.0)) + log2(max(footprint, 1e-6));
+        vec4 t = textureLod(textures[nonuniformEXT(ti)], s.st, max(lod, 0.0));
+        if (kind < 2 || (flags & 1) != 0)
+            t.rgb = pow(t.rgb, vec3(V4Gamma));
+        c *= t;
+    }
+    c.a = clamp(c.a * it.base.a, 0.0, 1.0);
+    return c;
+}
+
+// ---- rays ----
+
+// The nearest hit along the ray: stochastic coverage for surfaces with alpha
+// (a candidate is taken with the probability of its alpha), culled back
+// faces skipped (the instance says which are drawn two-sided).
+struct Hit {
+    bool hit;
+    float t;
+    int instance, prim;
+    vec2 bary;
+    bool front;
+    mat4x3 objectToWorld, worldToObject;
+};
+
+bool acceptCandidate(int id, int prim, vec2 bary, mat4x3 o2w, mat4x3 w2o, vec3 P, inout uint rng)
+{
+    Instance it = instances.inst[id];
+    int planes = int(it.ambient.w + 0.5);
+    for (int k = 0; k < planes; ++k)
+        if (dot(it.clip[k].xyz, P) + it.clip[k].w < 0.0)
+            return false;
+    if (it.base.a >= 0.999 && it.texRow0.w < 0.0 && (int(it.texRow1.w + 0.5) & 12) == 0)
+        return true; // a whole surface
+    Surface s;
+    fetchSurface(it, prim, bary, o2w, w2o, s);
+    float a = surfaceColor(it, s, 1.0).a;
+    return a >= 0.999 || rand(rng) < a;
+}
+
+Hit traceNearest(vec3 origin, vec3 dir, float tMin, float tMax, inout uint rng)
+{
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsCullBackFacingTrianglesEXT, MaskReflect, origin, tMin, dir, tMax);
+    while (rayQueryProceedEXT(rq)) {
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            if (acceptCandidate(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false), rayQueryGetIntersectionPrimitiveIndexEXT(rq, false),
+                                rayQueryGetIntersectionBarycentricsEXT(rq, false), rayQueryGetIntersectionObjectToWorldEXT(rq, false),
+                                rayQueryGetIntersectionWorldToObjectEXT(rq, false), origin + dir * rayQueryGetIntersectionTEXT(rq, false), rng))
+                rayQueryConfirmIntersectionEXT(rq);
+        }
+    }
+    Hit h;
+    h.hit = rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT;
+    h.t = 0.0;
+    h.instance = h.prim = 0;
+    h.bary = vec2(0.0);
+    h.front = true;
+    if (h.hit) {
+        h.t = rayQueryGetIntersectionTEXT(rq, true);
+        h.instance = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
+        h.prim = rayQueryGetIntersectionPrimitiveIndexEXT(rq, true);
+        h.bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
+        h.front = rayQueryGetIntersectionFrontFaceEXT(rq, true);
+        h.objectToWorld = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
+        h.worldToObject = rayQueryGetIntersectionWorldToObjectEXT(rq, true);
+    }
+    return h;
+}
+
+// The visibility of a light along a shadow ray: 0 behind a shadow caster.
+float traceShadow(vec3 origin, vec3 dir, float tMax, inout uint rng)
+{
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, MaskShadow, origin, 0.0, dir, tMax);
+    while (rayQueryProceedEXT(rq)) {
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            if (acceptCandidate(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false), rayQueryGetIntersectionPrimitiveIndexEXT(rq, false),
+                                rayQueryGetIntersectionBarycentricsEXT(rq, false), rayQueryGetIntersectionObjectToWorldEXT(rq, false),
+                                rayQueryGetIntersectionWorldToObjectEXT(rq, false), origin + dir * rayQueryGetIntersectionTEXT(rq, false), rng))
+                rayQueryConfirmIntersectionEXT(rq);
+        }
+    }
+    return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+}
+
+// ---- lighting of a hit (scene.frag's formulas, RTR§5) ----
+
+bool litBy(Instance it, int i)
+{
+    float layer = p.lightAxis[i].w;
+    float half16 = layer < 15.5 ? it.env.z : it.env.w;
+    float bit = layer < 15.5 ? layer : layer - 16.0;
+    return mod(floor(half16 / exp2(bit) + 0.5 / 65536.0), 2.0) >= 1.0;
+}
+
+vec3 envDir(Instance it, vec3 d)
+{
+    float c = it.env.x, s = it.env.y;
+    return vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z);
+}
+
+vec3 envLevel(int level, vec3 d)
+{
+    vec4 band = p.envBand[level];
+    float phi = atan(d.x, d.z);
+    float theta = acos(clamp(d.y, -1.0, 1.0));
+    float x = (phi / (2.0 * Pi) + 0.5) * band.y + 1.0;
+    float y = band.x + clamp(theta / Pi * band.z, 0.5, band.z - 0.5);
+    return textureLod(envAtlas, vec2(x, y) / p.envParams.zw, 0.0).rgb;
+}
+
+vec3 envPrefiltered(vec3 d, float r)
+{
+    float l = clamp(r, 0.0, 1.0) * (p.envParams.x - 1.0);
+    float l0 = floor(l);
+    float l1 = min(l0 + 1.0, p.envParams.x - 1.0);
+    return mix(envLevel(int(l0 + 0.5), d), envLevel(int(l1 + 0.5), d), l - l0);
+}
+
+vec3 envIrradiance(vec3 n)
+{
+    vec3 e = p.envSh[0].rgb * 0.282095;
+    e += p.envSh[1].rgb * (0.488603 * n.y) + p.envSh[2].rgb * (0.488603 * n.z) + p.envSh[3].rgb * (0.488603 * n.x);
+    e += p.envSh[4].rgb * (1.092548 * n.x * n.y) + p.envSh[5].rgb * (1.092548 * n.y * n.z);
+    e += p.envSh[6].rgb * (0.315392 * (3.0 * n.z * n.z - 1.0)) + p.envSh[7].rgb * (1.092548 * n.x * n.z);
+    e += p.envSh[8].rgb * (0.546274 * (n.x * n.x - n.y * n.y));
+    return max(e, vec3(0.0));
+}
+
+// Incident light E_l · NL of light i at P (scene.frag incident(); area lights:
+// the illuminance of the square as areaIlluminance(), diffuse only).
+vec3 incident(int i, vec3 P, vec3 n, out vec3 L, out float NL, out float dist)
+{
+    int type = int(p.lightPos[i].w + 0.5);
+    vec3 E = p.lightColor[i].rgb;
+    dist = 1e7;
+    if (type == 1) {
+        L = -normalize(p.lightDir[i].xyz);
+    } else if (type == 2 || type == 3) {
+        vec3 d = p.lightPos[i].xyz - P;
+        dist = max(length(d), 1e-4);
+        L = d / dist;
+        float t = dist / max(p.lightDir[i].w, 1e-6);
+        float w = clamp(1.0 - t * t * t * t, 0.0, 1.0);
+        E *= 100.0 / (dist * dist) * w * w;
+        if (type == 3) {
+            float cosTheta = dot(-L, normalize(p.lightDir[i].xyz));
+            float cIn = p.lightCone[i].x, cOut = p.lightCone[i].y;
+            E *= cIn <= cOut ? (cosTheta >= cOut ? 1.0 : 0.0) : clamp((cosTheta - cOut) / (cIn - cOut), 0.0, 1.0);
+        }
+    } else {
+        vec3 c = p.lightPos[i].xyz, d = normalize(p.lightDir[i].xyz);
+        vec3 toL = c - P;
+        dist = max(length(toL), 1e-4);
+        L = toL / dist;
+        NL = 0.0;
+        if (dot(P - c, d) <= 0.0)
+            return vec3(0.0);
+        vec3 ex = normalize(p.lightAxis[i].xyz);
+        vec3 ey = cross(-d, ex) * p.lightCone[i].y;
+        ex *= p.lightCone[i].x;
+        vec3 q[4] = vec3[4](c - ex - ey - P, c + ex - ey - P, c + ex + ey - P, c - ex + ey - P);
+        vec3 cr[4];
+        float cosSum = max(dot(L, n), 0.0);
+        for (int k = 0; k < 4; ++k) {
+            cr[k] = normalize(cross(q[k], q[(k + 1) % 4]));
+            cosSum += max(dot(normalize(q[k]), n), 0.0);
+        }
+        float g = 0.0;
+        for (int k = 0; k < 4; ++k)
+            g += acos(clamp(dot(-cr[k], cr[(k + 1) % 4]), -1.0, 1.0));
+        float illum = max(g - 2.0 * Pi, 0.0) * 0.2 * cosSum;
+        NL = illum > 0.0 ? 1.0 : 0.0;
+        return (p.lightCone[i].w > 0.5 ? 2.0 * Pi : 1.0) * E * illum;
+    }
+    NL = max(dot(n, L), 0.0);
+    return E * NL;
+}
+
+// The radiance leaving the hit towards the ray's origin (linear, not premultiplied).
+vec3 shadeHit(Instance it, Surface s, vec4 c, vec3 P, vec3 V, inout uint rng)
+{
+    int kind = int(it.emissive.a + 0.5);
+    if (kind < 2)
+        return c.rgb; // unlit: the colour itself
+    vec3 n = s.normal;
+    vec3 b = c.rgb;
+    float NV = max(dot(n, V), 1e-4);
+    int count = min(int(p.params3.x + 0.5), MaxLights);
+    // Shadows (scene.frag lightFactor()): the visibility of each shadow light
+    // × the receiver ALPHA; the others are scaled by its SHADOW_LIGHT_MASK there.
+    float factor[MaxLights];
+    vec3 E[MaxLights], Ls[MaxLights];
+    float NLs[MaxLights];
+    float others = 1.0;
+    vec3 Po = P + n * (p.params.z * max(length(P - p.cameraPos.xyz), 1.0) + 1e-3);
+    for (int i = 0; i < count; ++i) {
+        float dist;
+        E[i] = incident(i, P, n, Ls[i], NLs[i], dist);
+        factor[i] = litBy(it, i) ? 1.0 : 0.0;
+        if (p.lightShadow[i].x > 0.5 && it.pbr.w > 0.0) {
+            float vis = mix(1.0, traceShadow(Po, Ls[i], dist, rng), it.pbr.w);
+            others *= mix(p.lightShadow[i].y, 1.0, vis);
+            factor[i] *= p.lightShadow[i].z > 0.5 ? 0.0 : vis / max(mix(p.lightShadow[i].y, 1.0, vis), 1e-6);
+        }
+    }
+    vec3 Lo = vec3(0.0);
+    if (kind == 3) {
+        float r = clamp(it.pbr.x, 0.0, 1.0), m = clamp(it.pbr.y, 0.0, 1.0);
+        vec3 F0 = m * b;
+        vec3 fd = (1.0 - m) * (1.0 - F0) * b / Pi;
+        float a = max(r * r, 0.002);
+        float a2 = a * a;
+        for (int i = 0; i < count; ++i) {
+            float f = factor[i] * others;
+            if (NLs[i] <= 0.0 || f <= 0.0)
+                continue;
+            if (p.lightPos[i].w > 3.5) { // area: diffuse only
+                Lo += fd * p.lightColor[i].w * E[i] * f;
+                continue;
+            }
+            vec3 H = normalize(Ls[i] + V);
+            float NH = max(dot(n, H), 0.0), NL = NLs[i];
+            float dd = NH * NH * (a2 - 1.0) + 1.0;
+            float D = a2 / (Pi * dd * dd);
+            float kk = a * 0.5;
+            float g1l = NL / (NL * (1.0 - kk) + kk);
+            float g1v = NV / (NV * (1.0 - kk) + kk);
+            vec3 fs = (F0 + vec3((1.0 - m) * DielectricF0)) * (D * g1l * g1v / (4.0 * NL * NV));
+            Lo += (fd * p.lightColor[i].w + fs * p.lightCone[i].z) * E[i] * f;
+        }
+        float envScale = it.pbr.z;
+        if (p.envParams.x > 0.5 && envScale > 0.0) {
+            vec3 R = 2.0 * dot(n, V) * n - V;
+            float ar = r * r;
+            R = normalize(mix(n, R, (1.0 - ar) * (sqrt(1.0 - ar) + ar)));
+            vec3 pref = envPrefiltered(envDir(it, R), r);
+            vec2 ab = textureLod(dfgTable, vec2(NV, clamp(r, 0.5 / 64.0, 63.5 / 64.0) * 0.5), 0.0).rg; // the DFG band
+            vec3 irr = envIrradiance(envDir(it, n));
+            Lo += envScale * ((1.0 - m) * (1.0 - F0) * b * p.envParams.y * irr / Pi + pref * (F0 * ab.x + ab.y));
+        }
+    } else {
+        // Phong: ambient + Σ E · diffuse · NL / π, × base (the specular lobe is left out).
+        Lo = it.ambient.rgb;
+        for (int i = 0; i < count; ++i) {
+            float f = factor[i] * others;
+            if (NLs[i] > 0.0 && f > 0.0)
+                Lo += it.diffuse.rgb * p.lightColor[i].w / Pi * E[i] * f;
+        }
+        Lo *= b;
+    }
+    return Lo + it.emissive.rgb;
+}
+
+// One reflection ray from the view-space P along R. Returns 1: a miss, 2: a hit
+// (radiance × weight, the coverage, the hit's distance on screen in pixels).
+int trace(vec3 P, vec3 N, vec3 R, float rr, float wRough, vec2 full, inout uint rng,
+          out vec3 rad, out float cover, out float distPx, out float missCone)
+{
+    rad = vec3(0.0);
+    cover = 0.0;
+    distPx = 0.0;
+    float len = max(p.params.y, 1.0);
+    // Pixels per world unit at P, for the cone of a miss and of a hit that does not project.
+    vec4 c0 = p.proj * vec4(P, 1.0);
+    vec4 cx = p.proj * vec4(P + vec3(1.0, 0.0, 0.0), 1.0);
+    float pxPerUnit = length((cx.xy / cx.w - c0.xy / c0.w) * 0.5 * full);
+    vec2 s0 = (c0.xy / c0.w * 0.5 + 0.5) * full;
+    missCone = denoiseRadius(rr * rr, 0.25 * full.y);
+    vec3 Pw = (p.invView * vec4(P, 1.0)).xyz;
+    vec3 Nw = normalize(mat3(p.invView) * N), Rw = normalize(mat3(p.invView) * R);
+    float offset = p.params.z * max(-P.z, 1.0) + 1e-3;
+    Hit h = traceNearest(Pw + Nw * offset, Rw, 0.0, len, rng);
+    if (!h.hit)
+        return 1;
+    vec3 Hw = Pw + Nw * offset + Rw * h.t;
+    vec3 Hv = (p.view * vec4(Hw, 1.0)).xyz;
+    float dist = length(Hv - P);
+    float w = wRough * clamp(1.0 - DistanceFade * dist / p.params.y, 0.0, 1.0);
+    // The hit on screen: its projection, and whether the pre-pass shows this very point.
+    vec4 hc = p.proj * vec4(Hv, 1.0);
+    float seen = 0.0; // the share of the previous frame's colour
+    vec2 puv = vec2(0.0);
+    bool projects = hc.w > 1e-6;
+    vec2 hs = s0 + Rw.xy; // replaced below
+    if (projects) {
+        vec2 hu = hc.xy / hc.w * 0.5 + 0.5;
+        hs = hu * full;
+        distPx = min(length(hs - s0), 2.0 * (full.x + full.y));
+        if (p.params2.w > 0.5 && all(greaterThanEqual(hu, vec2(0.0))) && all(lessThan(hu, vec2(1.0)))) {
+            float d = texelFetch(normalDepth, ivec2(hs), 0).w;
+            float hd = -Hv.z;
+            if (d > 0.0 && abs(d - hd) < 0.02 * hd + 0.05) {
+                vec4 pc = p.reproj * vec4(Hv, 1.0);
+                if (pc.w > 0.0) {
+                    puv = pc.xy / pc.w * 0.5 + 0.5;
+                    float border = min(min(min(hu.x, 1.0 - hu.x), min(hu.y, 1.0 - hu.y)), min(min(puv.x, 1.0 - puv.x), min(puv.y, 1.0 - puv.y)));
+                    seen = clamp(border / max(p.params.x, 1e-4), 0.0, 1.0);
+                }
+            }
+        }
+    } else {
+        distPx = min(dist * pxPerUnit, 2.0 * (full.x + full.y));
+    }
+    float conePx = p.params2.z * rr * rr * distPx;
+    vec4 radiance = vec4(0.0);
+    if (seen > 0.0) {
+        float lod = conePx < 1.0 ? 0.0 : clamp(log2(conePx) - 2.0, 0.0, p.params.w - 1.0);
+        radiance = textureLod(history, puv, lod) * seen;
+    }
+    if (seen < 1.0) {
+        Instance it = instances.inst[h.instance];
+        Surface s;
+        fetchSurface(it, h.prim, h.bary, h.objectToWorld, h.worldToObject, s);
+        if (dot(s.normal, Rw) > 0.0)
+            s.normal = -s.normal; // a surface drawn two-sided, seen from its back
+        // The ray's footprint at the hit (world units): the pixel's spread over the path, and the lobe's.
+        float footprint = (dist + max(-P.z, 0.0)) / max(pxPerUnit * max(-P.z, 1e-3), 1e-6) + rr * rr * dist;
+        vec4 c = surfaceColor(it, s, footprint);
+        vec3 col = shadeHit(it, s, c, Hw, -Rw, rng);
+        radiance += vec4(col, 1.0) * (1.0 - seen);
+    }
+    // The frame is premultiplied: a faded surface gave less radiance, and it covers less.
+    rad = radiance.rgb * w;
+    cover = w * radiance.a;
+    return 2;
+}
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = ivec2(p.size.zw);
+    if (px.x >= outSize.x || px.y >= outSize.y)
+        return;
+    vec4 color = vec4(0.0), weight = vec4(0.0);
+    vec2 full = p.size.xy;
+    ivec2 tc = min(ivec2((vec2(px) + 0.5) * full / p.size.zw), ivec2(full) - 1);
+    vec4 nd = texelFetch(normalDepth, tc, 0);
+    vec4 mat = texelFetch(material, tc, 0);
+    float rr = mat.r * p.params2.x; // the ray roughness
+    float wRough = 1.0 - smoothstep(0.75 * p.params2.y, p.params2.y, rr);
+    if (nd.w > 0.0 && mat.g >= 0.5 && wRough > 0.0) {
+        vec2 uv = (vec2(tc) + 0.5) / full;
+        vec3 P = viewPos(uv, nd.w);
+        vec3 N = normalize(nd.xyz);
+        bool ortho = p.params4.w < 0.5;
+        vec3 V = ortho ? vec3(0.0, 0.0, 1.0) : normalize(-P);
+        vec3 mirror = reflect(-V, N);
+        float alpha = rr * rr;
+        int rays = 1;
+        if (alpha > 1e-4)
+            rays = clamp(int(round(mix(p.params4.x, p.params4.y, clamp(rr / p.params2.y, 0.0, 1.0)))), 1, RayCap);
+        vec3 helper = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(helper, N)), B = cross(N, T);
+        uint rng = hash(uint(px.x) * 1973u + uint(px.y) * 9277u + uint(p.params3.w) * 26699u) | 1u;
+        vec3 sum = vec3(0.0);
+        float coverSum = 0.0, distSum = 0.0, cone = 0.0;
+        int hits = 0;
+        for (int r = 0; r < rays; ++r) {
+            vec3 R = mirror;
+            if (alpha > 1e-4) {
+                vec2 u = vec2(rand(rng), rand(rng));
+                u.y *= 1.0 - clamp(p.params3.y, 0.0, 0.99);
+                float phi = 6.2831853 * u.x;
+                float cosT = sqrt((1.0 - u.y) / (1.0 + (alpha * alpha - 1.0) * u.y));
+                float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+                vec3 Hv = normalize(T * (sinT * cos(phi)) + B * (sinT * sin(phi)) + N * cosT);
+                vec3 Rs = reflect(-V, Hv);
+                if (dot(Rs, N) > 0.0)
+                    R = Rs;
+            }
+            if (dot(R, N) <= 1e-4)
+                continue; // into the surface (a normal turned away from the viewer)
+            vec3 rad;
+            float cover, distPx, missCone;
+            int res = trace(P, N, R, rr, wRough, full, rng, rad, cover, distPx, missCone);
+            cone = max(cone, missCone);
+            if (res == 2) {
+                sum += rad;
+                coverSum += cover;
+                distSum += distPx;
+                ++hits;
+            }
+        }
+        bool plain = p.params3.z > 0.5; // no denoise: the alpha is the weight
+        if (hits == 0) {
+            color = vec4(0.0, 0.0, 0.0, plain ? 0.0 : cone);
+        } else {
+            float n = float(rays);
+            color = vec4(sum / n, plain ? coverSum / n : denoiseRadius(alpha, distSum / float(hits)));
+            weight = vec4(coverSum / n);
+        }
+    }
+    imageStore(outColor, px, color);
+    imageStore(outWeight, px, weight);
+}

@@ -1,0 +1,4 @@
+<!-- DataGraphPoint: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M8 48 L20 30 L32 38 L44 18 L56 24 M40 18 a4 4 0 1 0 8 0 a4 4 0 1 0 -8 0"/></g>
+</svg>

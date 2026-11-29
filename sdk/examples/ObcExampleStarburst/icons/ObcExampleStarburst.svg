@@ -1,0 +1,16 @@
+<!-- ObcExampleStarburst: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <circle cx="32" cy="32" r="10" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 32 L58.0 32.0" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L54.5 45.0" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L45.0 54.5" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L32.0 58.0" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L19.0 54.5" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L9.5 45.0" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L6.0 32.0" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L9.5 19.0" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L19.0 9.5" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L32.0 6.0" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L45.0 9.5" stroke="currentColor" stroke-width="3"/>
+  <path d="M32 32 L54.5 19.0" stroke="currentColor" stroke-width="3"/>
+</svg>

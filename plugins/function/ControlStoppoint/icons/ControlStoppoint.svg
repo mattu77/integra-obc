@@ -1,0 +1,4 @@
+<!-- ControlStoppoint: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M14 22 H50 M14 42 H50 M26 12 L22 52 M42 12 L38 52"/></g>
+</svg>

@@ -1,0 +1,4 @@
+<!-- TFxSize: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M8 50 L14 32 L20 50 M10 44 H18"/><path d="M28 50 L40 12 L52 50 M32 38 H48"/></g>
+</svg>

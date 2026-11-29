@@ -1,0 +1,4 @@
+<!-- DataNumber: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M12 46 L20 18 M30 46 L38 18 M10 28 H42 M8 38 H40"/><circle cx="52" cy="46" r="4"/></g>
+</svg>

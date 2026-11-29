@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>OBC Database: busy-1</title>
+  <g fill="none" stroke="#010203" stroke-width="2.2" stroke-linecap="round">
+    <ellipse cx="13" cy="7" rx="9" ry="3.4"/>
+    <path d="M4 7v16c0 1.9 4 3.4 9 3.4s9-1.5 9-3.4V7"/>
+    <path d="M4 15c0 1.9 4 3.4 9 3.4s9-1.5 9-3.4"/>
+  </g>
+  <circle cx="24" cy="24" r="7.2" fill="#388bfd" stroke="#ffffff" stroke-width="1.4"/>
+  <path d="M24 27.6a3.6 3.6 0 1 1 3.6 -3.6" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round"/>
+</svg>

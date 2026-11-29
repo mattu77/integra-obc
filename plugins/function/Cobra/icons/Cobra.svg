@@ -1,0 +1,4 @@
+<!-- Cobra: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="6" y="14" width="22" height="12" rx="2"/><rect x="36" y="38" width="22" height="12" rx="2"/><path d="M17 30v14h14M27 40l4 4-4 4"/><path d="M42 20l12 0M48 14v12" stroke-width="2"/></g>
+</svg>

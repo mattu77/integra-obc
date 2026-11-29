@@ -1,0 +1,5 @@
+<!-- 2DLine: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M8 50 L26 18 L40 40 L58 12" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <circle cx="8" cy="50" r="4" fill="currentColor"/><circle cx="26" cy="18" r="4" fill="currentColor"/><circle cx="40" cy="40" r="4" fill="currentColor"/><circle cx="58" cy="12" r="4" fill="currentColor"/>
+</svg>

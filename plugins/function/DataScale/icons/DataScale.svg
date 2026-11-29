@@ -1,0 +1,4 @@
+<!-- DataScale: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="12" y="28" width="24" height="24"/><path d="M30 34 L52 12 M40 12 H52 V24"/></g>
+</svg>

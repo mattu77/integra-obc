@@ -1,0 +1,4 @@
+<!-- MultiPanel: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M6 18 L22 12 L42 12 L58 18 L58 50 L42 44 L22 44 L6 50 Z M22 12 V44 M42 12 V44" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+</svg>

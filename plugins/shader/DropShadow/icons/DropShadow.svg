@@ -1,0 +1,5 @@
+<!-- DropShadow: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="18" y="18" width="34" height="34" rx="3" fill="currentColor" fill-opacity="0.35"/>
+  <rect x="10" y="10" width="34" height="34" rx="3" fill="none" stroke="currentColor" stroke-width="3"/>
+</svg>

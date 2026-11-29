@@ -1,0 +1,4 @@
+<!-- ControlMultiHop: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M10 44 C18 20 26 20 32 32 C38 44 46 44 54 20 M10 44 H14 M54 20 H50"/></g>
+</svg>

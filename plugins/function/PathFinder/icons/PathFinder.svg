@@ -1,0 +1,4 @@
+<!-- PathFinder: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M6 44C14 14 26 14 32 32s14 30 26-10" stroke-dasharray="5 3"/><circle cx="6" cy="44" r="3"/><circle cx="32" cy="32" r="3"/><circle cx="58" cy="34" r="3"/></g>
+</svg>

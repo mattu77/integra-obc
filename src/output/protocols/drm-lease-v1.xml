@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The interface description of the Wayland DRM lease protocol (wp_drm_lease_*_v1), written
+     for OBC from the protocol's public specification: only the wire format (names, order and
+     types of requests and events), which a client must match. -->
+<protocol name="drm_lease_v1">
+  <interface name="wp_drm_lease_device_v1" version="1">
+    <request name="create_lease_request"><arg name="id" type="new_id" interface="wp_drm_lease_request_v1"/></request>
+    <request name="release"/>
+    <event name="drm_fd"><arg name="fd" type="fd"/></event>
+    <event name="connector"><arg name="id" type="new_id" interface="wp_drm_lease_connector_v1"/></event>
+    <event name="done"/>
+    <event name="released"/>
+  </interface>
+  <interface name="wp_drm_lease_connector_v1" version="1">
+    <event name="name"><arg name="name" type="string"/></event>
+    <event name="description"><arg name="description" type="string"/></event>
+    <event name="connector_id"><arg name="connector_id" type="uint"/></event>
+    <event name="done"/>
+    <event name="withdrawn"/>
+    <request name="destroy" type="destructor"/>
+  </interface>
+  <interface name="wp_drm_lease_request_v1" version="1">
+    <request name="request_connector"><arg name="connector" type="object" interface="wp_drm_lease_connector_v1"/></request>
+    <request name="submit" type="destructor"><arg name="id" type="new_id" interface="wp_drm_lease_v1"/></request>
+  </interface>
+  <interface name="wp_drm_lease_v1" version="1">
+    <event name="lease_fd"><arg name="leased_fd" type="fd"/></event>
+    <event name="finished"/>
+    <request name="destroy" type="destructor"/>
+  </interface>
+</protocol>

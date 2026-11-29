@@ -1,0 +1,122 @@
+{
+ "_note": {
+  "by": "tools/obcviewbench --transport",
+  "what": "SA16: shm against vk-opaque-fd, NB-2 1920x1080, 60 s each, private virtual KWin (60 Hz)"
+ },
+ "nb2.vdb 1920x1080 shm": {
+  "editorPresentCpuMs": {
+   "max": 1.386918,
+   "n": 3076,
+   "p50": 0.50244,
+   "p99": 1.106507
+  },
+  "editorPresentGpuMs": {
+   "max": 3.161792039871216,
+   "n": 3076,
+   "p50": 0.7934719920158386,
+   "p99": 1.193120002746582
+  },
+  "editorProcessCpuPct": 8.98132042953732,
+  "frameIntervalMs": {
+   "max": 38.523094,
+   "n": 3075,
+   "p50": 19.245693,
+   "p99": 25.544917
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 50.984094,
+   "n": 603,
+   "p50": 34.144793,
+   "p99": 43.865977
+  },
+  "missedPct": 1.3658536585365855,
+  "missedVblanks": 42,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 75.78218215564098,
+  "sa15": {
+   "editorCpu": false,
+   "editorGpu": false,
+   "intervalP99": false,
+   "latencyP50": false,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "nb2.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "shm",
+  "viewFrameCpuMs": {
+   "max": 34.805,
+   "n": 3076,
+   "p50": 17.267,
+   "p99": 23.251
+  },
+  "viewFrameGpuMs": {
+   "max": 13.3,
+   "n": 3076,
+   "p50": 4.12,
+   "p99": 5.864
+  }
+ },
+ "nb2.vdb 1920x1080 vk-opaque-fd": {
+  "editorPresentCpuMs": {
+   "max": 1.356045,
+   "n": 3431,
+   "p50": 0.450886,
+   "p99": 1.04564
+  },
+  "editorPresentGpuMs": {
+   "max": 0.27395200729370117,
+   "n": 3431,
+   "p50": 0.04979199916124344,
+   "p99": 0.12611199915409088
+  },
+  "editorProcessCpuPct": 9.086766897152136,
+  "frameIntervalMs": {
+   "max": 33.381076,
+   "n": 3430,
+   "p50": 16.791669,
+   "p99": 26.385601
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 52.077255,
+   "n": 596,
+   "p50": 32.401547,
+   "p99": 48.11081
+  },
+  "missedPct": 1.4868804664723032,
+  "missedVblanks": 51,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 74.87150295501348,
+  "sa15": {
+   "editorCpu": true,
+   "editorGpu": true,
+   "intervalP99": false,
+   "latencyP50": false,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "nb2.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "vk-opaque-fd",
+  "viewFrameCpuMs": {
+   "max": 32.103,
+   "n": 3431,
+   "p50": 14.946,
+   "p99": 25.003
+  },
+  "viewFrameGpuMs": {
+   "max": 12.034,
+   "n": 3431,
+   "p50": 3.695,
+   "p99": 8.309
+  }
+ }
+}

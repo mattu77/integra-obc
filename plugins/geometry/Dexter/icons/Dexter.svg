@@ -1,0 +1,4 @@
+<!-- Dexter: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M6 32 H58" stroke-width="3"/><path d="M14 24 h10 M30 24 h12 M48 24 h8 M10 40 h14 M30 40 h8 M44 40 h12"/></g>
+</svg>

@@ -1,0 +1,5 @@
+<!-- Eclipse: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <ellipse cx="32" cy="32" rx="26" ry="22" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="3"/>
+  <ellipse cx="38" cy="30" rx="12" ry="10" fill="none" stroke="currentColor" stroke-width="3"/>
+</svg>

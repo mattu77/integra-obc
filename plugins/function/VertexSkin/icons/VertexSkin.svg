@@ -1,0 +1,6 @@
+<!-- VertexSkin: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M10 44 L30 30 L54 40" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="30" cy="30" r="5" fill="currentColor"/>
+  <path d="M8 34 C20 16 40 16 56 28" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+</svg>

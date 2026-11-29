@@ -1,0 +1,4 @@
+<!-- CFxPlusPlus: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M6 34C16 10 28 10 36 34s16 24 22 0"/><rect x="8" y="26" width="8" height="8"/><rect x="26" y="16" width="10" height="10"/><rect x="44" y="34" width="12" height="12"/><path d="M48 8h8M52 4v8"/></g>
+</svg>

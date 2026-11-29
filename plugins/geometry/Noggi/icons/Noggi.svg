@@ -1,0 +1,4 @@
+<!-- Noggi: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M18 14 H52 Q58 14 56 20 L48 46 Q46 52 40 52 H12 Q6 52 8 46 L16 20 Q17 14 18 14 Z" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+</svg>

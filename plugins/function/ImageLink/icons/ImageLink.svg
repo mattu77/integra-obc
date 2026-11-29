@@ -1,0 +1,4 @@
+<!-- ImageLink: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="6" y="8" width="20" height="20" fill="currentColor" fill-opacity="0.5"/><rect x="38" y="8" width="20" height="20"/><rect x="38" y="36" width="20" height="20"/><path d="M26 18 H38 M26 18 L38 46"/></g>
+</svg>

@@ -1,0 +1,4 @@
+<!-- Cycloid: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M58 32 C50 22 40 20 34 10 C30 20 20 24 8 20 C16 28 16 36 8 44 C20 40 30 44 34 54 C40 44 50 42 58 32 Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+</svg>

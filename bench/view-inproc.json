@@ -1,0 +1,319 @@
+{
+ "_note": {
+  "by": "bench/view-latency.sh (tools/obcviewbench, SV\u00a77)",
+  "recorded": "2026-10-22T12:10:43",
+  "where": "current display"
+ },
+ "nb2.vdb 1920x1080": {
+  "bench": "NB-2",
+  "editorPresentCpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorPresentGpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorProcessCpuPct": 70.29401950632955,
+  "frameIntervalMs": {
+   "max": 23.479422,
+   "n": 3590,
+   "p50": 16.68516,
+   "p99": 17.74787
+  },
+  "gpu": "Vulkan",
+  "inputToPresentMs": {
+   "max": 34.591291,
+   "n": 598,
+   "p50": 24.840355,
+   "p99": 33.869129
+  },
+  "missedPct": 0,
+  "missedVblanks": 0,
+  "mode": "inproc",
+  "platform": "wayland",
+  "refreshHz": 59.95100021362305,
+  "rendererProcessCpuPct": 0,
+  "scene": "nb2.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "in-process",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 23.283236,
+   "n": 3590,
+   "p50": 16.550017,
+   "p99": 17.628371
+  },
+  "viewFrameGpuMs": {
+   "max": 2.120863914489746,
+   "n": 3590,
+   "p50": 1.600864052772522,
+   "p99": 2.0095999240875244
+  }
+ },
+ "nb2.vdb 2560x1440": {
+  "bench": "NB-2",
+  "editorPresentCpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorPresentGpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorProcessCpuPct": 56.50651379971651,
+  "frameIntervalMs": {
+   "max": 20.130168,
+   "n": 3595,
+   "p50": 16.683693,
+   "p99": 17.777553
+  },
+  "gpu": "Vulkan",
+  "inputToPresentMs": {
+   "max": 34.242922,
+   "n": 599,
+   "p50": 25.049251,
+   "p99": 33.597864
+  },
+  "missedPct": 0,
+  "missedVblanks": 0,
+  "mode": "inproc",
+  "platform": "wayland",
+  "refreshHz": 59.95100021362305,
+  "rendererProcessCpuPct": 0,
+  "scene": "nb2.vdb",
+  "seconds": 60,
+  "size": "2560x1440",
+  "transport": "in-process",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 20.004313,
+   "n": 3595,
+   "p50": 16.573484,
+   "p99": 17.659171
+  },
+  "viewFrameGpuMs": {
+   "max": 2.888063907623291,
+   "n": 3595,
+   "p50": 2.2145919799804688,
+   "p99": 2.713536024093628
+  }
+ },
+ "nb3.vdb 1920x1080": {
+  "bench": "NB-3",
+  "editorPresentCpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorPresentGpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorProcessCpuPct": 70.50112289771391,
+  "frameIntervalMs": {
+   "max": 20.23004,
+   "n": 3572,
+   "p50": 16.683904,
+   "p99": 17.825185
+  },
+  "gpu": "Vulkan",
+  "inputToPresentMs": {
+   "max": 36.403122,
+   "n": 595,
+   "p50": 24.628176,
+   "p99": 33.968096
+  },
+  "missedPct": 0,
+  "missedVblanks": 0,
+  "mode": "inproc",
+  "platform": "wayland",
+  "refreshHz": 59.95100021362305,
+  "rendererProcessCpuPct": 0,
+  "scene": "nb3.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "in-process",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 20.067938,
+   "n": 3572,
+   "p50": 16.52243,
+   "p99": 17.670485
+  },
+  "viewFrameGpuMs": {
+   "max": 0.9568319916725159,
+   "n": 3572,
+   "p50": 0.79203200340271,
+   "p99": 0.9170560240745544
+  }
+ },
+ "nb3.vdb 2560x1440": {
+  "bench": "NB-3",
+  "editorPresentCpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorPresentGpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorProcessCpuPct": 51.37808212351749,
+  "frameIntervalMs": {
+   "max": 20.220404,
+   "n": 3609,
+   "p50": 16.679295,
+   "p99": 17.735928
+  },
+  "gpu": "Vulkan",
+  "inputToPresentMs": {
+   "max": 35.574383,
+   "n": 601,
+   "p50": 26.207436,
+   "p99": 33.741111
+  },
+  "missedPct": 0,
+  "missedVblanks": 0,
+  "mode": "inproc",
+  "platform": "wayland",
+  "refreshHz": 59.95100021362305,
+  "rendererProcessCpuPct": 0,
+  "scene": "nb3.vdb",
+  "seconds": 60,
+  "size": "2560x1440",
+  "transport": "in-process",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 20.086657,
+   "n": 3609,
+   "p50": 16.568595,
+   "p99": 17.624112
+  },
+  "viewFrameGpuMs": {
+   "max": 1.0868159532546997,
+   "n": 3609,
+   "p50": 0.9045439958572388,
+   "p99": 1.027392029762268
+  }
+ },
+ "parts_v4.vdb 1920x1080": {
+  "bench": "NB-1",
+  "editorPresentCpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorPresentGpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorProcessCpuPct": 2.975374972767341,
+  "frameIntervalMs": {
+   "max": 2602.935051,
+   "n": 596,
+   "p50": 99.943201,
+   "p99": 100.978603
+  },
+  "gpu": "Vulkan",
+  "inputToPresentMs": {
+   "max": 2.826699,
+   "n": 596,
+   "p50": 0.961789,
+   "p99": 1.260571
+  },
+  "missedPct": 100,
+  "missedVblanks": 596,
+  "mode": "inproc",
+  "platform": "wayland",
+  "refreshHz": 59.95100021362305,
+  "rendererProcessCpuPct": 0,
+  "scene": "parts_v4.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "in-process",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 2.538184,
+   "n": 596,
+   "p50": 0.666289,
+   "p99": 0.878188
+  },
+  "viewFrameGpuMs": {
+   "max": 0.225600004196167,
+   "n": 596,
+   "p50": 0.17718400061130524,
+   "p99": 0.1828799992799759
+  }
+ },
+ "parts_v4.vdb 2560x1440": {
+  "bench": "NB-1",
+  "editorPresentCpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorPresentGpuMs": {
+   "max": 0,
+   "n": 0,
+   "p50": 0,
+   "p99": 0
+  },
+  "editorProcessCpuPct": 2.9476878469058074,
+  "frameIntervalMs": {
+   "max": 2603.475904,
+   "n": 603,
+   "p50": 100.045449,
+   "p99": 100.847789
+  },
+  "gpu": "Vulkan",
+  "inputToPresentMs": {
+   "max": 2.786611,
+   "n": 603,
+   "p50": 0.934271,
+   "p99": 1.227815
+  },
+  "missedPct": 100,
+  "missedVblanks": 603,
+  "mode": "inproc",
+  "platform": "wayland",
+  "refreshHz": 59.95100021362305,
+  "rendererProcessCpuPct": 0,
+  "scene": "parts_v4.vdb",
+  "seconds": 60,
+  "size": "2560x1440",
+  "transport": "in-process",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 2.505288,
+   "n": 603,
+   "p50": 0.643102,
+   "p99": 0.853743
+  },
+  "viewFrameGpuMs": {
+   "max": 0.3891200125217438,
+   "n": 603,
+   "p50": 0.30643200874328613,
+   "p99": 0.3107840120792389
+  }
+ }
+}

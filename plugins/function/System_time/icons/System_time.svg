@@ -1,0 +1,4 @@
+<!-- System_time: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="6" y="22" width="52" height="22" rx="3"/><path d="M14 28v10M22 28v10M31 30v1M31 36v1M40 28v10M48 28v10"/></g>
+</svg>

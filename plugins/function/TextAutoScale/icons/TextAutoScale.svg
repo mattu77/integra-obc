@@ -1,0 +1,4 @@
+<!-- TextAutoScale: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="6" y="12" width="52" height="40" rx="2" stroke-dasharray="4 3"/><path d="M18 44L28 22l10 22M22 36h12"/><path d="M44 40l8-8M52 40v-8h-8"/></g>
+</svg>

@@ -1,0 +1,4 @@
+<!-- Filecard: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M8 52 V22 Q8 16 14 16 H34 Q38 16 40 12 Q42 8 46 8 H50 Q56 8 56 14 V52 Z" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+</svg>

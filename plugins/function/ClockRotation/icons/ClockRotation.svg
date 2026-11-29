@@ -1,0 +1,4 @@
+<!-- ClockRotation: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><circle cx="32" cy="32" r="24"/><path d="M32 32V12"/><path d="M44 12a24 24 0 0 1 12 20" stroke-dasharray="3 3"/><path d="M52 24l4 8 4-8"/></g>
+</svg>

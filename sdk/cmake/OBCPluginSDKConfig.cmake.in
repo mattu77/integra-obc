@@ -1,0 +1,10 @@
+# OBC Plugin SDK @OBC_SDK_VERSION@ (specs/plugins/sdk/build.md, SKB§1): the
+# headers as the INTERFACE target OBC::PluginSDK and obc_add_plugin(). The SDK
+# has no link-time library: modules link against nothing of OBC.
+get_filename_component(_obc_sdk_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+if(NOT TARGET OBC::PluginSDK)
+    add_library(OBC::PluginSDK INTERFACE IMPORTED)
+    set_target_properties(OBC::PluginSDK PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_obc_sdk_prefix}/include")
+endif()
+set(OBC_STAGE_TEMPLATE "${_obc_sdk_prefix}/share/obc/sdk/glsl/obc_stage_template_v1/scene.frag")
+include("${CMAKE_CURRENT_LIST_DIR}/OBCPlugin.cmake")

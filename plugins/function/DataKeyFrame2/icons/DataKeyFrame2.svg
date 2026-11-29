@@ -1,0 +1,4 @@
+<!-- DataKeyFrame2: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M32 8 L52 32 L32 56 L12 32 Z"/><path d="M26 26 H38 V32 H26 V40 H38"/></g>
+</svg>

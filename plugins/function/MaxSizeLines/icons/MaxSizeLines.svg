@@ -1,0 +1,5 @@
+<!-- MaxSizeLines: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M14 18 H50 M14 32 H44 M14 46 H50" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+  <path d="M4 32 H8 M60 32 H56" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+</svg>

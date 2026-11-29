@@ -1,0 +1,13 @@
+add_subdirectory(obcctl)
+add_subdirectory(obchost)
+add_subdirectory(obcgh)
+add_subdirectory(obccodec)
+add_subdirectory(obcrender)
+add_subdirectory(obcplugincheck)
+add_subdirectory(obcnativegen)
+add_subdirectory(obcnativebench)
+add_subdirectory(obcscriptbench)
+add_subdirectory(obcoutbench)
+if(NOT WIN32) # the cross-process view: W2
+    add_subdirectory(obcviewbench)
+endif()

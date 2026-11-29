@@ -1,0 +1,153 @@
+// Written by a B4m generator from the recorded descriptor (specs/plugins/vectors/b4m/descriptors.json,
+// BUILT_IN*GEOM*ScatterChart) and the stored block (storage.json, PB4M§14): stored order = declaration order,
+// the hidden stored parameters flagged; the INFO entry is the host's trailing one; reviewed (SKM§3.2).
+#pragma once
+
+#include <obc/plugin.hpp>
+
+#include <cmath>
+
+namespace obc::plugins::ScatterChart {
+
+constexpr const char *Name = "ScatterChart";
+constexpr const char *DisplayName = "Scatter Chart";
+constexpr const char *Folder = "VisualDataTools";
+constexpr uint32_t EnginesListed = 0;
+
+enum Param : uint32_t {
+    P_SharedMem,
+    P_SpecifyXValues,
+    P_KeyDataX,
+    P_KeyDataY,
+    P_KeyDataZ,
+    P_TransferMode,
+    P_DataX,
+    P_DataY,
+    P_DataZPosition,
+    P_DataZ,
+    P_DataDelim,
+    P_NumberFormat,
+    P_DecimalPoint,
+    P_DataXFit,
+    P_DataXScale,
+    P_DataXOffset,
+    P_DataXAutoScale,
+    P_DataXFitSize,
+    P_DataXDetectLimits,
+    P_DataXLimitThreshold,
+    P_DataXStart,
+    P_DataXStop,
+    P_DataYFit,
+    P_DataYScale,
+    P_DataYOffset,
+    P_DataYAutoScale,
+    P_DataYFitSize,
+    P_DataYDetectLimits,
+    P_DataYLimitThreshold,
+    P_DataYStart,
+    P_DataYStop,
+    P_DataZFit,
+    P_DataZScale,
+    P_DataZOffset,
+    P_DataZAutoScale,
+    P_DataZFitSize,
+    P_DataZDetectLimits,
+    P_DataZLimitThreshold,
+    P_DataZStart,
+    P_DataZStop,
+    P_DataAnimation,
+    P_AnimationMode,
+    P_AnimationBalance,
+    P_AnimationDuration,
+    P_AnimationProgress,
+    P_HDataAnimation,
+    P_HAnimationDuration,
+    P_HAlignment,
+    P_Width,
+    P_Container,
+    P_UseChildContainer,
+    P_DataZSizeX,
+    P_DataZSizeY,
+    P_DataZSizeZ,
+    P_CenterContainer,
+    P_FitWidth,
+    P_AnimatePosition,
+    P_AnimateScaling,
+    P_RelativeLength,
+    P_ConstSpeed,
+    P_TotalLength,
+    ParamCount = 61
+};
+
+inline const obc::ParamList &params()
+{
+    static const obc::ParamList list = [] {
+        obc::ParamList l{
+            obc::radioParam("SharedMem", "Shared Mem.", 3, {" Scene ", " Global ", " Distributed ", " Inactive "}),
+            obc::boolParam("SpecifyXValues", "Specify X Values", true),
+            obc::stringParam("KeyDataX", "  Key DataX", "DataX", 40, 100, ""),
+            obc::stringParam("KeyDataY", "Key DataY", "DataY", 40, 100, ""),
+            obc::stringParam("KeyDataZ", "Key DataZ", "DataZ", 40, 100, ""),
+            obc::radioParam("TransferMode", "Transfer Mode", 0, {" String ", " Array "}),
+            obc::stringParam("DataX", "  DataX", "", 40, 65000, ""),
+            obc::stringParam("DataY", "DataY", "", 40, 65000, ""),
+            obc::boolParam("DataZPosition", "DataZ Position", false),
+            obc::stringParam("DataZ", "DataZ", "", 40, 65000, ""),
+            obc::stringParam("DataDelim", "Data Delim.", ",", 40, 100, ""),
+            obc::radioParam("NumberFormat", "Number Format", 0, {" System Locale ", " Custom "}),
+            obc::stringParam("DecimalPoint", "  Decimal Symbol", ".", 40, 2, ""),
+            obc::boolParam("DataXFit", "DataX Fit", false),
+            obc::floatParam("DataXScale", "  DataX Scale", 1.0, -100000.0, 100000.0),
+            obc::floatParam("DataXOffset", "  DataX Offset", 0.0, -100000.0, 100000.0),
+            obc::boolParam("DataXAutoScale", "  DataX Auto Scale", false),
+            obc::radioParam("DataXFitSize", "    DataX Fit Size", 0, {" Total ", " Current "}),
+            obc::boolParam("DataXDetectLimits", "    DataX Detect Limits", false),
+            obc::floatParam("DataXLimitThreshold", "    DataX Threshold", 0.0, 0.0, 100000.0),
+            obc::floatParam("DataXStart", "    DataX Start", 0.0, -100000.0, 100000.0),
+            obc::floatParam("DataXStop", "    DataX Stop", 100.0, -100000.0, 100000.0),
+            obc::boolParam("DataYFit", "DataY Fit", false),
+            obc::floatParam("DataYScale", "  DataY Scale", 1.0, -100000.0, 100000.0),
+            obc::floatParam("DataYOffset", "  DataY Offset", 0.0, -100000.0, 100000.0),
+            obc::boolParam("DataYAutoScale", "  DataY Auto Scale", false),
+            obc::radioParam("DataYFitSize", "    DataY Fit Size", 0, {" Total ", " Current "}),
+            obc::boolParam("DataYDetectLimits", "    DataY Detect Limits", false),
+            obc::floatParam("DataYLimitThreshold", "    DataY Threshold", 0.0, 0.0, 100000.0),
+            obc::floatParam("DataYStart", "    DataY Start", 0.0, -100000.0, 100000.0),
+            obc::floatParam("DataYStop", "    DataY Stop", 100.0, -100000.0, 100000.0),
+            obc::boolParam("DataZFit", "DataZ Fit", false),
+            obc::floatParam("DataZScale", "  DataZ Scale", 1.0, -100000.0, 100000.0),
+            obc::floatParam("DataZOffset", "  DataZ Offset", 0.0, -100000.0, 100000.0),
+            obc::boolParam("DataZAutoScale", "  DataZ Auto Scale", false),
+            obc::radioParam("DataZFitSize", "    DataZ Fit Size", 0, {" Total ", " Current "}),
+            obc::boolParam("DataZDetectLimits", "    DataZ Detect Limits", false),
+            obc::floatParam("DataZLimitThreshold", "    DataZ Threshold", 0.0, 0.0, 100000.0),
+            obc::floatParam("DataZStart", "    DataZ Start", 0.0, -100000.0, 100000.0),
+            obc::floatParam("DataZStop", "    DataZ Stop", 100.0, -100000.0, 100000.0),
+            obc::radioParam("DataAnimation", "Values Animation", 0, {" Disable ", " Timer ", " Director "}),
+            obc::radioParam("AnimationMode", "  Animation Mode", 0, {"Concurrent", "Left to Right", "Right to Left"}),
+            obc::boolParam("AnimationBalance", "  Balance Speed", true),
+            obc::floatParam("AnimationDuration", "  Duration[sec.]", 1.5, 0.1, 60.0).descriptor("\"AnimationDuration\" \"  Duration[sec.]\" FLOAT 1.500000 0.100000 60.000000"),
+            obc::floatParam("AnimationProgress", "", 0.0, -1.0e30, 1.0e30).flags(OBC_PF_HIDDEN | OBC_PF_NOT_IN_DESCRIPTOR | OBC_PF_NO_CLAMP),
+            obc::radioParam("HDataAnimation", "Data Nodes Animation", 0, {" Disable ", " Timer "}),
+            obc::floatParam("HAnimationDuration", "  Duration[sec.]", 1.5, 0.1, 60.0).descriptor("\"HAnimationDuration\" \"  Duration[sec.]\" FLOAT 1.500000 0.100000 60.000000"),
+            obc::radioParam("HAlignment", "Horizontal Alignment", 0, {" Left ", " Center ", " Right "}),
+            obc::floatParam("Width", "Chart Width", 50.0, 0.0, 100000.0),
+            obc::containerParam("Container", "Container"),
+            obc::boolParam("UseChildContainer", "Use Child Containers", false),
+            obc::boolParam("DataZSizeX", "DataZ SizeX", false),
+            obc::boolParam("DataZSizeY", "DataZ SizeY", false),
+            obc::boolParam("DataZSizeZ", "DataZ SizeZ", false),
+            obc::boolParam("CenterContainer", "Center Container", false),
+            obc::boolParam("FitWidth", "Fit Width", false),
+            obc::radioParam("AnimatePosition", "Animate Position", 0, {" None ", " Y "}),
+            obc::radioParam("AnimateScaling", "Animate Scaling", 1, {" None ", " XYZ ", " Y "}),
+            obc::boolParam("RelativeLength", "  Relative Length", false),
+            obc::boolParam("ConstSpeed", "  Const. Speed", true),
+            obc::floatParam("TotalLength", "  Total Length[%]", 100.0, 0.0, 100000.0).descriptor("\"TotalLength\" \"  Total Length[%]\" FLOAT 100.000000 0.000000 100000.000000"),
+        };
+        return l;
+    }();
+    return list;
+}
+
+} // namespace obc::plugins::ScatterChart

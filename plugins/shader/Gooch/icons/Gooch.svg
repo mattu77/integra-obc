@@ -1,0 +1,5 @@
+<!-- Gooch: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="currentColor" stop-opacity="0.2"/><stop offset="1" stop-color="currentColor"/></linearGradient></defs>
+  <circle cx="32" cy="32" r="22" fill="url(#g)" stroke="currentColor" stroke-width="3"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="folder" viewBox="0 0 16 16"><path d="M1 3.5C1 2.7 1.7 2 2.5 2h3.6l1.5 1.5h5.9c.8 0 1.5.7 1.5 1.5v7.5c0 .8-.7 1.5-1.5 1.5h-11C1.7 14 1 13.3 1 12.5z"/></symbol>
+  <symbol id="project" viewBox="0 0 16 16"><path d="M2 2h12v12H2z M4 4v8h8V4z M6 6h4v4H6z"/></symbol>
+  <symbol id="file" viewBox="0 0 16 16"><path d="M3 1h6l4 4v10H3z M9 1v4h4" /></symbol>
+  <symbol id="scene" viewBox="0 0 16 16"><path d="M1 3h14v10H1z M3 11l3-4 2 2.5 2-3 3 4.5z"/></symbol>
+  <symbol id="image" viewBox="0 0 16 16"><path d="M2 2h12v12H2z M4 12l3-4 2 2 1.5-2L13 12z M10.5 6.5a1.5 1.5 0 1 0 0-.1"/></symbol>
+  <symbol id="material" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></symbol>
+  <symbol id="geom" viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15l-6-3.5v-7z"/></symbol>
+  <symbol id="font" viewBox="0 0 16 16"><path d="M3 14L7 2h2l4 12h-2l-1-3H6l-1 3z M6.6 9h2.8L8 4.6z"/></symbol>
+</svg>

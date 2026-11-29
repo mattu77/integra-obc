@@ -1,0 +1,5 @@
+<!-- Torus: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <ellipse cx="32" cy="32" rx="26" ry="16" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="32" cy="31" rx="10" ry="5" fill="none" stroke="currentColor" stroke-width="3"/>
+</svg>

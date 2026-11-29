@@ -1,0 +1,5 @@
+<!-- ChromaKeyer: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="8" y="12" width="48" height="40" rx="3" fill="currentColor" fill-opacity="0.3"/>
+  <path d="M20 46 C20 30 26 22 32 22 C38 22 44 30 44 46 Z" fill="none" stroke="currentColor" stroke-width="3"/>
+</svg>

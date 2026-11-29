@@ -1,0 +1,5 @@
+<!-- FrameMask: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="6" y="12" width="52" height="40" fill="none" stroke="currentColor" stroke-width="3"/>
+  <rect x="14" y="20" width="36" height="24" fill="currentColor" fill-opacity="0.5"/>
+</svg>

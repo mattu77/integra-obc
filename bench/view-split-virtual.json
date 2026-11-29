@@ -1,0 +1,367 @@
+{
+ "_note": {
+  "by": "bench/view-latency.sh (tools/obcviewbench, SV\u00a77)",
+  "recorded": "2026-10-22T08:10:10",
+  "where": "private virtual KWin (60 Hz, no real monitor)"
+ },
+ "nb2.vdb 1920x1080 vk-opaque-fd": {
+  "bench": "NB-2",
+  "editorPresentCpuMs": {
+   "max": 1.065972,
+   "n": 3105,
+   "p50": 0.423589,
+   "p99": 0.892143
+  },
+  "editorPresentGpuMs": {
+   "max": 0.1340160071849823,
+   "n": 3105,
+   "p50": 0.04816000163555145,
+   "p99": 0.1236800029873848
+  },
+  "editorProcessCpuPct": 7.980270165829398,
+  "frameIntervalMs": {
+   "max": 34.980168,
+   "n": 3104,
+   "p50": 19.227883,
+   "p99": 27.715245
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 48.678132,
+   "n": 594,
+   "p50": 27.308906,
+   "p99": 46.480915
+  },
+  "missedPct": 6.894329896907217,
+  "missedVblanks": 214,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 71.27135872578505,
+  "sa15": {
+   "editorCpu": true,
+   "editorGpu": true,
+   "intervalP99": false,
+   "latencyP50": false,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "nb2.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "vk-opaque-fd",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 33.388,
+   "n": 3105,
+   "p50": 18.07,
+   "p99": 26.063
+  },
+  "viewFrameGpuMs": {
+   "max": 9.115,
+   "n": 3105,
+   "p50": 4.153,
+   "p99": 8.46
+  }
+ },
+ "nb2.vdb 2560x1440 vk-opaque-fd": {
+  "bench": "NB-2",
+  "editorPresentCpuMs": {
+   "max": 1.170794,
+   "n": 3303,
+   "p50": 0.457204,
+   "p99": 0.992102
+  },
+  "editorPresentGpuMs": {
+   "max": 0.29468798637390137,
+   "n": 3303,
+   "p50": 0.0793600007891655,
+   "p99": 0.1823039948940277
+  },
+  "editorProcessCpuPct": 8.783703826678844,
+  "frameIntervalMs": {
+   "max": 31.79602,
+   "n": 3302,
+   "p50": 17.491272,
+   "p99": 27.235362
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 54.171874,
+   "n": 602,
+   "p50": 27.367852,
+   "p99": 50.331563
+  },
+  "missedPct": 1.5748031496062993,
+  "missedVblanks": 52,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 70.82261143853242,
+  "sa15": {
+   "editorCpu": true,
+   "editorGpu": true,
+   "intervalP99": false,
+   "latencyP50": false,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "nb2.vdb",
+  "seconds": 60,
+  "size": "2560x1440",
+  "transport": "vk-opaque-fd",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 30.412,
+   "n": 3303,
+   "p50": 16.167,
+   "p99": 25.312
+  },
+  "viewFrameGpuMs": {
+   "max": 12.051,
+   "n": 3303,
+   "p50": 4.59,
+   "p99": 10.259
+  }
+ },
+ "nb3.vdb 1920x1080 vk-opaque-fd": {
+  "bench": "NB-3",
+  "editorPresentCpuMs": {
+   "max": 1.036516,
+   "n": 3159,
+   "p50": 0.470547,
+   "p99": 0.946655
+  },
+  "editorPresentGpuMs": {
+   "max": 0.22057600319385529,
+   "n": 3159,
+   "p50": 0.19894400238990784,
+   "p99": 0.2130880057811737
+  },
+  "editorProcessCpuPct": 8.445086589808854,
+  "frameIntervalMs": {
+   "max": 31.745173,
+   "n": 3158,
+   "p50": 18.571302,
+   "p99": 26.046378
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 48.445768,
+   "n": 600,
+   "p50": 32.15242,
+   "p99": 42.793417
+  },
+  "missedPct": 1.6466117796073465,
+  "missedVblanks": 52,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 73.2644607476169,
+  "sa15": {
+   "editorCpu": true,
+   "editorGpu": true,
+   "intervalP99": false,
+   "latencyP50": false,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "nb3.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "vk-opaque-fd",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 30.045,
+   "n": 3159,
+   "p50": 17.074,
+   "p99": 24.312
+  },
+  "viewFrameGpuMs": {
+   "max": 7.591,
+   "n": 3159,
+   "p50": 4.286,
+   "p99": 6.373
+  }
+ },
+ "nb3.vdb 2560x1440 vk-opaque-fd": {
+  "bench": "NB-3",
+  "editorPresentCpuMs": {
+   "max": 1.033617,
+   "n": 3224,
+   "p50": 0.406231,
+   "p99": 0.859999
+  },
+  "editorPresentGpuMs": {
+   "max": 0.3362880051136017,
+   "n": 3224,
+   "p50": 0.30857598781585693,
+   "p99": 0.32742398977279663
+  },
+  "editorProcessCpuPct": 7.948717948717947,
+  "frameIntervalMs": {
+   "max": 31.439616,
+   "n": 3223,
+   "p50": 18.000277,
+   "p99": 25.078793
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 49.239238,
+   "n": 597,
+   "p50": 32.138312,
+   "p99": 44.747445
+  },
+  "missedPct": 1.1479987589202607,
+  "missedVblanks": 37,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 72.80847006874404,
+  "sa15": {
+   "editorCpu": true,
+   "editorGpu": false,
+   "intervalP99": false,
+   "latencyP50": true,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "nb3.vdb",
+  "seconds": 60,
+  "size": "2560x1440",
+  "transport": "vk-opaque-fd",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 29.954,
+   "n": 3224,
+   "p50": 16.459,
+   "p99": 23.502
+  },
+  "viewFrameGpuMs": {
+   "max": 8.01,
+   "n": 3224,
+   "p50": 4.326,
+   "p99": 6.905
+  }
+ },
+ "parts_v4.vdb 1920x1080 vk-opaque-fd": {
+  "bench": "NB-1",
+  "editorPresentCpuMs": {
+   "max": 1.348357,
+   "n": 601,
+   "p50": 0.393999,
+   "p99": 0.753433
+  },
+  "editorPresentGpuMs": {
+   "max": 0.27430400252342224,
+   "n": 601,
+   "p50": 0.24208000302314758,
+   "p99": 0.2523519992828369
+  },
+  "editorProcessCpuPct": 2.5082063890227095,
+  "frameIntervalMs": {
+   "max": 102.510296,
+   "n": 600,
+   "p50": 99.925668,
+   "p99": 101.458273
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 8.027943,
+   "n": 601,
+   "p50": 4.681832,
+   "p99": 7.395807
+  },
+  "missedPct": 100,
+  "missedVblanks": 600,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 8.189776899181021,
+  "sa15": {
+   "editorCpu": true,
+   "editorGpu": true,
+   "intervalP99": false,
+   "latencyP50": true,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "parts_v4.vdb",
+  "seconds": 60,
+  "size": "1920x1080",
+  "transport": "vk-opaque-fd",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 6.175,
+   "n": 601,
+   "p50": 2.907,
+   "p99": 5.533
+  },
+  "viewFrameGpuMs": {
+   "max": 3.181,
+   "n": 601,
+   "p50": 1.524,
+   "p99": 3.175
+  }
+ },
+ "parts_v4.vdb 2560x1440 vk-opaque-fd": {
+  "bench": "NB-1",
+  "editorPresentCpuMs": {
+   "max": 1.741726,
+   "n": 599,
+   "p50": 0.43718,
+   "p99": 0.889625
+  },
+  "editorPresentGpuMs": {
+   "max": 0.44121599197387695,
+   "n": 599,
+   "p50": 0.41276800632476807,
+   "p99": 0.42579200863838196
+  },
+  "editorProcessCpuPct": 2.5447349953214804,
+  "frameIntervalMs": {
+   "max": 103.263049,
+   "n": 598,
+   "p50": 99.923573,
+   "p99": 102.15138
+  },
+  "gpu": "NVIDIA RTX A4000",
+  "inputToPresentMs": {
+   "max": 21.222839,
+   "n": 598,
+   "p50": 5.790498,
+   "p99": 8.024801
+  },
+  "missedPct": 99.83277591973244,
+  "missedVblanks": 597,
+  "mode": "split",
+  "platform": "wayland",
+  "refreshHz": 60,
+  "rendererProcessCpuPct": 8.321080069509424,
+  "sa15": {
+   "editorCpu": true,
+   "editorGpu": false,
+   "intervalP99": false,
+   "latencyP50": false,
+   "latencyP99": true,
+   "missedPct": false
+  },
+  "scene": "parts_v4.vdb",
+  "seconds": 60,
+  "size": "2560x1440",
+  "transport": "vk-opaque-fd",
+  "transportAsked": "auto",
+  "viewFrameCpuMs": {
+   "max": 6.12,
+   "n": 599,
+   "p50": 3.81,
+   "p99": 6.013
+  },
+  "viewFrameGpuMs": {
+   "max": 4.194,
+   "n": 599,
+   "p50": 2.523,
+   "p99": 4.111
+  }
+ }
+}

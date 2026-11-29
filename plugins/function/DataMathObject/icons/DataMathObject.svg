@@ -1,0 +1,4 @@
+<!-- DataMathObject: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M12 20 H28 M20 12 V28 M36 20 H52 M14 38 L26 50 M26 38 L14 50 M36 44 H52"/><circle cx="44" cy="38" r="1.5"/><circle cx="44" cy="50" r="1.5"/></g>
+</svg>

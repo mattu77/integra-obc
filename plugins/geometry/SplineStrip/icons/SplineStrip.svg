@@ -1,0 +1,6 @@
+<!-- SplineStrip: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M6 44 C18 14 30 56 44 26 C50 14 56 16 58 22" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="butt" opacity="0.3"/>
+  <path d="M6 44 C18 14 30 56 44 26 C50 14 56 16 58 22" fill="none" stroke="currentColor" stroke-width="2.5"/>
+  <rect x="3" y="41" width="6" height="6" fill="currentColor"/><rect x="41" y="23" width="6" height="6" fill="currentColor"/><rect x="55" y="19" width="6" height="6" fill="currentColor"/>
+</svg>

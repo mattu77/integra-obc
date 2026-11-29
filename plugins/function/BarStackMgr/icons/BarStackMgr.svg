@@ -1,0 +1,4 @@
+<!-- BarStackMgr: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M12 54 V30 H24 V54 M28 54 V18 H40 V54 M44 54 V36 H56 V54 M12 42 H24 M28 34 H40"/></g>
+</svg>

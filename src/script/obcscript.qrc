@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/obcscript">
+        <file alias="builtins.sig">data/builtins.sig</file>
+        <file alias="extra.sig">data/extra.sig</file>
+        <file alias="constants.tsv">data/constants.tsv</file>
+        <file alias="keywords.txt">data/keywords.txt</file>
+        <file alias="symbols.txt">data/symbols.txt</file>
+        <file alias="getcallbacks_container.txt">data/getcallbacks_container.txt</file>
+        <file alias="getcallbacks_scene.txt">data/getcallbacks_scene.txt</file>
+        <file alias="callbacks_get_container.txt">data/callbacks_get_container.txt</file>
+    </qresource>
+</RCC>

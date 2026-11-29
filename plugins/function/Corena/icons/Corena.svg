@@ -1,0 +1,4 @@
+<!-- Corena: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M10 10v44M10 18h10M10 32h10M10 46h10"/><path d="M26 14h24M26 28h24M26 42h24" stroke-width="2"/><path d="M52 12l4 4-4 4M52 26l4 4-4 4M52 40l4 4-4 4" stroke-width="2"/></g>
+</svg>

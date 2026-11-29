@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>OBC Database</title>
+  <rect x="1" y="1" width="30" height="30" rx="6" fill="#1e2226" stroke="#70a5e0" stroke-width="2"/>
+  <ellipse cx="16" cy="9.5" rx="9" ry="3.2" fill="none" stroke="#70a5e0" stroke-width="2"/>
+  <path d="M7 9.5v13c0 1.8 4 3.2 9 3.2s9-1.4 9-3.2v-13" fill="none" stroke="#70a5e0" stroke-width="2"/>
+  <path d="M7 16c0 1.8 4 3.2 9 3.2s9-1.4 9-3.2" fill="none" stroke="#d8dde3" stroke-width="1.6"/>
+</svg>

@@ -1,0 +1,4 @@
+<!-- PieValues: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M32 32 L32 8 M32 32 L54 40 M32 32 L14 48 M32 8 A24 24 0 1 1 31.9 8"/></g>
+</svg>

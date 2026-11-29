@@ -1,0 +1,12 @@
+# Fails when a repository plugin bundle is missing from <build>/plugins (SKT§2).
+set(missing "")
+foreach(n IN LISTS NAMES)
+    if(NOT EXISTS "${DIR}/${n}.obcplugin/manifest.json")
+        list(APPEND missing ${n})
+    endif()
+endforeach()
+if(missing)
+    message(FATAL_ERROR "plugin bundles missing from ${DIR}: ${missing} (build the target obc_plugins)")
+endif()
+list(LENGTH NAMES count)
+message(STATUS "${count} plugin bundles present in ${DIR}")

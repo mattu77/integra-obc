@@ -1,0 +1,4 @@
+<!-- Renderer shader material: an icon drawn for OBC -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><circle cx="32" cy="32" r="22"/><path d="M27 22 C22 22 25 30 20 32 C25 34 22 42 27 42"/><path d="M37 22 C42 22 39 30 44 32 C39 34 42 42 37 42"/></g>
+</svg>
