@@ -272,6 +272,7 @@ private:
         double stopAt = 0;
     };
     QHash<native::Handle, DirectorSeen> m_directorsSeen;
+    qint64 m_directorsTickNs = -1; // the clock at the last feedbackDirectors() (-1: none yet)
     std::vector<qint64> m_shmLatencyNs; // ring (A20)
     size_t m_shmLatencyPos = 0;
 };

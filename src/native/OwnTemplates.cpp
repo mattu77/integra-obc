@@ -1031,9 +1031,13 @@ constexpr quint32 kLightInfinite = 3;
 
 Element sceneLight(int number)
 {
+    // The eight lights stand on the corners of a box around the origin and point at it:
+    // light 1 left, above, in front; the next ones mirror x, then z, then y.
+    const int corner = number - 1;
+    const float x = corner & 1 ? 650 : -650, y = corner & 4 ? -850 : 850, z = corner & 2 ? -1200 : 1200;
     Element l(id::Light);
-    l.appendChild(boxed(id::Position, id::Position, {-650, 850, 1200}));
-    l.appendChild(boxed(id::Rotation, id::Rotation, {650, -850, -1200}));
+    l.appendChild(boxed(id::Position, id::Position, {x, y, z}));
+    l.appendChild(boxed(id::Rotation, id::Rotation, {-x, -y, -z}));
     l.appendChild(wrap(id::Material, classicMaterial()));
     l.appendChild(u32(id::LightType, kLightInfinite));
     l.appendChild(u8(id::LightActive, number == 1 ? 1 : 0));
@@ -1072,9 +1076,12 @@ Element sceneCamera(int number)
     // S§10: the first value is the horizontal angle derived from the vertical one, kept for
     // the default camera only.
     const float horizontalFov = number == 1 ? 2 * std::atan(std::tan(kVerticalFov * kDegrees / 2) * kOutputAspect) / kDegrees : 0.0f;
+    // Cameras 2, 3 and 4 stand beside the default one (100 left, 100 right, 200 right) and
+    // are panned by a tenth of the offset; the others share the default position.
+    const float offset = number == 2 ? -100 : number == 3 ? 100 : number == 4 ? 200 : 0;
     Element c(id::Camera);
-    c.appendChild(boxed(id::Position, id::Position, {0, 0, kDistance}));
-    c.appendChild(boxed(id::CameraRotation, id::Rotation, {0, 0, 0}));
+    c.appendChild(boxed(id::Position, id::Position, {offset, 0, kDistance}));
+    c.appendChild(boxed(id::CameraRotation, id::Rotation, {0, offset / 10, 0}));
     c.appendChild(vec(id::FieldOfView, {horizontalFov, kVerticalFov}));
     c.appendChild(u32(id::View, 0));
     c.appendChild(text(id::CameraName, {}));

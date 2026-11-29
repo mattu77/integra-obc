@@ -2057,7 +2057,10 @@ void ProgramController::feedbackDirectors()
                     }
                 }
             }
-            if (known && r.direction != 0 && (old->direction != r.direction || old->baseNs != r.baseNs)) {
+            // A director first seen running was started since the last tick when its run began
+            // after it (a scene taken and started within one tick).
+            const bool startedUnseen = !known && r.direction != 0 && r.baseNs >= m_directorsTickNs;
+            if (startedUnseen || (known && r.direction != 0 && (old->direction != r.direction || old->baseNs != r.baseNs))) {
                 const bool fromStart = r.direction > 0 ? std::fabs(r.time) < 1e-6 : (std::fabs(r.time - length()) < 1e-6 && !inf);
                 emitText(QStringLiteral("%1_%2").arg(fromStart ? QStringLiteral("START") : QStringLiteral("CONTINUE"),
                                                       r.direction > 0 ? QStringLiteral("FORWARD") : QStringLiteral("REVERSE")),
@@ -2067,6 +2070,7 @@ void ProgramController::feedbackDirectors()
         }
     }
     m_directorsSeen = std::move(seen);
+    m_directorsTickNs = now;
 }
 
 // --- information (sessions) ---------------------------------------------------------------------

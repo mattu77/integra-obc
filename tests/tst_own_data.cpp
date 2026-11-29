@@ -466,6 +466,27 @@ private slots:
     void sceneV4() { roundTrip(true); }
     void sceneV3() { roundTrip(false); }
 
+    // The cameras and lights of a new scene: cameras 2, 3 and 4 beside the default one and
+    // panned towards the origin, the eight lights on the corners of a box, pointing at it.
+    void camerasAndLights()
+    {
+        Fixture fx;
+        const QString s = fx.newScene();
+        auto get = [&](const QString &what) { return fx.run(s + u'*' + what + QStringLiteral(" GET")); };
+        QCOMPARE(get(QStringLiteral("CAMERA1*POSITION")), QStringLiteral("0.000000 0.000000 500.000000"));
+        QCOMPARE(get(QStringLiteral("CAMERA2*POSITION")), QStringLiteral("-100.000000 0.000000 500.000000"));
+        QCOMPARE(get(QStringLiteral("CAMERA2*PAN")), QStringLiteral("-10"));
+        QCOMPARE(get(QStringLiteral("CAMERA3*POSITION")), QStringLiteral("100.000000 0.000000 500.000000"));
+        QCOMPARE(get(QStringLiteral("CAMERA4*POSITION")), QStringLiteral("200.000000 0.000000 500.000000"));
+        QCOMPARE(get(QStringLiteral("CAMERA4*PAN")), QStringLiteral("20"));
+        QCOMPARE(get(QStringLiteral("CAMERA5*POSITION")), QStringLiteral("0.000000 0.000000 500.000000"));
+        QCOMPARE(get(QStringLiteral("LIGHT1*POSITION")), QStringLiteral("-650.000000 850.000000 1200.000000"));
+        QCOMPARE(get(QStringLiteral("LIGHT2*POSITION")), QStringLiteral("650.000000 850.000000 1200.000000"));
+        QCOMPARE(get(QStringLiteral("LIGHT3*POSITION")), QStringLiteral("-650.000000 850.000000 -1200.000000"));
+        QCOMPARE(get(QStringLiteral("LIGHT8*POSITION")), QStringLiteral("650.000000 -850.000000 -1200.000000"));
+        QCOMPARE(get(QStringLiteral("LIGHT8*ROTATION")), QStringLiteral("-650.000000 850.000000 1200.000000"));
+    }
+
     // The other objects a command makes from the parts: key, expert, extrusion, a shader,
     // a scene plugin, an event, a float channel on a plugin parameter.
     void otherParts()
