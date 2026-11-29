@@ -1,3 +1,4 @@
+cmake_minimum_required(VERSION 3.24) # script mode sets no policies by itself (IN_LIST, CMP0057)
 # cmake -DCLOSURE=<file written by obc_write_link_closure> "-DFORBIDDEN=a;b;c" [-DNAME=<target>] -P CheckLinks.cmake
 # Fails when the closure names any forbidden target (SA24).
 file(STRINGS "${CLOSURE}" linked)

@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# packaging/build-appimage.sh <git-ref> <out-dir>: builds IntegraOBC-<version>-x86_64.AppImage from
+# `git archive` in an Ubuntu 24.04 container (glibc 2.39: the image runs there and on anything newer).
+#
+# Bundled: Qt (the official binaries, fetched with aqtinstall), FFmpeg and what they need. Left to the
+# host: glibc, libstdc++, OpenGL / Vulkan / DRM, X11 and Wayland client libraries, fontconfig, freetype.
+# Fetched from the network besides the distribution's packages: aqtinstall (PyPI), Qt (download.qt.io),
+# the AppImage type-2 runtime (github.com/AppImage/type2-runtime); their checksums go to <out>/appimage-inputs.txt.
+#
+# One image holds the four programs. It starts OBC Editor; another program is named first:
+#     IntegraOBC.AppImage                      the editor
+#     IntegraOBC.AppImage obc-renderer [...]   also obc-db, obc-db-tray, obc-editor
+# or through a symbolic link of that name to the image.
+set -euo pipefail
+ref=$1; out=$2
+# OBC_SRC_REPO: another repository to take <git-ref> from (default: the one this script is in).
+root=${OBC_SRC_REPO:-$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)}
+mkdir -p "$out"; out=$(cd "$out" && pwd)
+work=$(mktemp -d "${TMPDIR:-$HOME/.cache}/obc-appimage.XXXXXX")
+trap 'podman unshare rm -rf "$work"' EXIT
+git -C "$root" archive --format=tar "$ref" | tar -xf - -C "$work"
+QT=${OBC_APPIMAGE_QT:-6.10.1}
+
+cat > "$work/appimage-inner.sh" <<'INNER'
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends g++ cmake ninja-build git file ca-certificates curl pkgconf patchelf squashfs-tools \
+    python3 python3-venv gcc-mingw-w64-x86-64 zlib1g-dev libfreetype-dev libfontconfig-dev libvulkan-dev libgl-dev libegl-dev \
+    libxkbcommon-dev libxkbcommon-x11-0 libxcb1-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+    libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-xfixes0 libxcb-sync1 libxcb-shm0 libxcb-glx0 libx11-xcb1 \
+    libdbus-1-3 libcups2 \
+    libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libavdevice-dev \
+    libwayland-dev libwayland-bin libdrm-dev libgbm-dev >/dev/null
+
+python3 -m venv /opt/aqt && /opt/aqt/bin/pip -q install aqtinstall
+/opt/aqt/bin/aqt install-qt linux desktop "$QT" linux_gcc_64 -m qtshadertools -O /opt/qt >/dev/null
+QTDIR=/opt/qt/$QT/gcc_64
+test -x "$QTDIR/bin/qmake"
+
+cd /src
+cmake -S . -B /b -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBC_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="$QTDIR" >/b.cfg 2>&1 || { tail -30 /b.cfg; exit 1; }
+cmake --build /b -j"$JOBS" >/b.log 2>&1 || { grep -iE -A8 'error|FAILED' /b.log | head -60; exit 1; }
+version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' /b/CMakeCache.txt)
+
+A=/AppDir
+for c in obc-renderer obc-editor obc-db plugins; do
+    DESTDIR=$A cmake --install /b --component "$c" --strip >/dev/null
+done
+rm -rf "$A/usr/share/obc/systemd"
+
+# Qt's plugins the programs load at run time.
+mkdir -p "$A/usr/plugins" "$A/usr/lib"
+for d in platforms xcbglintegrations wayland-shell-integration wayland-graphics-integration-client wayland-decoration-client \
+         platforminputcontexts imageformats iconengines tls networkinformation egldeviceintegrations; do
+    if [ -d "$QTDIR/plugins/$d" ]; then cp -a "$QTDIR/plugins/$d" "$A/usr/plugins/"; fi
+done
+rm -f "$A"/usr/plugins/*/*.debug
+printf '[Paths]\nPrefix = ..\nPlugins = plugins\n' > "$A/usr/bin/qt.conf"
+
+# Libraries left to the host (the AppImage project's exclude list, shortened to what appears here).
+host='^(ld-linux|libc|libm|libdl|libpthread|librt|libutil|libresolv|libnss_[a-z]+|libanl|libBrokenLocale|libstdc\+\+|libgcc_s|libGL|libEGL|libGLX|libGLdispatch|libOpenGL|libGLESv2|libvulkan|libdrm|libgbm|libX11|libX11-xcb|libxcb|libxcb-dri[23]|libXext|libXau|libXdmcp|libwayland-(client|cursor|egl|server)|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libuuid|libasound|libjack|libpipewire-[0-9.]+|libcom_err|libgpg-error|libp11-kit|libICE|libSM|libusb-1\.0|libfribidi|libgmp)\.so'
+bundle() { # copies the non-host libraries of the ELF files given, until nothing new comes
+    local queue=("$@") f lib name
+    while [ ${#queue[@]} -gt 0 ]; do
+        f=${queue[0]}; queue=("${queue[@]:1}")
+        while read -r lib; do
+            name=$(basename "$lib")
+            if [[ $name =~ $host ]] || [ -e "$A/usr/lib/$name" ]; then continue; fi
+            cp -L "$lib" "$A/usr/lib/$name"
+            queue+=("$A/usr/lib/$name")
+        done < <(LD_LIBRARY_PATH="$QTDIR/lib" ldd "$f" 2>/dev/null | awk '$3 ~ /^\// { print $3 }')
+    done
+}
+mapfile -t elfs < <(find "$A/usr/bin" "$A/usr/libexec" "$A/usr/plugins" "$A/usr/lib/obc" -type f \( -perm -u+x -o -name '*.so' \) -exec sh -c 'file -b "$1" | grep -q "^ELF" && echo "$1"' _ {} \;)
+bundle "${elfs[@]}"
+strip --strip-unneeded "$A"/usr/lib/*.so* 2>/dev/null || true
+
+# Everything finds the bundled libraries by its own location (no LD_LIBRARY_PATH: it would leak into
+# the programs OBC starts, such as Wine).
+for f in "$A"/usr/bin/obc-*; do patchelf --set-rpath '$ORIGIN/../lib' "$f"; done
+find "$A/usr/libexec" -type f -exec sh -c 'file -b "$1" | grep -q "^ELF" && patchelf --set-rpath "\$ORIGIN/../lib:\$ORIGIN/../../lib" "$1"' _ {} \;
+for f in "$A"/usr/lib/*.so*; do patchelf --set-rpath '$ORIGIN' "$f"; done
+for f in "$A"/usr/plugins/*/*.so; do patchelf --set-rpath '$ORIGIN/../../lib' "$f"; done
+
+cat > "$A/AppRun" <<'RUN'
+#!/bin/sh
+# Starts one of the programs: by the name the image was called with, by the first argument, else the editor.
+here=$(dirname "$(readlink -f "$0")")
+prog=
+case "$(basename "${ARGV0:-$0}")" in
+    obc-editor|obc-renderer|obc-db|obc-db-tray) prog=$(basename "${ARGV0:-$0}") ;;
+esac
+if [ -z "$prog" ]; then
+    case "${1:-}" in
+        obc-editor|obc-renderer|obc-db|obc-db-tray) prog=$1; shift ;;
+        *) prog=obc-editor ;;
+    esac
+fi
+exec "$here/usr/bin/$prog" "$@"
+RUN
+chmod +x "$A/AppRun"
+cp "$A/usr/share/applications/fun.integra.obc-editor.desktop" "$A/"
+cp "$A/usr/share/icons/hicolor/scalable/apps/fun.integra.obc-editor.svg" "$A/"
+ln -s fun.integra.obc-editor.svg "$A/.DirIcon"
+
+curl -fsSL -o /runtime https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+mksquashfs "$A" /obc.squashfs -root-owned -noappend -comp zstd -Xcompression-level 19 -quiet >/dev/null
+name=IntegraOBC-$version-x86_64.AppImage
+cat /runtime /obc.squashfs > "/out/$name"
+chmod +x "/out/$name"
+{
+    echo "Qt $QT (aqtinstall $(/opt/aqt/bin/pip show aqtinstall | sed -n 's/^Version: //p'))"
+    echo "runtime-x86_64 sha256 $(sha256sum /runtime | cut -d' ' -f1)"
+    echo "bundled libraries: $(ls "$A/usr/lib" | grep -c '\.so')"
+    du -sh "$A" | sed 's/\t.*/ AppDir/'
+} > /out/appimage-inputs.txt
+ls "$A/usr/lib" | grep '\.so' > /out/appimage-libs.txt
+echo "built /out/$name"
+INNER
+
+podman run --rm --network=host --security-opt label=disable -e QT="$QT" -e JOBS="${JOBS:-12}" \
+    -v "$work:/src" -v "$out:/out" docker.io/library/ubuntu:24.04 bash /src/appimage-inner.sh
