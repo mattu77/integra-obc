@@ -10,6 +10,7 @@
 #include "RenderMath.h"
 #include "V4Settings.h"
 
+#include "codec/AssetId.h"
 #include "codec/LiveChannels.h"
 
 #include <QHash>
@@ -96,6 +97,10 @@ struct MaterialInfo {
     // PBR image-based lighting (R4E§1): ENVIRONMENT_INTENSITY / 100 and
     // ENVIRONMENT_ROTATION (degrees, added to the scene's).
     double environmentIntensity = 1, environmentRotation = 0;
+    // The PBR ENVIRONMENT slot's image, prepared (R4M§2.1): it replaces the
+    // scene's environment for this material's image-based lighting and
+    // refraction. Null: the scene's.
+    std::shared_ptr<const PrefilteredEnvironment> environment;
     // PBR alpha Fresnel (R4M§6): with ALPHA_FRESNEL_POWER p > 0 the alpha is
     // α · mix(range.x, range.y, (1 − N·V)^p); the item is drawn transparent.
     double alphaFresnelPower = 0;
@@ -259,6 +264,10 @@ struct EvaluatedScene {
     // The environment is still being prepared (EvalOptions::waitForEnvironment
     // off): a static frame is drawn again once it is ready.
     bool environmentPending = false;
+    // The images of PBR ENVIRONMENT slots still being prepared (their items are
+    // lit by the scene's environment meanwhile): update() asks for a full
+    // evaluation once one is ready.
+    QList<codec::AssetId> pendingMaterialEnvironments;
     QList<DrawItem> items;      // opaque pass, then the transparent pass, each in draw order (RG§2.1)
     int opaqueCount = 0;
     QList<DrawGroup> drawGroups; // [0]: the scene; re-sorted when objects or the camera move
@@ -369,6 +378,9 @@ struct V4MaterialSources {
     // (the picture whose frames are drawn, 0: none) and `hasAlpha`. Unset: the no-signal picture.
     std::function<void(int channel, TextureInfo &texture)> live;
     std::function<bool(const QImage &)> hasAlpha;
+    // The image of a PBR ENVIRONMENT slot as a prepared environment (R4E§4); null while it is
+    // being prepared or when it cannot be read. Unset: the scene's environment lights the material.
+    std::function<std::shared_ptr<const PrefilteredEnvironment>(quint32 ref)> environment;
     std::function<void(const QString &)> approximate;
 };
 // A V4 material definition (S§9.6) as the renderer draws it (R4M): the

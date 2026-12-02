@@ -67,9 +67,12 @@ std::shared_ptr<const PrefilteredEnvironment> prepareEnvironment(const LatLongMa
 // The environment of an image asset (R4E§4): of a prefiltered image (`pfem`)
 // the largest stored MMLevel at most `maxWidth` wide, read as linear RGB8 in
 // the image's own mapping u = fract(atan2(−x, z)/2π + 0.25), v = acos(y)/π;
-// a plain picture the same way. Prepared on a worker, cached by uuid (at
-// most three); null while not ready unless `wait`, and null with `error` set
+// a plain picture the same way. Prepared on a worker, cached by uuid (the
+// ImageEnvironmentCacheSize most recently used: the scene's and those of PBR
+// ENVIRONMENT slots, R4M§2.1; one of 1024 texels' width holds an atlas of
+// about 11 MB); null while not ready unless `wait`, and null with `error` set
 // when the asset cannot be read.
+constexpr int ImageEnvironmentCacheSize = 8;
 std::shared_ptr<const PrefilteredEnvironment> environmentForImage(AssetLibrary &assets, const codec::AssetId &id, bool wait,
                                                                   QString *error = nullptr, int maxWidth = 1024);
 

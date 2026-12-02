@@ -114,6 +114,18 @@ class Evaluator
 public:
     Evaluator(LiveScene &live, const EvalOptions &o) : m_live(live), m_doc(live.document()), m_assets(live.assets()), m_opt(o), m_refs(&m_doc.references) {}
     std::shared_ptr<const PrefilteredEnvironment> environment();
+    std::shared_ptr<const PrefilteredEnvironment> materialEnvironment(quint32 index);
+    // None of the material environments waited for is ready yet (the frame stays pending).
+    bool materialEnvironmentsPending()
+    {
+        for (const codec::AssetId &id : std::as_const(m_out.pendingMaterialEnvironments)) {
+            QString e;
+            if (!m_assets || environmentForImage(*m_assets, id, false, &e) || !e.isEmpty())
+                return false;
+        }
+        m_out.environmentPending = true;
+        return true;
+    }
     // The output stage's inputs (LI§4.2, ui/global-media-assets.md GMA§2.5, §2.6).
     void mediaComposite();
 
@@ -463,6 +475,8 @@ void Evaluator::v4Material(const codec::SceneV4Material &m, MaterialInfo *mat, s
     src.live = [this](int channel, TextureInfo &x) { liveTexture(channel, x); };
     src.hasAlpha = [this](const QImage &image) { return m_live.imageHasAlpha(image); };
     src.approximate = [this](const QString &reason) { approximate(reason); };
+    if (m_out.engine == RenderEngine::V4)
+        src.environment = [this](quint32 ref) { return materialEnvironment(ref); };
     evaluateV4Material(m, src, mat, tex, maps);
 }
 
@@ -513,6 +527,31 @@ std::shared_ptr<const PrefilteredEnvironment> Evaluator::environment()
     auto env = defaultEnvironment(m_opt.waitForEnvironment);
     m_out.environmentPending = !env;
     return env;
+}
+
+// The environment of a PBR material's ENVIRONMENT slot (R4M§2.1): the image
+// prepared as the scene's is (R4E§4). Null when it cannot be read, and while
+// it is being prepared without EvalOptions::waitForEnvironment: the scene's
+// environment lights the material until update() sees it ready.
+std::shared_ptr<const PrefilteredEnvironment> Evaluator::materialEnvironment(quint32 index)
+{
+    if (index >= quint32(m_refs->size()) || !m_assets) {
+        warn(QStringLiteral("environment image reference %1 of a material not resolvable").arg(index));
+        return nullptr;
+    }
+    const codec::AssetId &id = (*m_refs)[index];
+    QString e;
+    auto env = environmentForImage(*m_assets, id, m_opt.waitForEnvironment, &e);
+    if (env)
+        return env;
+    if (!e.isEmpty()) {
+        warn(e);
+    } else {
+        m_out.environmentPending = true;
+        if (!m_out.pendingMaterialEnvironments.contains(id))
+            m_out.pendingMaterialEnvironments.append(id);
+    }
+    return nullptr;
 }
 
 // The light record of a container with a V4 light (R4L§1: world origin, −z).
@@ -1826,6 +1865,8 @@ bool SceneEvaluator::update(LiveScene &live, const EvalOptions &options, Evaluat
         e.out().environmentPending = false;
         e.out().environment = e.environment(); // prepared meanwhile on its worker
     }
+    if (ok && !e.out().pendingMaterialEnvironments.isEmpty())
+        ok = e.materialEnvironmentsPending(); // one is ready: the materials are evaluated again
     std::swap(e.out(), scene);
     return ok;
 }
@@ -1928,8 +1969,14 @@ void evaluateV4Material(const codec::SceneV4Material &m, const V4MaterialSources
         mat->reflective = m.reflective.present() && m.reflective.value != 0;
         if (m.alphaFresnelRange.present())
             mat->alphaFresnelRange = {double(m.alphaFresnelRange.value[0]), double(m.alphaFresnelRange.value[1])};
-        if (m.environmentMap.present())
-            approximate(QStringLiteral("PBR ENVIRONMENT texture slot ignored (the scene environment is used, R4M§2.1)"));
+        // The ENVIRONMENT slot's image replaces the scene's environment for this
+        // material (R4M§2.1, R4E§1).
+        if (m.environmentMap.ref.present()) {
+            if (src.environment)
+                mat->environment = src.environment(m.environmentMap.ref.value);
+        } else if (m.environmentMap.present()) {
+            approximate(QStringLiteral("PBR ENVIRONMENT texture slot with a Live channel: the scene environment is used (R4M§2.1)"));
+        }
     } else {
         // R4M§3: Phong.
         mat->kind = MaterialInfo::Phong;

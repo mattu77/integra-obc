@@ -520,6 +520,10 @@ std::shared_ptr<const PrefilteredEnvironment> environmentForImage(AssetLibrary &
     static QMutex mutex;
     static QHash<QString, PreparedFuture> cache;
     static QStringList order; // least recently used first
+    // Environments that left the cache but are still held (a scene with more
+    // material environments than the cache keeps): handed out again instead of
+    // being prepared a second time.
+    static QHash<QString, std::weak_ptr<const PrefilteredEnvironment>> held;
     if (error)
         error->clear();
     const QString key = id.toEngineString() + u'@' + QString::number(maxWidth);
@@ -527,9 +531,15 @@ std::shared_ptr<const PrefilteredEnvironment> environmentForImage(AssetLibrary &
     {
         QMutexLocker lock(&mutex);
         if (auto it = cache.constFind(key); it != cache.constEnd()) {
-            order.removeOne(key);
-            order.append(key);
+            if (order.last() != key) {
+                order.removeOne(key);
+                order.append(key);
+            }
             future = *it;
+        } else if (auto h = held.constFind(key); h != held.constEnd()) {
+            if (auto env = h->lock())
+                return env;
+            held.erase(h);
         }
     }
     if (!future.valid()) {
@@ -544,8 +554,13 @@ std::shared_ptr<const PrefilteredEnvironment> environmentForImage(AssetLibrary &
         QMutexLocker lock(&mutex);
         cache.insert(key, future);
         order.append(key);
-        while (order.size() > 3)
-            cache.remove(order.takeFirst());
+        while (order.size() > ImageEnvironmentCacheSize) {
+            const QString old = order.takeFirst();
+            const PreparedFuture f = cache.take(old);
+            held.removeIf([](const auto &h) { return h.value().expired(); });
+            if (f.wait_for(std::chrono::seconds(0)) == std::future_status::ready && f.get().env)
+                held.insert(old, f.get().env);
+        }
     }
     return resolve(future, wait, error);
 }

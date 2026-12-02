@@ -22,12 +22,14 @@
 #include "render/Renderer.h"
 #include "render/SceneEvaluator.h"
 
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QImage>
 #include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtEndian>
 #include <QTest>
 
@@ -74,7 +76,7 @@ struct Fixture {
     QString addImage(const QString &name, QRgb color)
     {
         QImage picture(16, 16, QImage::Format_RGBA8888);
-        picture.fill(color);
+        picture.fill(QColor::fromRgba(color)); // fill(uint) would take the value as raw RGBA8888 bytes
         auto item = importImageItem(in.runtime(), picture, name);
         if (!item)
             return {};
@@ -558,6 +560,240 @@ private slots:
         QCOMPARE(fx.run(map + QStringLiteral(" GET")), QString());
         QVERIFY(!fx.in.runtime().mirror(*scene).document().globals.environmentMapRef.present());
         QVERIFY(fx.run(map + QStringLiteral(" SET nothing")).contains(QLatin1String("ERROR")));
+    }
+
+    // A reflective PBR material mirrors the scene's environment (V4): a metal sphere of
+    // roughness 0 shows the environment image, a rougher one a blurred image, and the scene's
+    // own image replaces the built-in environment.
+    void environmentReflection()
+    {
+        if (!m_renderer)
+            QSKIP("no QRhi backend: the frame is not rendered");
+        setDefaultEngine("V4");
+        Fixture fx;
+        const QString s = fx.newScene();
+        Scene *scene = fx.in.runtime().scene(Handle(s.mid(1).toInt()));
+        QVERIFY(scene);
+        const QString ball = fx.create(s, QStringLiteral("ball"));
+        QVERIFY(!isError(fx.run(ball + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Sphere"))));
+        QVERIFY(!isError(fx.run(ball + QStringLiteral("*MATERIAL_DEFINITION CREATE RenderSystemMaterialPBR"))));
+        fx.run(ball + QStringLiteral("*MATERIAL_DEFINITION*BASE_COLOR SET 1 1 1 1"));
+        fx.run(ball + QStringLiteral("*MATERIAL_DEFINITION*METALLIC_FACTOR SET 1"));
+        fx.run(ball + QStringLiteral("*TRANSFORMATION*SCALING SET 3 3 3"));
+        const QSize size(320, 180);
+        auto frame = [&] {
+            render::EvalOptions eo;
+            eo.animate = false;
+            eo.waitForEnvironment = true;
+            eo.v4 = v4Settings(*scene);
+            const render::EvaluatedScene evaluated = render::SceneEvaluator::evaluate(fx.in.runtime().mirror(*scene).live(), eo);
+            render::RenderOptions options;
+            options.size = size;
+            options.keepAlpha = true;
+            const render::RenderResult r = m_renderer->render(evaluated, options);
+            return r.ok ? r.image.convertToFormat(QImage::Format_RGBA8888) : QImage();
+        };
+        // The spread of the red channel over the sphere's middle column: how much detail the reflection has.
+        auto spread = [&](const QImage &image) {
+            int lo = 255, hi = 0, n = 0;
+            for (int y = 0; y < size.height(); ++y) {
+                const QRgb c = image.pixel(size.width() / 2, y);
+                if (qAlpha(c) < 250)
+                    continue;
+                lo = std::min(lo, qRed(c));
+                hi = std::max(hi, qRed(c));
+                ++n;
+            }
+            return n > 20 ? hi - lo : -1;
+        };
+        auto roughness = [&](const char *r) { fx.run(ball + QStringLiteral("*MATERIAL_DEFINITION*ROUGHNESS_FACTOR SET ") + QLatin1String(r)); };
+        roughness("0");
+        const QImage mirror = frame();
+        QVERIFY(!mirror.isNull());
+        roughness("0.5");
+        const QImage half = frame();
+        roughness("1");
+        const QImage rough = frame();
+        qInfo("reflection detail over the sphere: roughness 0 %d, 0.5 %d, 1 %d", spread(mirror), spread(half), spread(rough));
+        QVERIFY2(spread(mirror) > 60, qPrintable(QString::number(spread(mirror))));
+        QVERIFY(spread(half) < spread(mirror));
+        QVERIFY(spread(rough) < spread(half));
+        // The scene's own image: one colour, so the mirror shows it everywhere.
+        const QString image = fx.addImage(QStringLiteral("own_env_reflect"), qRgba(40, 80, 200, 255));
+        QCOMPARE(fx.run(QStringLiteral("%1*ENVIRONMENT_MAP SET %2").arg(s, image)), QString());
+        roughness("0");
+        const QImage own = frame();
+        const QRgb c = own.pixel(size.width() / 2, size.height() / 2);
+        qInfo("mirror of a linear (40, 80, 200) environment: %d %d %d", qRed(c), qGreen(c), qBlue(c));
+        // 8-bit environment texels are linear light, and the output encodes c^(1/2.2).
+        QVERIFY2(std::abs(qRed(c) - 110) <= 4 && std::abs(qGreen(c) - 151) <= 4 && std::abs(qBlue(c) - 228) <= 4,
+                 qPrintable(QStringLiteral("%1 %2 %3").arg(qRed(c)).arg(qGreen(c)).arg(qBlue(c))));
+        QVERIFY(spread(own) <= 6);
+        // Without an environment nothing is mirrored.
+        fx.run(QStringLiteral("%1*ENVIRONMENT_MAP*INTENSITY SET 0").arg(s));
+        QVERIFY(qBlue(frame().pixel(size.width() / 2, size.height() / 2)) < 10);
+    }
+
+    // A PBR material's own ENVIRONMENT image replaces the scene's environment for that material
+    // (V4): of two metal spheres the one with the image mirrors it and the other the scene's
+    // environment, also in a scene without one, at every roughness, and after a save.
+    void materialEnvironment()
+    {
+        if (!m_renderer)
+            QSKIP("no QRhi backend: the frame is not rendered");
+        setDefaultEngine("V4");
+        Fixture fx;
+        const QString s = fx.newScene();
+        Scene *scene = fx.in.runtime().scene(Handle(s.mid(1).toInt()));
+        QVERIFY(scene);
+        auto ball = [&](const char *name, int x) {
+            const QString b = fx.create(s, QLatin1String(name));
+            fx.run(b + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Sphere"));
+            fx.run(b + QStringLiteral("*MATERIAL_DEFINITION CREATE RenderSystemMaterialPBR"));
+            fx.run(b + QStringLiteral("*MATERIAL_DEFINITION*BASE_COLOR SET 1 1 1 1"));
+            fx.run(b + QStringLiteral("*MATERIAL_DEFINITION*METALLIC_FACTOR SET 1"));
+            fx.run(b + QStringLiteral("*MATERIAL_DEFINITION*ROUGHNESS_FACTOR SET 0"));
+            fx.run(b + QStringLiteral("*TRANSFORMATION*SCALING SET 2 2 2"));
+            fx.run(b + QStringLiteral("*TRANSFORMATION*POSITION SET %1 0 0").arg(x));
+            return b;
+        };
+        const QString mapped = ball("mapped", -150), plain = ball("plain", 150);
+        const QSize size(320, 180);
+        auto evaluate = [&](Scene *of, bool wait) {
+            render::EvalOptions eo;
+            eo.animate = false;
+            eo.waitForEnvironment = wait;
+            eo.v4 = v4Settings(*of);
+            return render::SceneEvaluator::evaluate(fx.in.runtime().mirror(*of).live(), eo);
+        };
+        auto frame = [&](Scene *of) {
+            render::RenderOptions options;
+            options.size = size;
+            options.keepAlpha = true;
+            const render::RenderResult r = m_renderer->render(evaluate(of, true), options);
+            return r.ok ? r.image.convertToFormat(QImage::Format_RGBA8888) : QImage();
+        };
+        // The middle of the sphere in the left (0) or right (1) half of the frame's middle row.
+        auto centre = [&](const QImage &image, int half) {
+            int first = -1, last = -1;
+            for (int x = half * size.width() / 2; x < (half + 1) * size.width() / 2; ++x)
+                if (qAlpha(image.pixel(x, size.height() / 2)) > 250) {
+                    first = first < 0 ? x : first;
+                    last = x;
+                }
+            return first < 0 || last - first < 20 ? QRgb(0) : image.pixel((first + last) / 2, size.height() / 2);
+        };
+        auto is = [](QRgb c, int r, int g, int b, int tolerance = 4) {
+            return qAlpha(c) > 250 && std::abs(qRed(c) - r) <= tolerance && std::abs(qGreen(c) - g) <= tolerance && std::abs(qBlue(c) - b) <= tolerance;
+        };
+        auto text = [](QRgb c) { return QStringLiteral("%1 %2 %3 %4").arg(qRed(c)).arg(qGreen(c)).arg(qBlue(c)).arg(qAlpha(c)).toLocal8Bit(); };
+        const QString slot = mapped + QStringLiteral("*MATERIAL_DEFINITION*ENVIRONMENT");
+
+        // Both mirror the built-in environment.
+        const QImage before = frame(scene);
+        QVERIFY(!before.isNull());
+        const QRgb skyLeft = centre(before, 0), skyRight = centre(before, 1);
+        QVERIFY2(qAlpha(skyLeft) > 250 && qAlpha(skyRight) > 250, "the two spheres are not found in the frame");
+        // The material's own image: a linear (200, 80, 40) mirrors as 228 151 110 (c^(1/2.2)).
+        const QString own = fx.addImage(QStringLiteral("own_material_env"), qRgba(200, 80, 40, 255));
+        QVERIFY(!own.isEmpty());
+        QCOMPARE(fx.run(QStringLiteral("%1 SET %2").arg(slot, own)), QString());
+        QVERIFY2(fx.run(slot + QStringLiteral(" GET")).startsWith(QLatin1String("TEXTURE_IMAGE*#")), qPrintable(fx.run(slot + QStringLiteral(" GET"))));
+        {
+            const render::EvaluatedScene evaluated = evaluate(scene, true);
+            int withOwn = 0;
+            for (const render::DrawItem &item : evaluated.items)
+                withOwn += item.material.environment ? 1 : 0;
+            QCOMPARE(withOwn, 1);
+            QVERIFY(evaluated.environment && !evaluated.environmentPending);
+            QVERIFY2(!evaluated.approximations.join(u'\n').contains(QLatin1String("ENVIRONMENT")), qPrintable(evaluated.approximations.join(u'\n')));
+        }
+        QImage f = frame(scene);
+        qInfo("own image / built-in environment: %s | %s", text(centre(f, 0)).constData(), text(centre(f, 1)).constData());
+        QVERIFY2(is(centre(f, 0), 228, 151, 110), text(centre(f, 0)).constData());
+        QVERIFY2(is(centre(f, 1), qRed(skyRight), qGreen(skyRight), qBlue(skyRight), 1), text(centre(f, 1)).constData());
+        // With the scene's own image each shows its own.
+        const QString sceneImage = fx.addImage(QStringLiteral("own_material_env_scene"), qRgba(40, 80, 200, 255));
+        QCOMPARE(fx.run(QStringLiteral("%1*ENVIRONMENT_MAP SET %2").arg(s, sceneImage)), QString());
+        f = frame(scene);
+        QVERIFY2(is(centre(f, 0), 228, 151, 110), text(centre(f, 0)).constData());
+        QVERIFY2(is(centre(f, 1), 110, 151, 228), text(centre(f, 1)).constData());
+        // The scene's intensity scales both; at 0 neither is lit by an environment.
+        fx.run(QStringLiteral("%1*ENVIRONMENT_MAP*INTENSITY SET 0").arg(s));
+        f = frame(scene);
+        QVERIFY2(is(centre(f, 0), 0, 0, 0, 9) && is(centre(f, 1), 0, 0, 0, 9), text(centre(f, 0)).constData());
+        fx.run(QStringLiteral("%1*ENVIRONMENT_MAP*INTENSITY SET 100").arg(s));
+        // A scene without an environment: the material's image still lights its sphere.
+        QCOMPARE(fx.run(QStringLiteral("%1*ENVIRONMENT_MAP SET \"\"").arg(s)), QString());
+        QCOMPARE(fx.run(QStringLiteral("%1*ENVIRONMENT_MAP*USE_DEFAULT SET 0").arg(s)), QString());
+        QVERIFY(!evaluate(scene, true).environment);
+        f = frame(scene);
+        qInfo("own image / no environment: %s | %s", text(centre(f, 0)).constData(), text(centre(f, 1)).constData());
+        QVERIFY2(is(centre(f, 0), 228, 151, 110), text(centre(f, 0)).constData());
+        QVERIFY2(is(centre(f, 1), 0, 0, 0, 9), text(centre(f, 1)).constData());
+        // Fully rough: the image's (one) colour still, in its proportions 5 : 2 : 1 of linear light.
+        fx.run(mapped + QStringLiteral("*MATERIAL_DEFINITION*ROUGHNESS_FACTOR SET 1"));
+        f = frame(scene);
+        {
+            const QRgb c = centre(f, 0);
+            qInfo("own image at roughness 1: %s", text(c).constData());
+            const double r = std::pow(qRed(c) / 255.0, 2.2), g = std::pow(qGreen(c) / 255.0, 2.2), b = std::pow(qBlue(c) / 255.0, 2.2);
+            QVERIFY2(qRed(c) > 120 && std::abs(r / g - 2.5) < 0.25 && std::abs(g / b - 2.0) < 0.25, text(c).constData());
+            QVERIFY2(is(centre(f, 1), 0, 0, 0, 9), text(centre(f, 1)).constData());
+        }
+        fx.run(mapped + QStringLiteral("*MATERIAL_DEFINITION*ROUGHNESS_FACTOR SET 0"));
+        // A saved scene keeps the material's image.
+        const QString uuid = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_material_env_scene\"").arg(s, kFolder));
+        const QString l = fx.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(l.startsWith(u'#'), qPrintable(l));
+        Scene *loaded = fx.in.runtime().scene(Handle(l.mid(1).toInt()));
+        QVERIFY(loaded);
+        f = frame(loaded);
+        QVERIFY2(is(centre(f, 0), 228, 151, 110), text(centre(f, 0)).constData());
+        QVERIFY2(is(centre(f, 1), 0, 0, 0, 9), text(centre(f, 1)).constData());
+        // Without waiting (real-time frames) an image still being prepared leaves the scene's
+        // environment for the material; the frame stays pending until an update sees it ready.
+        {
+            const QString late = fx.addImage(QStringLiteral("own_material_env_late"), qRgba(10, 250, 10, 255));
+            QCOMPARE(fx.run(QStringLiteral("%1 SET %2").arg(slot, late)), QString());
+            render::EvalOptions eo;
+            eo.animate = false;
+            eo.waitForEnvironment = false;
+            eo.v4 = v4Settings(*scene);
+            render::LiveScene &live = fx.in.runtime().mirror(*scene).live();
+            render::EvaluatedScene evaluated = render::SceneEvaluator::evaluate(live, eo);
+            auto withOwn = [&] {
+                int n = 0;
+                for (const render::DrawItem &item : evaluated.items)
+                    n += item.material.environment ? 1 : 0;
+                return n;
+            };
+            QElapsedTimer timer;
+            timer.start();
+            int pendingFrames = 0;
+            while (withOwn() == 0 && timer.elapsed() < 20000) {
+                QVERIFY(evaluated.environmentPending);
+                QCOMPARE(evaluated.pendingMaterialEnvironments.size(), 1);
+                ++pendingFrames;
+                if (!render::SceneEvaluator::update(live, eo, evaluated)) // ready: evaluated in full again
+                    evaluated = render::SceneEvaluator::evaluate(live, eo);
+                else
+                    QThread::msleep(2);
+            }
+            qInfo("material environment ready after %d pending frame(s)", pendingFrames);
+            QCOMPARE(withOwn(), 1);
+            QVERIFY(!evaluated.environmentPending && evaluated.pendingMaterialEnvironments.isEmpty());
+            QVERIFY2(is(centre(frame(scene), 0), 59, 253, 59), text(centre(frame(scene), 0)).constData());
+        }
+        // Cleared: the sphere is lit by the scene's environment again.
+        QCOMPARE(fx.run(slot + QStringLiteral(" SET \"\"")), QString());
+        QCOMPARE(fx.run(slot + QStringLiteral(" GET")), QString());
+        f = frame(scene);
+        QVERIFY2(is(centre(f, 0), 0, 0, 0, 9), text(centre(f, 0)).constData());
+        QCOMPARE(fx.run(QStringLiteral("%1*ENVIRONMENT_MAP*USE_DEFAULT SET 1").arg(s)), QString());
+        f = frame(scene);
+        QVERIFY2(is(centre(f, 0), qRed(skyLeft), qGreen(skyLeft), qBlue(skyLeft), 1), text(centre(f, 0)).constData());
+        QVERIFY2(is(centre(f, 1), qRed(skyRight), qGreen(skyRight), qBlue(skyRight), 1), text(centre(f, 1)).constData());
     }
 
     // ENVIRONMENT_MAP*RENDER: the scene's environment as the frame's background. With the

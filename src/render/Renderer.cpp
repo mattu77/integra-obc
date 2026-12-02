@@ -111,6 +111,18 @@ void put4(float *dst, double a, double b, double c, double d)
     dst[3] = float(d);
 }
 void put4(float *dst, const Color4 &c) { put4(dst, c[0], c[1], c[2], c[3]); }
+
+// An environment's part of the lights block (R4E§3): its levels, bands and SH9 irradiance.
+void putEnvironment(V4LightUniforms &lu, const PrefilteredEnvironment &env)
+{
+    for (int i = 0; i < PrefilteredEnvironment::Levels; ++i) {
+        const PrefilteredEnvironment::Band &b = env.bands[size_t(i)];
+        put4(lu.envBand[i], b.y, b.width, b.height, env.atlasSize.height());
+    }
+    put4(lu.envParams, PrefilteredEnvironment::Levels, DiffuseIblScale, env.atlasSize.width(), env.atlasSize.height());
+    for (int j = 0; j < 9; ++j)
+        put4(lu.envSh[j], env.irradianceSh[size_t(j)][0], env.irradianceSh[size_t(j)][1], env.irradianceSh[size_t(j)][2], 0);
+}
 void putMatrix(float *dst, const QMatrix4x4 &m) { std::memcpy(dst, m.constData(), 16 * sizeof(float)); }
 
 QShader loadShader(const QString &name)
@@ -279,6 +291,27 @@ struct SceneRenderer::Private {
     // time, replaced when the scene's environment changes) and the DFG table.
     QRhiTexture *envTex = nullptr, *dfgTex = nullptr;
     quint64 envKey = 0;
+    // The environments of PBR materials with their own ENVIRONMENT image
+    // (R4M§2.1), by PrefilteredEnvironment::key: the atlas and a copy of the
+    // frame's lights block carrying this environment's bands and SH, bound by
+    // the draws of those materials in place of the scene's. Made with the
+    // first draw that needs one, released when unused for MaterialEnvKeep frames.
+    struct MaterialEnv {
+        QRhiTexture *tex = nullptr;
+        QRhiBuffer *lights = nullptr;
+        quint64 frame = 0; // the last frame that drew with it
+    };
+    static constexpr quint64 MaterialEnvKeep = 300;
+    QHash<quint64, MaterialEnv> materialEnvs;
+    quint64 materialEnvFrame = 0;
+    void releaseMaterialEnvs()
+    {
+        for (const MaterialEnv &e : std::as_const(materialEnvs)) {
+            delete e.tex;
+            delete e.lights;
+        }
+        materialEnvs.clear();
+    }
     // The environment as the frame's background (R4E§1, ENVIRONMENT_MAP*RENDER;
     // shaders/envbg.*): loaded and created when a scene first draws it. The
     // bindings reference the atlas they were made for.
@@ -720,6 +753,8 @@ struct SceneRenderer::Private {
     }
     struct SrbKey {
         QRhiBuffer *ubuf;
+        QRhiBuffer *lights; // the lights block and the environment atlas: the frame's, or a material's own (R4M§2.1)
+        QRhiTexture *env;
         QRhiTexture *tex, *mask;
         QRhiSampler *sampler, *maskSampler;
         std::array<QRhiTexture *, V4SlotCount> mapTex; // the further V4 slots (`slots` is a Qt keyword)
@@ -731,7 +766,7 @@ struct SceneRenderer::Private {
     };
     friend size_t qHash(const SrbKey &k, size_t seed = 0)
     {
-        size_t h = qHashMulti(seed, k.ubuf, k.tex, k.mask, k.sampler, k.maskSampler, k.ext);
+        size_t h = qHashMulti(seed, k.ubuf, k.lights, k.env, k.tex, k.mask, k.sampler, k.maskSampler, k.ext);
         for (int i = 0; i < V4SlotCount; ++i)
             h = qHashMulti(h, k.mapTex[size_t(i)], k.mapSmp[size_t(i)]);
         for (int i = 0; i < LayerBindings; ++i)
@@ -849,6 +884,7 @@ struct SceneRenderer::Private {
         delete dfgTex;
         envTex = dfgTex = nullptr;
         envKey = 0;
+        releaseMaterialEnvs();
         pre.release();
         post.release();
         shadow.release();
@@ -1417,7 +1453,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // Texture Slot layers, 16 the shadow atlas (scene.frag).
     QRhiTexture *shadowTex = nullptr; // set below once the frame's shadow maps are known
     QRhiTexture *shadowTransTex = nullptr; // its translucent layer (R4H§4.3a)
-    auto drawBindings = [&](QRhiBuffer *ubuf, QRhiBuffer *stageUbuf, QRhiTexture *t, QRhiSampler *s, QRhiTexture *m, QRhiSampler *ms,
+    auto drawBindings = [&](QRhiBuffer *ubuf, QRhiBuffer *stageUbuf, QRhiBuffer *lightsUbuf, QRhiTexture *envAtlas, QRhiTexture *t, QRhiSampler *s,
+                            QRhiTexture *m, QRhiSampler *ms,
                             const std::array<QRhiTexture *, V4SlotCount> &mapTex, const std::array<QRhiSampler *, V4SlotCount> &mapSmp,
                             const std::array<QRhiTexture *, LayerBindings> &layerTex,
                             const std::array<QRhiSampler *, LayerBindings> &layerSmp, bool ext) {
@@ -1426,10 +1463,10 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         b.append(QRhiShaderResourceBinding::sampledTexture(1, fragment, t, s));
         b.append(QRhiShaderResourceBinding::sampledTexture(2, fragment, m, ms));
         b.append(QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(3, fragment, stageUbuf, StageBlockSize));
-        b.append(QRhiShaderResourceBinding::uniformBuffer(4, fragment, d->lightsUbuf));
+        b.append(QRhiShaderResourceBinding::uniformBuffer(4, fragment, lightsUbuf));
         for (int i = 0; i < V4SlotCount; ++i)
             b.append(QRhiShaderResourceBinding::sampledTexture(5 + i, fragment, mapTex[size_t(i)], mapSmp[size_t(i)]));
-        b.append(QRhiShaderResourceBinding::sampledTexture(EnvBinding, fragment, envTex, envSampler));
+        b.append(QRhiShaderResourceBinding::sampledTexture(EnvBinding, fragment, envAtlas, envSampler));
         b.append(QRhiShaderResourceBinding::sampledTexture(DfgBinding, fragment, d->dfgTex, envSampler));
         b.append(QRhiShaderResourceBinding::sampledTexture(SsaoBinding, fragment, aoTex ? aoTex : d->white, envSampler));
         b.append(QRhiShaderResourceBinding::sampledTexture(SsrBinding, fragment, ssrTex ? ssrTex : d->white, envSampler));
@@ -1460,7 +1497,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         d->layoutStageUbuf = rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, StageBlockSize);
         d->layoutStageUbuf->create();
         d->layoutSrb = rhi->newShaderResourceBindings();
-        const auto b = drawBindings(d->layoutUbuf, d->layoutStageUbuf, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots,
+        const auto b = drawBindings(d->layoutUbuf, d->layoutStageUbuf, d->lightsUbuf, envTex, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots,
                                     whiteLayers, plainLayers, false);
         d->layoutSrb->setBindings(b.begin(), b.end());
         d->layoutSrb->create();
@@ -1480,7 +1517,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         }
         if (!d->layoutSrbExt) {
             d->layoutSrbExt = rhi->newShaderResourceBindings();
-            const auto b = drawBindings(d->layoutUbuf, d->layoutStageUbuf, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots,
+            const auto b = drawBindings(d->layoutUbuf, d->layoutStageUbuf, d->lightsUbuf, envTex, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots,
                                         whiteLayers, plainLayers, true);
             d->layoutSrbExt->setBindings(b.begin(), b.end());
             d->layoutSrbExt->create();
@@ -1589,18 +1626,59 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         d->dropSrbs(); // a texture or sampler they referenced was released
         d->srbGeneration = d->generation;
     }
+    // Material environments (R4M§2.1) no draw used for a while are released, with the bindings referencing them.
+    if (!d->materialEnvs.isEmpty()) {
+        ++d->materialEnvFrame;
+        const qsizetype before = d->materialEnvs.size();
+        d->materialEnvs.removeIf([&](const auto &e) {
+            if (e.value().frame + Private::MaterialEnvKeep >= d->materialEnvFrame)
+                return false;
+            e.value().tex->deleteLater();
+            e.value().lights->deleteLater();
+            return true;
+        });
+        if (d->materialEnvs.size() != before)
+            d->dropSrbs();
+    }
+    // The atlas and the lights block of a material's own environment, made and
+    // filled with the first draw of the frame that uses it (`lu` is complete by then).
+    auto materialEnv = [&](const PrefilteredEnvironment &me, const V4LightUniforms &frameLights) -> const Private::MaterialEnv * {
+        Private::MaterialEnv &e = d->materialEnvs[me.key];
+        if (!e.tex) {
+            e.tex = rhi->newTexture(envFormat, me.atlasSize);
+            e.lights = rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(V4LightUniforms));
+            if (!e.tex->create() || !e.lights->create()) {
+                delete e.tex;
+                delete e.lights;
+                d->materialEnvs.remove(me.key);
+                return nullptr;
+            }
+            const QByteArray data = halfToUpload(me.atlas);
+            updates->uploadTexture(e.tex, QRhiTextureUploadDescription({0, 0, QRhiTextureSubresourceUploadDescription(data)}));
+            if (d->materialEnvFrame == 0)
+                d->materialEnvFrame = 1;
+        } else if (e.frame == d->materialEnvFrame) {
+            return &e;
+        }
+        e.frame = d->materialEnvFrame;
+        V4LightUniforms ml = frameLights;
+        putEnvironment(ml, me);
+        updates->updateDynamicBuffer(e.lights, 0, sizeof ml, &ml);
+        return &e;
+    };
     d->ringData.resize(qsizetype(scene.items.size()) * stride);
     if (options.idPass)
         d->idRingData.resize(qsizetype(scene.items.size()) * stride);
-    auto bindings = [&](QRhiBuffer *ubuf, QRhiTexture *t, QRhiSampler *s, QRhiTexture *m, QRhiSampler *ms,
+    auto bindings = [&](QRhiBuffer *ubuf, QRhiBuffer *lightsUbuf, QRhiTexture *envAtlas, QRhiTexture *t, QRhiSampler *s, QRhiTexture *m,
+                        QRhiSampler *ms,
                         const std::array<QRhiTexture *, V4SlotCount> &mapTex, const std::array<QRhiSampler *, V4SlotCount> &mapSmp,
                         const std::array<QRhiTexture *, LayerBindings> &layerTex,
                         const std::array<QRhiSampler *, LayerBindings> &layerSmp, bool ext) {
-        const Private::SrbKey key{ubuf, t, m, s, ms, mapTex, mapSmp, layerTex, layerSmp, ext};
+        const Private::SrbKey key{ubuf, lightsUbuf, envAtlas, t, m, s, ms, mapTex, mapSmp, layerTex, layerSmp, ext};
         QRhiShaderResourceBindings *&b = d->srbs[key];
         if (!b) {
             b = rhi->newShaderResourceBindings();
-            const auto list = drawBindings(ubuf, d->stageRing, t, s, m, ms, mapTex, mapSmp, layerTex, layerSmp, ext);
+            const auto list = drawBindings(ubuf, d->stageRing, lightsUbuf, envAtlas, t, s, m, ms, mapTex, mapSmp, layerTex, layerSmp, ext);
             b->setBindings(list.begin(), list.end());
             b->create();
         }
@@ -1634,15 +1712,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 put4(lu.cone[i], std::cos(radians(l.innerCone / 2)), std::cos(radians(l.outerCone / 2)), l.specularIntensity, l.ltc ? 1 : 0);
             put4(lu.axis[i], l.axisX.x, l.axisX.y, l.axisX.z, l.layer); // w: LAYER (R4H§8)
         }
-        if (env) {
-            for (int i = 0; i < PrefilteredEnvironment::Levels; ++i) {
-                const PrefilteredEnvironment::Band &b = env->bands[size_t(i)];
-                put4(lu.envBand[i], b.y, b.width, b.height, env->atlasSize.height());
-            }
-            put4(lu.envParams, PrefilteredEnvironment::Levels, DiffuseIblScale, env->atlasSize.width(), env->atlasSize.height());
-            for (int j = 0; j < 9; ++j)
-                put4(lu.envSh[j], env->irradianceSh[size_t(j)][0], env->irradianceSh[size_t(j)][1], env->irradianceSh[size_t(j)][2], 0);
-        }
+        if (env)
+            putEnvironment(lu, *env);
         put4(lu.ssao, aoTex ? 1 : 0, 1.0 / size.width(), 1.0 / size.height(), 0);
         put4(lu.ssr, ssrTex ? 1 : 0, std::max(scene.v4.ssrStrength, 0.0), 1.0 / size.width(), 1.0 / size.height());
         if (scene.v4.fog) {
@@ -1924,6 +1995,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         std::array<QRhiSampler *, V4SlotCount> slotSamplers = plainSlots;
         std::array<QRhiTexture *, LayerBindings> layerTex = whiteLayers;
         std::array<QRhiSampler *, LayerBindings> layerSamplers = plainLayers;
+        QRhiBuffer *itemLights = d->lightsUbuf;
+        QRhiTexture *itemEnvTex = envTex;
         if (v4Material) {
             // Texture Slot layers (PTS§5): one atlas of the slot images and one
             // RGBA32F row of their parameters (scene.frag, layerAtlas / layerParams).
@@ -1962,9 +2035,19 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 put4(u.v4LightDir[2], 1, ssrRoughness(item), 0, 0);
             // Refraction (R4H§3, R2-6) in the free v4LightDir[3]: x REFRACTIVE_INDEX,
             // y the material's ENVIRONMENT_INTENSITY (not the scene's).
-            if (env && m.kind == MaterialInfo::Pbr && m.refractiveIndex > 0)
+            // A material's own ENVIRONMENT image replaces the scene's for all of
+            // it, also in a scene without an environment (R4M§2.1).
+            const PrefilteredEnvironment *itemEnv = env;
+            if (v4 && m.kind == MaterialInfo::Pbr && m.environment && m.environment.get() != env) {
+                if (const Private::MaterialEnv *me = materialEnv(*m.environment, lu)) {
+                    itemEnv = m.environment.get();
+                    itemLights = me->lights;
+                    itemEnvTex = me->tex;
+                }
+            }
+            if (itemEnv && m.kind == MaterialInfo::Pbr && m.refractiveIndex > 0)
                 put4(u.v4LightDir[3], m.refractiveIndex, m.environmentIntensity, 0, 0);
-            if (env && m.kind == MaterialInfo::Pbr) {
+            if (itemEnv && m.kind == MaterialInfo::Pbr) {
                 const double theta = radians(scene.v4.environmentRotation + m.environmentRotation);
                 put4(u.v4LightDir[0], std::cos(theta), std::sin(theta), scene.v4.environmentIntensity / 100 * m.environmentIntensity, 0);
             }
@@ -2070,7 +2153,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         // The extended variant for layers and shadow frames (not for shader-plugin
         // stages: their composed shader is the plain one, notes R2h part 2).
         p.ext = v4 && !p.stage && (shadowPlan.active() || layerTex[0] != d->white) && extLayout();
-        p.srb = bindings(d->ring, t, sampler, maskTex, maskSampler, slotTex, slotSamplers, layerTex, layerSamplers, p.ext);
+        p.srb = bindings(d->ring, itemLights, itemEnvTex, t, sampler, maskTex, maskSampler, slotTex, slotSamplers, layerTex, layerSamplers, p.ext);
         p.tex = t;
         p.sampler = sampler;
         if (options.idPass) {
@@ -2079,7 +2162,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             const QColor c = idColour(int(n));
             put4(iu.idColor, c.redF(), c.greenF(), c.blueF(), 1);
             std::memcpy(d->idRingData.data() + p.offset, &iu, sizeof(DrawUniforms));
-            p.idSrb = bindings(d->idRing, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots, whiteLayers, plainLayers, false);
+            p.idSrb = bindings(d->idRing, d->lightsUbuf, envTex, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots, whiteLayers, plainLayers, false);
         }
         prepared.append(p);
     }
