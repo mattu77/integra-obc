@@ -128,6 +128,7 @@ private:
     Hit m_pressHit;
     QPoint m_pressPos;
     bool m_pressed = false;
+    bool m_pressToggles = false; // the press was a Ctrl+click: the selection changes on the release
     int m_anchor = 0; // shift-click range anchor
     DropInfo m_drop;
     QPointer<QLineEdit> m_renameEdit;

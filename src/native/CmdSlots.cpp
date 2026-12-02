@@ -6,6 +6,7 @@
 #include "Format.h"
 #include "Merged.h"
 #include "Model.h"
+#include "Persistence.h"
 #include "Props.h"
 #include "ScriptBridge.h"
 #include "Templates.h"
@@ -460,6 +461,255 @@ QStringList sceneFunctionNames(const Element *doc)
     return out;
 }
 
+namespace {
+
+// P-03: the property kinds an icon drag copies (scene-tree commands §5.1). A kind is a
+// container object with its on/off flag (S§3.1), or a V4 slot whose flag is the next slot
+// (S§6.2). Function plugins are items of the list 030C and are not in the table.
+struct CopyKind {
+    const char *kind;
+    quint16 object, flag, anchor; // the object element, its flag (0: none); a new object goes after `anchor`
+    quint32 slot, cls;            // the slot key (0: a container object), the class of a slot plugin
+};
+const CopyKind kCopyKinds[] = {
+    {"GEOM", 0x030D, 0x030E, 0x030E, 0, 0},
+    {"MATERIAL", 0x0314, 0, 0x07B0, 0, 0},
+    {"TEXTURE", 0x0322, 0x0323, 0x0323, 0, 0},
+    {"ALPHA", 0x0302, 0x0303, 0x0303, 0, 0},
+    {"KEY", 0x0311, 0x0312, 0x0312, 0, 0},
+    {"EXPERT", 0x0308, 0x0309, 0x0309, 0, 0},
+    {"EXTRUSION", 0x030A, 0x030B, 0x030B, 0, 0},
+    {"MASK_SOURCE", 0x0304, 0x0305, 0x0305, 0, 0},
+    {"MASK_TARGET", 0x0306, 0x0307, 0x0307, 0, 0},
+    {"SHADOW_CASTER", 0x031E, 0x031F, 0x031F, 0, 0},
+    {"SHADOW_RECEIVER", 0x0320, 0x0321, 0x0321, 0, 0},
+    {"GLOW", 0x0345, 0x0346, 0x0346, 0, 0},
+    {"CLIPPER_TARGET", 0x032F, 0x032E, 0x032E, 0, 0},
+    {"LOOK_AT", 0x0328, 0x0329, 0x0329, 0, 0},
+    {"PRIORITY", 0x0319, 0x031A, 0x031A, 0, 0},
+    {"WINDOW_MASK", 0x0331, 0x0332, 0x0332, 0, 0},
+    {"PROJECTOR", 0x031C, 0x031D, 0x031D, 0, 0},
+    {"PROJECTION_TARGET", 0x0327, 0x031B, 0x031B, 0, 0},
+    {"SHADER", 0x0335, 0, 0x0334, 0, 0},
+    {"SCRIPT", 0x0700, 0x0701, 0x0701, 0, 0},
+    {"MATERIAL_DEFINITION", 0, 0, 0, 1, 0},
+    {"LIGHT", 0, 0, 0, 3, 0},
+    {"GLOBAL_ILLUM_SETTINGS", 0, 0, 0, 6, 0},
+    {"LIGHT_LAYER_PLUGIN", 0, 0, 0, 0x0D, 0x0132},
+    {"MASKING_PLUGIN", 0, 0, 0, 0x0F, 0x0133},
+    {"TEXTURE_SLOT_PLUGIN", 0, 0, 0, 0x1B, 0x016A},
+    {"INSTANCING_PLUGIN", 0, 0, 0, 0x13, 0x0152},
+    {"INSTANCING_PRODUCER_PLUGIN", 0, 0, 0, 0x15, 0x0151},
+    {"VIRTUAL_WINDOW", 0, 0, 0, 0x1F, 0x017A},
+    {"SUBSCENE", 0, 0, 0, 23, 0},
+};
+
+const CopyKind *copyKind(const QString &path)
+{
+    for (const CopyKind &ck : kCopyKinds)
+        if (path == QLatin1String(ck.kind))
+            return &ck;
+    return nullptr;
+}
+
+// Whether the container has the property, as the scene tree lists it.
+bool hasCopyKind(const CopyKind &ck, const Element *container)
+{
+    Element *c = const_cast<Element *>(container);
+    if (ck.object)
+        return model::has(c, ck.object);
+    switch (ck.slot) {
+    case 1:
+        return model::hasMaterialDefinition(c);
+    case 3:
+        return model::hasV4Light(c);
+    case 6:
+        return model::hasGiSettings(c);
+    case 23:
+        return model::hasSubscene(c);
+    default:
+        return model::slotObjectClass(c, ck.slot) == ck.cls;
+    }
+}
+
+// The item 0001 of the function plugin `name` in a list 04E1.
+Element *functionListItem(Element *list, const QString &name)
+{
+    if (list)
+        for (Element &item : list->children)
+            if (item.id == 0x0001 && getString(path(&item, {0x04E1, 0x0623})) == name)
+                return &item;
+    return nullptr;
+}
+
+} // namespace
+
+bool Commands::isCopyableProperty(const QString &path)
+{
+    return copyKind(path) || (path.startsWith(QLatin1String("FUNCTION*")) && path.size() > 9 && !path.mid(9).contains(u'*'));
+}
+
+Reply Commands::copyProperty(Container &k, const QString &owner, const Container &src)
+{
+    if (&src == &k)
+        return ok();
+    const CopyKind *ck = copyKind(owner);
+    const QString name = ck ? QString() : owner.mid(9); // the function plugin
+    const Element *se = &src.get().el;
+    Scene *scene = m_rt.scene(k.scene);
+    if (!scene)
+        return fail(why::notInitialized());
+    if (ck ? !hasCopyKind(*ck, se) : !model::functionItem(const_cast<Element *>(se), name))
+        return ok(); // nothing to copy: the target keeps what it has
+
+    // The property alone, in a container element of its own: the object with its flag, the
+    // slot with its flag slot, or the function list with the one item.
+    Element part(0x0300);
+    if (!ck) {
+        Element list = *se->child(0x030C);
+        if (Element *l = path(&list, {0x04E0, 0x04E1}))
+            for (int i = int(l->children.size()) - 1; i >= 0; --i)
+                if (&l->children[size_t(i)] != functionListItem(l, name))
+                    l->removeChild(i);
+        part.appendChild(std::move(list));
+    } else if (ck->object) {
+        part.appendChild(*se->child(ck->object));
+        if (ck->flag)
+            part.appendChild(Element::leaf(ck->flag, QByteArray(1, char(getU8(kid(const_cast<Element *>(se), ck->flag), 1)))));
+        // A running script's instance (its parameters) goes with the script.
+        if (const Element *instance = ck->object == 0x0700 ? se->child(model::ScriptInstanceId) : nullptr)
+            part.appendChild(*instance);
+    } else {
+        for (const quint32 key : {ck->slot, ck->slot + 1})
+            if (const Element *entry = tableEntry(const_cast<Element *>(se), key))
+                part.appendChild(*entry);
+    }
+    // Animation channels stay with the source.
+    if (ck && ck->object)
+        removeChildren(part.child(ck->object), 0x0223);
+    model::removeChannelList(&part, owner);
+    // A source in another scene: its references by their index in this scene's list.
+    if (src.scene != k.scene) {
+        const Scene *from = m_rt.scene(src.scene);
+        const QList<codec::AssetId> refs = from ? from->references : QList<codec::AssetId>{};
+        persist::remapReferences(part, [&](quint32 i) { return i < quint32(refs.size()) ? quint32(referenceIndex(*scene, refs[int(i)])) : i; });
+    }
+
+    // The slots first: a container without the slot table cannot take the property, as with
+    // a plain add of the kind.
+    if (ck && ck->slot && (!writableSlot(m_rt, k, ck->slot) || !writableSlot(m_rt, k, ck->slot + 1)))
+        return fail(why::notAvailable());
+    const bool geometry = owner == QLatin1String("GEOM"), subscene = owner == QLatin1String("SUBSCENE");
+    if ((geometry || subscene) && merged::hasTree(k)) {
+        // A merged geometry is replaced with its tree and directors.
+        merged::dropTree(m_rt, *scene, k);
+        m_rt.structureChanged(*scene);
+        k.mut().referenceDeactivated = false;
+    }
+    ContainerData &d = k.mut();
+    Element *c0 = &d.el;
+    bool added = false;
+    if (!ck) {
+        if (!kid(c0, 0x030C)) {
+            // The list's wrappers as the source has them.
+            installObject(c0, &part, 0x030C, 0x030B);
+            added = true;
+        } else {
+            Element *list = path(c0, {0x030C, 0x04E0, 0x04E1});
+            Element *item = functionListItem(path(&part, {0x030C, 0x04E0, 0x04E1}), name);
+            if (!list || !item)
+                return fail(why::atLocation(QStringLiteral("FUNCTION")));
+            if (Element *cur = functionListItem(list, name)) {
+                *cur = *item;
+            } else {
+                list->appendChild(*item);
+                added = true;
+            }
+        }
+    } else if (ck->object) {
+        if (geometry) {
+            // One geometry slot: a subscene in it is removed (T§5.1).
+            clearSlot(c0, 23, false);
+            setU8(tableValue(c0, 24), 0);
+            dropObject(m_rt, k, QStringLiteral("SUBSCENE"));
+        }
+        if (ck->object == 0x0304 || ck->object == 0x0306) {
+            // A container is a mask source or a mask target (RK§1): the other kind goes.
+            const bool source = ck->object == 0x0304;
+            removeChildren(c0, source ? 0x0306 : 0x0304);
+            setFlag(c0, source ? 0x0307 : 0x0305, false);
+            for (auto it = d.side.begin(); it != d.side.end();)
+                it = it.key().startsWith(QLatin1String("MASK_")) ? d.side.erase(it) : std::next(it);
+        }
+        if (ck->flag && !kid(c0, ck->flag))
+            c0->appendChild(Element::leaf(ck->flag, QByteArray(1, '\0')));
+        installObject(c0, &part, ck->object, ck->anchor);
+        if (ck->flag)
+            setFlag(c0, ck->flag, getU8(kid(&part, ck->flag), 1));
+        if (ck->object == 0x0700) {
+            removeChildren(c0, model::ScriptInstanceId);
+            if (const Element *instance = part.child(model::ScriptInstanceId))
+                c0->appendChild(*instance);
+        }
+    } else {
+        if (subscene && model::hasGeometry(c0)) {
+            // One geometry slot: the geometry is removed (SU-01).
+            removeChildren(c0, 0x030D);
+            setFlag(c0, 0x030E, false);
+            dropChannels(m_rt, k, QStringLiteral("GEOM"));
+            dropObject(m_rt, k, QStringLiteral("GEOM"));
+            dropObject(m_rt, k, QStringLiteral("GEOM_PLUGIN"));
+        }
+        // The value (a subscene placeholder has none) and the flag.
+        if (const Element *value = tableValue(&part, ck->slot))
+            *tableValue(c0, ck->slot) = *value;
+        else
+            removeChildren(tableEntry(c0, ck->slot), 0x0410);
+        setU8(tableValue(c0, ck->slot + 1), getU8(tableValue(&part, ck->slot + 1), 1));
+    }
+
+    // New handles for the copied objects, none for the channels left behind, and the values
+    // kept beside the element.
+    dropChannels(m_rt, k, owner);
+    for (auto it = d.objects.begin(); it != d.objects.end();) {
+        const QString &slot = it.key();
+        const bool image = owner == QLatin1String("TEXTURE") && slot == QLatin1String("IMAGE"); // shared by the image's users: not released
+        if (slot == owner || slot.startsWith(owner + u'*') || (geometry && slot == QLatin1String("GEOM_PLUGIN")) || image) {
+            if (!image)
+                m_rt.release(it.value());
+            it = d.objects.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    model::allocateObjects(m_rt, k.scene, d);
+    m_rt.registerObjects(k);
+    for (auto it = d.side.begin(); it != d.side.end();)
+        it = it.key().startsWith(owner + u'*') ? d.side.erase(it) : std::next(it);
+    for (auto it = src.get().side.cbegin(); it != src.get().side.cend(); ++it)
+        if (it.key().startsWith(owner + u'*'))
+            d.side.insert(it.key(), it.value());
+
+    // As after a plain add of the kind.
+    if (owner == QLatin1String("SCRIPT")) {
+        m_in.scripts().host().destroyHolder(k.handle);
+        m_in.scripts().holder(&k, *scene);
+    }
+    m_rt.containerChanged(k);
+    if (added)
+        controlPluginAdded(k, name);
+    if (subscene && model::subsceneRef(c0) >= 0) {
+        if (src.scene != k.scene) {
+            // The subscene's template is loaded for this scene.
+            const Handle kh = k.handle;
+            const codec::AssetId id = scene->references.value(model::subsceneRef(c0));
+            return withAssets({id}, [kh, id](Commands &cmd) -> Reply { return cmd.assignSubscene(kh, id); });
+        }
+        m_rt.structureChanged(*scene);
+    }
+    return ok();
+}
+
 Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c, int first)
 {
     const QStringList steps = c.steps.mid(first + 1);
@@ -472,43 +722,14 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
 
     // P-03: a property icon dragged from another container, `#dst*<KIND> SET
     // #src*<KIND>`, copies the property with its parameters (scene-tree
-    // commands §5.1). Single-element kinds here; GEOM has its own branch below.
-    if (set && steps.isEmpty() && c.args.size() == 1 && c.args.value(0).startsWith(u'#')
-        && c.args.value(0).section(u'*', 1) == kind) {
-        struct Copyable {
-            const char *kind;
-            quint16 object, anchor; // the object element, placed after `anchor` when new
-            bool flagged;           // `anchor` is the property's on/off flag
-            Obj obj;
-        };
-        static const Copyable copyable[] = {
-            {"MATERIAL", 0x0314, 0x07B0, false, Obj::Material}, {"ALPHA", 0x0302, 0x0303, true, Obj::Alpha},
-            {"KEY", 0x0311, 0x0312, true, Obj::Key},            {"EXPERT", 0x0308, 0x0309, true, Obj::Expert},
-        };
-        for (const Copyable &cp : copyable) {
-            if (kind != QLatin1String(cp.kind))
-                continue;
-            Container *src = containerOf(c.args.value(0).section(u'*', 0, 0));
-            if (!src || src == &k)
-                return src ? ok() : fail(why::invalidParameter());
-            if (!model::has(&src->get().el, cp.object))
-                return ok();
-            Element *c0 = &k.mut().el;
-            installObject(c0, &src->get().el, cp.object, cp.anchor);
-            if (cp.flagged)
-                setFlag(c0, cp.anchor, getU8(kid(&src->get().el, cp.anchor), 1));
-            if (Element *o = c0->child(cp.object))
-                removeChildren(o, 0x0223); // animation channels stay with the source
-            dropChannels(m_rt, k, kind);
-            renewObject(m_rt, k, kind, cp.obj);
-            ContainerData &d = k.mut();
-            for (auto it = d.side.begin(); it != d.side.end();)
-                it = it.key().startsWith(kind + u'*') ? d.side.erase(it) : std::next(it);
-            for (auto it = src->get().side.cbegin(); it != src->get().side.cend(); ++it)
-                if (it.key().startsWith(kind + u'*'))
-                    d.side.insert(it.key(), it.value());
-            changed();
-            return ok();
+    // commands §5.1). An unknown source is answered by the kind's own SET below.
+    if (set && c.args.size() == 1 && c.args.value(0).startsWith(u'#')) {
+        const QString path = (QStringList{kind} + steps).join(u'*');
+        if (c.args.value(0).section(u'*', 1) == path && isCopyableProperty(path)) {
+            if (Container *src = containerOf(c.args.value(0).section(u'*', 0, 0)))
+                return copyProperty(k, path, *src);
+            if (kind == QLatin1String("MATERIAL") || kind == QLatin1String("FUNCTION"))
+                return fail(why::invalidParameter());
         }
     }
 
@@ -607,8 +828,7 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
                 if (c.args.isEmpty() || id.isEmpty())
                     return fail(why::arguments()); // PC2§4.3 [V]: the geometry stays
                 // A merged geometry is replaced with its tree and directors.
-                const bool replaces = id.startsWith(QLatin1String("BUILT_IN*GEOM*")) || id.startsWith(u'<') || id.startsWith(QLatin1String("GEOM*"))
-                                      || (id.endsWith(QLatin1String("*GEOM")) && containerOf(id.section(u'*', 0, 0)));
+                const bool replaces = id.startsWith(QLatin1String("BUILT_IN*GEOM*")) || id.startsWith(u'<') || id.startsWith(QLatin1String("GEOM*"));
                 if (replaces && merged::hasTree(k)) {
                     if (id.startsWith(u'<') || id.startsWith(QLatin1String("GEOM*"))) {
                         if (!assetIdOf(id))
@@ -623,22 +843,6 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
                 if (id.startsWith(QLatin1String("BUILT_IN*GEOM*"))) {
                     if (setGeometryPlugin(m_rt, catalog(), k, id.mid(14)))
                         changed();
-                    return ok();
-                }
-                if (Container *src = containerOf(id.section(u'*', 0, 0)); src && id.endsWith(QLatin1String("*GEOM"))) {
-                    // P-03: copy the property with its parameters.
-                    Element *c0 = &k.mut().el;
-                    if (!model::hasGeometry(&src->get().el))
-                        return ok();
-                    installObject(c0, &src->get().el, 0x030D, 0x030E);
-                    setFlag(c0, 0x030E, getU8(kid(&src->get().el, 0x030E), 1));
-                    if (Element *pl = model::geometryPlugin(c0))
-                        removeChildren(pl, 0x0223);
-                    dropChannels(m_rt, k, QStringLiteral("GEOM"));
-                    renewObject(m_rt, k, QStringLiteral("GEOM"), Obj::Geometry);
-                    if (model::geometryPlugin(c0))
-                        renewObject(m_rt, k, QStringLiteral("GEOM_PLUGIN"), Obj::GeometryPlugin);
-                    changed();
                     return ok();
                 }
                 if (id.startsWith(u'<') || id.startsWith(QLatin1String("GEOM*"))) {

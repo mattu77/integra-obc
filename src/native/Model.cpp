@@ -371,7 +371,10 @@ Element scriptInstanceTemplate()
     return item;
 }
 
-Element *channelList(Element *c, const QString &owner, bool create)
+namespace {
+
+// The element that holds the channel list of `owner` (S§12.3).
+Element *channelParent(Element *c, const QString &owner, bool create)
 {
     Element *parent = nullptr;
     if (owner.isEmpty())
@@ -398,6 +401,19 @@ Element *channelList(Element *c, const QString &owner, bool create)
         parent = kid(slotValue(c, 1), 0x0600);
     else if (owner == QLatin1String("LIGHT"))
         parent = kid(slotValue(c, 3), 0x05E0);
+    return parent;
+}
+
+} // namespace
+
+void removeChannelList(Element *c, const QString &owner)
+{
+    removeChildren(channelParent(c, owner, false), 0x0223);
+}
+
+Element *channelList(Element *c, const QString &owner, bool create)
+{
+    Element *parent = channelParent(c, owner, create);
     if (!parent)
         return nullptr;
     Element *list = kid(parent, 0x0223);

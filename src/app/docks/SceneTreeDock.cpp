@@ -372,6 +372,7 @@ void SceneTreeView::mousePressEvent(QMouseEvent *e)
 {
     cancelRename();
     m_pressed = false;
+    m_pressToggles = false;
     if (e->button() == Qt::RightButton) {
         // Right-click never changes the selection (ui §3.1).
         e->accept();
@@ -431,8 +432,14 @@ void SceneTreeView::mousePressEvent(QMouseEvent *e)
     case Zone::Box:
     case Zone::RightOfBox:
         m_pressed = true;
+        // Ctrl+click adds or removes the row, Ctrl+drag copies (ui §3.4): which of the two it
+        // is shows only on the release, so the selection changes there. The drag then takes
+        // the selection the row is part of, or the row alone.
+        m_pressToggles = (e->modifiers() & Qt::ControlModifier) != 0;
+        if (m_pressToggles)
+            return;
         // Keep a multi-selection for dragging; reduce it on release.
-        if (!(m_session->selection().contains(h) && !(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))))
+        if (!(m_session->selection().contains(h) && !(e->modifiers() & Qt::ShiftModifier)))
             clickSelect(hit.index, e->modifiers());
         return;
     case Zone::None:
@@ -463,13 +470,16 @@ void SceneTreeView::mouseReleaseEvent(QMouseEvent *e)
     if (m_pressed && e->button() == Qt::LeftButton && m_pressHit.index.isValid()
         && (m_pressHit.zone == Zone::Name || m_pressHit.zone == Zone::Box || m_pressHit.zone == Zone::RightOfBox)) {
         const int h = handleAt(m_pressHit.index);
-        if (m_session->selection().contains(h) && m_session->selection().size() > 1
-            && !(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
+        if (m_pressToggles) {
+            clickSelect(m_pressHit.index, Qt::ControlModifier);
+        } else if (m_session->selection().contains(h) && m_session->selection().size() > 1
+                   && !(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
             m_session->select({h});
             m_anchor = h;
         }
     }
     m_pressed = false;
+    m_pressToggles = false;
     e->accept();
 }
 
@@ -684,6 +694,13 @@ void SceneTreeView::updateDropIndicator(const DropInfo &d)
     viewport()->update();
 }
 
+// The modifier keys of a drag event. Under Wayland the keys pressed or released while the
+// drag is on do not always reach the event; the platform's own key state is read as well.
+static Qt::KeyboardModifiers dragModifiers(const QDropEvent *e)
+{
+    return e->modifiers() | QGuiApplication::queryKeyboardModifiers();
+}
+
 void SceneTreeView::dragEnterEvent(QDragEnterEvent *e)
 {
     const DropInfo d = dropInfoAt(e->position().toPoint(), e->mimeData());
@@ -708,7 +725,7 @@ void SceneTreeView::dragMoveEvent(QDragMoveEvent *e)
     }
     // Ctrl = copy, Alt = move keeping the world transform (ui §3.4).
     if (hasMime(e->mimeData(), kContainersMime))
-        e->setDropAction((e->modifiers() & Qt::ControlModifier) ? Qt::CopyAction : Qt::MoveAction);
+        e->setDropAction((dragModifiers(e) & Qt::ControlModifier) ? Qt::CopyAction : Qt::MoveAction);
     else
         e->setDropAction(Qt::CopyAction);
     e->accept();
@@ -743,14 +760,16 @@ void SceneTreeView::dropEvent(QDropEvent *e)
         const QList<int> handles = decodeContainers(m->data(QString::fromLatin1(kContainersMime)), &scene);
         if (scene != m_session->scene())
             return;
+        const Qt::KeyboardModifiers mods = dragModifiers(e);
         SceneSession::DropMode mode = SceneSession::DropMode::Move;
-        if (e->modifiers() & Qt::ControlModifier)
+        if (mods & Qt::ControlModifier)
             mode = SceneSession::DropMode::Copy;
-        else if (e->modifiers() & Qt::AltModifier)
+        else if (mods & Qt::AltModifier)
             mode = SceneSession::DropMode::MoveKeepWorld;
+        // A copy may land next to its original (the duplicate, E§2.4); a move onto itself is nothing.
         if (d.empty)
             m_session->moveContainersToEnd(handles, mode);
-        else if (!handles.contains(d.handle))
+        else if (!handles.contains(d.handle) || (mode == SceneSession::DropMode::Copy && d.pos != TreePos::Right))
             m_session->moveContainers(handles, d.handle, d.pos, mode);
         return;
     }

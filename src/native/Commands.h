@@ -214,6 +214,11 @@ public:
     // Container property groups (CmdProps.cpp, CmdMaterial.cpp, CmdPlugin.cpp).
     Reply transformation(Container &k, ParsedCommand &c, int first);
     Reply propertySlot(Container &k, const QString &kind, ParsedCommand &c, int first);
+    // P-03, `#dst*<path> SET #src*<path>` (a property icon dropped on another container): the
+    // property of `src` at `path` ("GEOM", "EXTRUSION", "FUNCTION*<Name>", …) with its settings
+    // replaces that of `k`; its animation channels stay with the source (CmdSlots.cpp).
+    static bool isCopyableProperty(const QString &path);
+    Reply copyProperty(Container &k, const QString &path, const Container &src);
     Reply geometry(Container &k, ParsedCommand &c, int first);
     Reply classicMaterial(Container &k, ParsedCommand &c, int first, Element *material, const QString &icon);
     Reply materialDefinition(Container &k, ParsedCommand &c, int first);

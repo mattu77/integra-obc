@@ -562,6 +562,328 @@ private slots:
         QVERIFY(fx.run(map + QStringLiteral(" SET nothing")).contains(QLatin1String("ERROR")));
     }
 
+    // The scene tree's drags: a property icon dropped on another container duplicates the
+    // property with its settings (`#dst*X SET #src*X`), and a container dragged with Ctrl is
+    // duplicated with everything on it (`TREE COPY`). The copies are independent of the source.
+    //
+    // Not exercised here: GLOBAL_ILLUM_SETTINGS (its CREATE makes nothing with OBC's own
+    // templates, and the editor does not show the property) and a subscene with a scene
+    // reference (the placeholder is copied; a reference is the same slot value).
+    void copyPropertiesAndContainers_data()
+    {
+        QTest::addColumn<bool>("v4");
+        QTest::newRow("V3") << false;
+        QTest::newRow("V4") << true;
+    }
+    void copyPropertiesAndContainers()
+    {
+        QFETCH(bool, v4);
+        setDefaultEngine(v4 ? "V4" : "V3");
+        Fixture fx;
+        QString s = fx.newScene();
+        auto run = [&](const QString &c) { return fx.run(c); };
+// A command that must not fail: the test stops at the first error.
+#define MUST(command) \
+    do { \
+        const QString c_ = (command); \
+        const QString r_ = fx.run(c_); \
+        QVERIFY2(!isError(r_), qPrintable(c_ + QStringLiteral(" -> ") + r_)); \
+    } while (false)
+        // Two sources: a container is a mask source or a mask target, and holds a geometry or
+        // a subscene. The target starts with properties of its own, which the copies replace.
+        const QString src = fx.create(s, QStringLiteral("src"));
+        const QString src2 = fx.create(s, QStringLiteral("src2"));
+        const QString dst = fx.create(s, QStringLiteral("dst"));
+        const QString image = fx.addImage(QStringLiteral("copy_image"), qRgba(0, 0, 200, 255));
+        QVERIFY(!image.isEmpty());
+        struct Field {
+            QString name, value, other; // GET location; a non-default value and another one ("": read only)
+            bool saved = true;          // false: the value is not written to the scene file
+        };
+        struct Prop {
+            int from; // 0: src, 1: src2
+            QString path;
+            QStringList add; // the commands that make it, after "#c*"
+            QList<Field> fields;
+        };
+        const QString source1 = QStringLiteral("\"sub OnInit()\nend sub\n\""), source2 = QStringLiteral("\"sub OnInit()\ndim i as integer\nend sub\n\"");
+        const QList<Prop> props = {
+            {0, "GEOM", {"GEOM SET BUILT_IN*GEOM*Rectangle"}, {{"GEOM*width", "321", "100"}, {"GEOM*height", "45", "46"}}},
+            {0, "FUNCTION*Coco", {"FUNCTION SET BUILT_IN*FUNCTION*Coco"}, {{"FUNCTION*Coco*number", "7", "9"}}},
+            {0, "FUNCTION*ControlText", {"FUNCTION SET BUILT_IN*FUNCTION*ControlText"}, {{"FUNCTION*ControlText*input", "abc", "def"}}},
+            {0, "MATERIAL", {"MATERIAL CREATE"}, {{"MATERIAL*SHININESS", "64", "12"}, {"MATERIAL*DIFFUSE", "1 0 0", "0 1 0"}}},
+            {0, "TEXTURE", {"IMAGE SET " + image}, {{"TEXTURE*POSITION*X", "0.25", "0.5"}, {"TEXTURE*IMAGE", "", ""}}},
+            {0, "ALPHA", {"ALPHA SET ALPHA*ALPHA"}, {{"ALPHA*ALPHA", "40", "60"}}},
+            {0, "KEY", {"KEY SET KEY*KEY"}, {{"KEY*DRAW_RGB", "0", "1"}}},
+            {0, "EXPERT", {"EXPERT SET EXPERT*EXPERT"}, {{"EXPERT*WIREFRAME", "1", "0"}}},
+            {0, "EXTRUSION", {"EXTRUSION SET EXTRUSION*EXTRUSION"}, {{"EXTRUSION*PATH*DEPTH", "33", "12"}}},
+            {0, "MASK_SOURCE", {"MASK_SOURCE SET MASK_SOURCE*MASK_SOURCE"}, {{"MASK_SOURCE*LAYER", "3", "2"}}},
+            {1, "MASK_TARGET", {"MASK_TARGET SET MASK_TARGET*MASK_TARGET"}, {{"MASK_TARGET*LAYER", "3", "2"}}},
+            {0, "SHADOW_CASTER", {"SHADOW_CASTER SET SHADOW_CASTER*SHADOW_CASTER"}, {{"SHADOW_CASTER*ALPHA", "55", "20"}}},
+            {0, "SHADOW_RECEIVER", {"SHADOW_RECEIVER SET SHADOW_RECEIVER*SHADOW_RECEIVER"}, {{"SHADOW_RECEIVER*ALPHA", "55", "20"}}},
+            {0, "GLOW", {"GLOW SET GLOW*GLOW"}, {{"GLOW*STRENGTH", "3", "2"}}},
+            {0, "CLIPPER_TARGET", {"CLIPPER_TARGET SET CLIPPER_TARGET*CLIPPER_TARGET"}, {{"CLIPPER_TARGET*PLANES", "5", "3"}}},
+            {0, "LOOK_AT", {"LOOK_AT SET LOOK_AT*LOOK_AT"}, {{"LOOK_AT*AUTO_ROTATION", "BILLBOARD", "FOLLOW_PATH"}}},
+            {0, "PRIORITY", {"PRIORITY SET PRIORITY*PRIORITY"}, {{"PRIORITY*ACTIVE", "0", "1"}}},
+            {0, "WINDOW_MASK", {"WINDOW_MASK SET WINDOW_MASK*WINDOW_MASK"}, {{"WINDOW_MASK*SIZE", "30 40", "50 60"}}},
+            {0, "PROJECTOR", {"PROJECTOR SET PROJECTOR*PROJECTOR"}, {{"PROJECTOR*FOVY", "33", "44"}, {"PROJECTOR*TEX_BIAS", "1 2 3 4", "4 3 2 1", false}}},
+            {0, "PROJECTION_TARGET", {"PROJECTION_TARGET SET PROJECTION_TARGET*PROJECTION_TARGET"}, {{"PROJECTION_TARGET*LAYER", "3", "2"}}},
+            {0, "SHADER", {"SHADER SET BUILT_IN*SHADER*Cartoon"}, {{"SHADER*EdgeWidth", "0.7", "0.3"}}},
+            {0, "SCRIPT", {"SCRIPT SET SCRIPT*SCRIPT"}, {{"SCRIPT*PLUGIN*SOURCE_CODE", source1, source2}}},
+            {0, "MATERIAL_DEFINITION", {"MATERIAL_DEFINITION CREATE RenderSystemMaterialPBR"}, {{"MATERIAL_DEFINITION*ROUGHNESS_FACTOR", "0.25", "0.75"}}},
+            {0, "LIGHT", {"LIGHT CREATE PointLight"}, {{"LIGHT*INTENSITY", "3.5", "1.5"}, {"LIGHT*OBJECT_TYPE", "", ""}}},
+            {0, "LIGHT_LAYER_PLUGIN", {"LIGHT_LAYER_PLUGIN CREATE"}, {{"LIGHT_LAYER_PLUGIN*MASK", "5", "6"}}},
+            {0, "MASKING_PLUGIN", {"MASKING_PLUGIN CREATE"}, {{"MASKING_PLUGIN*GAMMA", "2", "3"}}},
+            {0, "TEXTURE_SLOT_PLUGIN", {"TEXTURE_SLOT_PLUGIN CREATE", "TEXTURE_SLOT_PLUGIN*SLOTS CREATE Second"}, {{"TEXTURE_SLOT_PLUGIN*SLOTS", "", ""}}},
+            {0, "INSTANCING_PLUGIN", {"INSTANCING_PLUGIN CREATE"}, {{"INSTANCING_PLUGIN*PRODUCER*TRACK*OBJECT*ACTIVE", "1", "0"}}},
+            {0, "INSTANCING_PRODUCER_PLUGIN", {"INSTANCING_PRODUCER_PLUGIN CREATE"}, {{"INSTANCING_PRODUCER_PLUGIN", "", ""}}},
+            {0, "VIRTUAL_WINDOW", {"VIRTUAL_WINDOW CREATE"}, {{"VIRTUAL_WINDOW*CAMERA", "3", "4"}}},
+            // Last: on the target the subscene takes the geometry's place.
+            {1, "SUBSCENE", {"SUBSCENE SET SUBSCENE*SUBSCENE"}, {{"SUBSCENE*REQUESTED_FORMAT", "abc", "def", false}, {"SUBSCENE*OBJECT_TYPE", "", ""}}},
+        };
+        // A GET with the container's own handle taken out of the answer.
+        auto value = [&](const QString &of, const Field &f) {
+            return run(QStringLiteral("%1*%2 GET").arg(of, f.name)).replace(of, QStringLiteral("#"));
+        };
+        auto owner = [&](const Prop &p) { return p.from ? src2 : src; };
+        for (const Prop &p : props) {
+            for (const QString &add : p.add)
+                MUST(owner(p) + u'*' + add);
+            for (const Field &f : p.fields) {
+                if (!f.value.isEmpty())
+                    MUST(QStringLiteral("%1*%2 SET %3").arg(owner(p), f.name, f.value));
+                QVERIFY2(!isError(value(owner(p), f)), qPrintable(f.name + u' ' + value(owner(p), f)));
+            }
+        }
+        const QString director = QStringLiteral("CopyDir");
+        MUST(s + QStringLiteral("*STAGE ADD ") + director);
+        const QString fade = run(src + QStringLiteral("*ALPHA CREATE_ANIMATION_CHANNEL ALPHA ") + director);
+        QVERIFY2(fade.startsWith(u'#'), qPrintable(fade));
+        QCOMPARE(run(src + QStringLiteral("*ANIMATION GET")), src + QStringLiteral("*ANIMATION"));
+        QVERIFY(isError(run(dst + QStringLiteral("*ANIMATION GET")))); // no animation: the property does not exist
+        MUST(dst + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Cube"));
+        MUST(dst + QStringLiteral("*FUNCTION SET BUILT_IN*FUNCTION*Coco"));
+        MUST(dst + QStringLiteral("*FUNCTION*Coco*number SET 1"));
+        MUST(dst + QStringLiteral("*ALPHA SET ALPHA*ALPHA"));
+        MUST(dst + QStringLiteral("*ALPHA*ALPHA SET 90"));
+        MUST(dst + QStringLiteral("*EXTRUSION SET EXTRUSION*EXTRUSION"));
+        MUST(dst + QStringLiteral("*EXTRUSION*PATH*DEPTH SET 5"));
+        MUST(dst + QStringLiteral("*MATERIAL_DEFINITION CREATE RenderSystemMaterialPhong"));
+        MUST(dst + QStringLiteral("*MASK_TARGET SET MASK_TARGET*MASK_TARGET"));
+        MUST(dst + QStringLiteral("*PROJECTOR SET PROJECTOR*PROJECTOR"));
+        MUST(dst + QStringLiteral("*PROJECTOR*TEX_BIAS SET 9 9 9 9"));
+        const QString dstGeometry = run(dst + QStringLiteral("*GEOM GET"));
+
+        // Each property icon dropped on the other container: the same values there, and a
+        // change on either side stays on that side.
+        for (const Prop &p : props) {
+            const QString from = owner(p);
+            MUST(QStringLiteral("%1*%3 SET %2*%3").arg(dst, from, p.path));
+            for (const Field &f : p.fields) {
+                const QString expected = value(from, f);
+                QVERIFY2(value(dst, f) == expected, qPrintable(QStringLiteral("%1: %2 / %3").arg(f.name, value(dst, f), expected)));
+                if (f.value.isEmpty())
+                    continue;
+                MUST(QStringLiteral("%1*%2 SET %3").arg(dst, f.name, f.other));
+                QVERIFY2(value(dst, f) != expected, qPrintable(f.name));
+                QVERIFY2(value(from, f) == expected, qPrintable(f.name + QStringLiteral(": the source followed the copy")));
+                MUST(QStringLiteral("%1*%2 SET %3").arg(dst, f.name, f.value));
+                MUST(QStringLiteral("%1*%2 SET %3").arg(from, f.name, f.other));
+                QVERIFY2(value(dst, f) == expected, qPrintable(f.name + QStringLiteral(": the copy followed the source")));
+                MUST(QStringLiteral("%1*%2 SET %3").arg(from, f.name, f.value));
+            }
+        }
+        // The copy is an object of its own; the source's animation stayed with the source; a
+        // mask source and a subscene took the place of the mask target and the geometry.
+        const QString srcGeometry = run(src + QStringLiteral("*GEOM GET"));
+        QVERIFY2(srcGeometry.startsWith(QLatin1String("GEOM*#")), qPrintable(srcGeometry));
+        QVERIFY(dstGeometry != srcGeometry);
+        QVERIFY(isError(run(dst + QStringLiteral("*ANIMATION GET"))));
+        QCOMPARE(run(src + QStringLiteral("*ANIMATION GET")), src + QStringLiteral("*ANIMATION"));
+        QCOMPARE(run(dst + QStringLiteral("*MASK_SOURCE GET")), QString());
+        QCOMPARE(run(dst + QStringLiteral("*MASK_TARGET GET")), dst + QStringLiteral("*MASK_TARGET"));
+        QCOMPARE(run(dst + QStringLiteral("*GEOM GET")), QString());
+        // A second drop of the same icon changes nothing; one container onto itself neither.
+        MUST(QStringLiteral("%1*FUNCTION*Coco SET %2*FUNCTION*Coco").arg(dst, src));
+        QCOMPARE(run(dst + QStringLiteral("*FUNCTION GET")), run(src + QStringLiteral("*FUNCTION GET")));
+        const QString sameHandle = run(src + QStringLiteral("*MATERIAL GET"));
+        MUST(QStringLiteral("%1*MATERIAL SET %1*MATERIAL").arg(src));
+        MUST(QStringLiteral("%1*GEOM SET %1*GEOM").arg(src));
+        QCOMPARE(run(src + QStringLiteral("*MATERIAL GET")), sameHandle);
+        QCOMPARE(run(src + QStringLiteral("*GEOM GET")), srcGeometry);
+        // Invalid input: a source that does not exist is refused, one without the property
+        // leaves the target as it is.
+        for (const char *kind : {"ALPHA", "EXTRUSION", "MATERIAL", "FUNCTION*Coco", "LIGHT", "MATERIAL_DEFINITION", "GLOW", "VIRTUAL_WINDOW"}) {
+            const QString r = run(QStringLiteral("%1*%2 SET #999999*%2").arg(dst, QLatin1String(kind)));
+            QVERIFY2(isError(r), qPrintable(QLatin1String(kind) + u' ' + r));
+        }
+        QVERIFY(run(QStringLiteral("%1*ALPHA SET #999999*ALPHA").arg(dst)).contains(QLatin1String("invalid parameter")));
+        const QString bare = fx.create(s, QStringLiteral("bare"));
+        for (const Prop &p : props) {
+            if (p.path == QLatin1String("MASK_SOURCE") || p.path == QLatin1String("GEOM"))
+                continue; // replaced on the target by now
+            MUST(QStringLiteral("%1*%3 SET %2*%3").arg(dst, bare, p.path));
+            for (const Field &f : p.fields)
+                QVERIFY2(value(dst, f) == value(owner(p), f), qPrintable(f.name));
+        }
+
+        // One step of the undo stack per drop, as the editor brackets it.
+        auto bracketed = [&](const QString &target, const QString &label, const QString &command) {
+            run(QStringLiteral("@UNDOREDO REMEMBER_START %1  &<%2").arg(target, label));
+            const QString r = run(command);
+            run(QStringLiteral("@UNDOREDO REMEMBER_END"));
+            return r;
+        };
+        const QString undone = fx.create(s, QStringLiteral("undone"));
+        for (const char *path : {"EXTRUSION", "FUNCTION*Coco", "GEOM", "LIGHT_LAYER_PLUGIN"}) {
+            const Prop *p = nullptr;
+            for (const Prop &x : props)
+                if (x.path == QLatin1String(path))
+                    p = &x;
+            QVERIFY(p);
+            const Field &f = p->fields.first();
+            const QString before = value(undone, f);
+            QVERIFY2(!isError(bracketed(undone, QStringLiteral("Add ") + QLatin1String(path), QStringLiteral("%1*%3 SET %2*%3").arg(undone, src, p->path))), path);
+            QCOMPARE(value(undone, f), value(src, f));
+            const QString handle = QLatin1String(path) == QLatin1String("GEOM") ? run(undone + QStringLiteral("*GEOM GET")) : QString();
+            MUST(QStringLiteral("@UNDOREDO UNDO"));
+            QVERIFY2(value(undone, f) == before, qPrintable(QLatin1String(path) + QStringLiteral(" after undo: ") + value(undone, f)));
+            MUST(QStringLiteral("@UNDOREDO REDO"));
+            QVERIFY2(value(undone, f) == value(src, f), qPrintable(QLatin1String(path) + QStringLiteral(" after redo: ") + value(undone, f)));
+            if (!handle.isEmpty())
+                QCOMPARE(run(undone + QStringLiteral("*GEOM GET")), handle);
+        }
+
+        // The container dragged with Ctrl: a duplicate with every property and its children.
+        const QString child = run(QStringLiteral("%1*TREE CREATE DOWN %2").arg(s, src));
+        QVERIFY2(child.startsWith(u'#'), qPrintable(child));
+        MUST(child + QStringLiteral("*NAME SET kid"));
+        MUST(child + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Cube"));
+        MUST(child + QStringLiteral("*FUNCTION SET BUILT_IN*FUNCTION*Coco"));
+        MUST(child + QStringLiteral("*FUNCTION*Coco*number SET 4"));
+        auto tree = [&] { return run(s + QStringLiteral("*TREE GET")); };
+        auto childrenOf = [&](const QString &of) {
+            // The rows right below `of` in the tree.
+            QStringList out;
+            const QString rows = run(s + QStringLiteral("*TREE GET_EX 1 0 0 1"));
+            QString prefix;
+            auto it = QRegularExpression(QStringLiteral("\\{([\\d/]+) (\\d+) ")).globalMatch(rows);
+            QList<std::pair<QString, QString>> all;
+            while (it.hasNext()) {
+                const auto m = it.next();
+                all.append({m.captured(1), u'#' + m.captured(2)});
+                if (all.last().second == of)
+                    prefix = m.captured(1) + u'/';
+            }
+            for (const auto &[path, handle] : all)
+                if (!prefix.isEmpty() && path.startsWith(prefix) && !path.mid(prefix.size()).contains(u'/'))
+                    out << handle;
+            return out;
+        };
+        QCOMPARE(childrenOf(src), QStringList{child});
+        const QString before = tree();
+        run(QStringLiteral("@UNDOREDO*INSTANCE PUSH %1").arg(s));
+        run(QStringLiteral("@UNDOREDO BEGIN_TREE_OPERATION \"Create Containers\""));
+        const QString copy = run(QStringLiteral("%1*TREE COPY %2 %3 BOTTOM").arg(s, src, dst));
+        run(QStringLiteral("@UNDOREDO END_TREE_OPERATION"));
+        QVERIFY2(copy.startsWith(u'#') && copy != src, qPrintable(copy));
+        const QString after = tree();
+        QVERIFY2(after != before && after.contains(copy.mid(1)), qPrintable(after));
+        QCOMPARE(childrenOf(copy).size(), 1);
+        const QString copiedChild = childrenOf(copy).first();
+        QVERIFY(copiedChild != child);
+        QCOMPARE(run(copiedChild + QStringLiteral("*FUNCTION*Coco*number GET")), QStringLiteral("4"));
+        QCOMPARE(run(copiedChild + QStringLiteral("*NAME GET")), QStringLiteral("kid"));
+        QVERIFY(run(copy + QStringLiteral("*GEOM GET")) != srcGeometry);
+        QVERIFY(run(copy + QStringLiteral("*MATERIAL GET")) != run(src + QStringLiteral("*MATERIAL GET")));
+        QVERIFY(run(copy + QStringLiteral("*UUID GET")) != run(src + QStringLiteral("*UUID GET")));
+        // The animation is copied with the container [OBC rule: channels copied too].
+        QCOMPARE(run(copy + QStringLiteral("*ANIMATION GET")), copy + QStringLiteral("*ANIMATION"));
+        for (const Prop &p : props) {
+            if (p.from)
+                continue;
+            for (const Field &f : p.fields) {
+                const QString expected = value(src, f);
+                QVERIFY2(value(copy, f) == expected, qPrintable(QStringLiteral("%1: %2 / %3").arg(f.name, value(copy, f), expected)));
+                if (f.value.isEmpty())
+                    continue;
+                MUST(QStringLiteral("%1*%2 SET %3").arg(copy, f.name, f.other));
+                QVERIFY2(value(src, f) == expected, qPrintable(f.name + QStringLiteral(": the source followed the copy")));
+                MUST(QStringLiteral("%1*%2 SET %3").arg(copy, f.name, f.value));
+                MUST(QStringLiteral("%1*%2 SET %3").arg(src, f.name, f.other));
+                QVERIFY2(value(copy, f) == expected, qPrintable(f.name + QStringLiteral(": the copy followed the source")));
+                MUST(QStringLiteral("%1*%2 SET %3").arg(src, f.name, f.value));
+            }
+        }
+        MUST(copiedChild + QStringLiteral("*FUNCTION*Coco*number SET 5"));
+        QCOMPARE(run(child + QStringLiteral("*FUNCTION*Coco*number GET")), QStringLiteral("4"));
+        // Undo takes the duplicate away, redo brings it back.
+        MUST(QStringLiteral("@UNDOREDO UNDO"));
+        QCOMPARE(tree(), before);
+        MUST(QStringLiteral("@UNDOREDO REDO"));
+        QCOMPARE(tree(), after);
+        QCOMPARE(run(copy + QStringLiteral("*GEOM*width GET")), QStringLiteral("321"));
+        run(QStringLiteral("@UNDOREDO*INSTANCE POP"));
+        // The other source, with its subscene and mask target; a duplicate next to the
+        // original, and one inside the original's own subtree.
+        const QString copy2 = run(QStringLiteral("%1*TREE COPY %2 %2 BOTTOM").arg(s, src2));
+        QVERIFY2(copy2.startsWith(u'#') && copy2 != src2, qPrintable(copy2));
+        for (const Prop &p : props)
+            if (p.from)
+                for (const Field &f : p.fields)
+                    QVERIFY2(value(copy2, f) == value(src2, f), qPrintable(f.name));
+        MUST(copy2 + QStringLiteral("*SUBSCENE*REQUESTED_FORMAT SET other"));
+        QCOMPARE(run(src2 + QStringLiteral("*SUBSCENE*REQUESTED_FORMAT GET")), QStringLiteral("abc"));
+        const QString inside = run(QStringLiteral("%1*TREE COPY %2 %3 RIGHT").arg(s, src, child));
+        QVERIFY2(inside.startsWith(u'#'), qPrintable(inside));
+        QCOMPARE(childrenOf(child), QStringList{inside});
+        QCOMPARE(childrenOf(inside).size(), 1);
+        QCOMPARE(childrenOf(childrenOf(inside).first()), QStringList());
+        MUST(QStringLiteral("%1*TREE DELETE_CONTAINERS \"%2 \"").arg(s, inside));
+
+        // A source in another scene: the image goes with the texture, by the icon and with
+        // the container.
+        const QString s2 = fx.newScene();
+        const QString other = fx.create(s2, QStringLiteral("other"));
+        const QString image2 = fx.addImage(QStringLiteral("copy_image_2"), qRgba(200, 200, 0, 255));
+        MUST(QStringLiteral("%1*IMAGE SET %2").arg(other, image2));
+        const QString far = fx.create(s2, QStringLiteral("far"));
+        MUST(QStringLiteral("%1*TEXTURE SET %2*TEXTURE").arg(far, src));
+        QCOMPARE(run(far + QStringLiteral("*TEXTURE*IMAGE GET")), run(src + QStringLiteral("*TEXTURE*IMAGE GET")));
+        QVERIFY(run(other + QStringLiteral("*TEXTURE*IMAGE GET")) != run(src + QStringLiteral("*TEXTURE*IMAGE GET")));
+        const QString farCopy = run(QStringLiteral("%1*TREE COPY %2 %3 BOTTOM").arg(s2, src, far));
+        QVERIFY2(farCopy.startsWith(u'#'), qPrintable(farCopy));
+        QCOMPARE(run(farCopy + QStringLiteral("*TEXTURE*IMAGE GET")), run(src + QStringLiteral("*TEXTURE*IMAGE GET")));
+        QCOMPARE(run(farCopy + QStringLiteral("*GEOM*width GET")), QStringLiteral("321"));
+        MUST(QStringLiteral("SCENE CLOSE \"%1\" DEFAULT").arg(s2));
+
+        // Saved and loaded again: the copies are as they were (the values the scene file
+        // holds), and the property copy still has no animation.
+        MUST(copy + QStringLiteral("*NAME SET duplicate"));
+        auto valuesOf = [&](const QString &of, int from) {
+            QStringList out;
+            for (const Prop &p : props)
+                for (const Field &f : p.fields)
+                    if (f.saved && (from < 0 || p.from == from))
+                        out << f.name + QStringLiteral(" = ") + value(of, f);
+            return out;
+        };
+        const QStringList savedDst = valuesOf(dst, -1), savedCopy = valuesOf(copy, 0);
+        const QString uuid = run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_copies_%3\"").arg(s, kFolder, v4 ? QStringLiteral("v4") : QStringLiteral("v3")));
+        QVERIFY2(uuid.startsWith(u'<'), qPrintable(uuid));
+        MUST(QStringLiteral("SCENE CLOSE \"%1\" DEFAULT").arg(s));
+        s = run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(s.startsWith(u'#'), qPrintable(s));
+        const QString dst2 = fx.named(s, QStringLiteral("dst")), copyAgain = fx.named(s, QStringLiteral("duplicate"));
+        QVERIFY(!dst2.isEmpty() && !copyAgain.isEmpty());
+        QCOMPARE(valuesOf(dst2, -1), savedDst);
+        QCOMPARE(valuesOf(copyAgain, 0), savedCopy);
+        QVERIFY(isError(run(dst2 + QStringLiteral("*ANIMATION GET"))));
+        QCOMPARE(run(copyAgain + QStringLiteral("*ANIMATION GET")), copyAgain + QStringLiteral("*ANIMATION"));
+        QCOMPARE(run(fx.named(s, QStringLiteral("src")) + QStringLiteral("*ANIMATION GET")), fx.named(s, QStringLiteral("src")) + QStringLiteral("*ANIMATION"));
+#undef MUST
+    }
+
     // A reflective PBR material mirrors the scene's environment (V4): a metal sphere of
     // roughness 0 shows the environment image, a rougher one a blurred image, and the scene's
     // own image replaces the built-in environment.

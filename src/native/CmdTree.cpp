@@ -5,6 +5,7 @@
 #include "Elements.h"
 #include "Merged.h"
 #include "Model.h"
+#include "Persistence.h"
 #include "Props.h"
 #include "SceneMirror.h"
 #include "Templates.h"
@@ -203,7 +204,8 @@ std::shared_ptr<ContainerData> freshContainer(Runtime &rt)
     return newContainerData(rt);
 }
 
-// A deep copy of a container's subtree with new handles and uuids (T-23).
+// A deep copy of a container's subtree with new handles and uuids (T-23). The copy joins the
+// tree when it is complete: the place may be inside the copied subtree itself.
 Container *copySubtree(Runtime &rt, Scene &dst, const Container &src, Container *parent, int index)
 {
     auto d = std::make_shared<ContainerData>(src.get());
@@ -211,13 +213,25 @@ Container *copySubtree(Runtime &rt, Scene &dst, const Container &src, Container 
     d->channels.clear();
     d->mergedDirector = 0; // the copy's tree stays with the source's directors (MS implementation notes)
     setString(kid(&d->el, 0x0349), codec::AssetId::createRandom().toEngineString());
+    if (src.scene != dst.handle) {
+        // From another scene (E§2.2): the references by their index in this scene's list.
+        const Scene *from = rt.scene(src.scene);
+        const QList<codec::AssetId> refs = from ? from->references : QList<codec::AssetId>{};
+        persist::remapReferences(d->el, [&](quint32 i) {
+            if (i >= quint32(refs.size()))
+                return i;
+            const codec::AssetId id = refs[int(i)];
+            if (!dst.references.contains(id))
+                dst.references.append(id);
+            rt.addAssetClosure(dst, id);
+            return quint32(dst.references.indexOf(id));
+        });
+    }
     model::allocateObjects(rt, dst.handle, *d);
     model::allocateChannels(rt, dst.handle, *d);
     Container *c = rt.createContainer(dst, d);
     c->open = src.open;
     c->parent = parent;
-    QList<Container *> &sib = parent ? parent->children : dst.roots;
-    sib.insert(qBound(0, index, int(sib.size())), c);
     // The tree of a merged geometry is copied with its container.
     for (int i = 0; i < src.inner.size(); ++i) {
         Container *x = copySubtree(rt, dst, *src.inner[i], c, int(c->children.size()));
@@ -227,6 +241,8 @@ Container *copySubtree(Runtime &rt, Scene &dst, const Container &src, Container 
     }
     for (int i = 0; i < src.children.size(); ++i)
         copySubtree(rt, dst, *src.children[i], c, i);
+    QList<Container *> &sib = parent ? parent->children : dst.roots;
+    sib.insert(qBound(0, index, int(sib.size())), c);
     return c;
 }
 

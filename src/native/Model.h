@@ -36,6 +36,8 @@ QList<Element *> subChannels(Element *channel02A0);
 // Channel lists of a container by owner ("", "TRANSFORMATION", "ALPHA",
 // "GEOM", "FUNCTION*<Name>", "SHADER"); `create` adds an empty 0223 list.
 Element *channelList(Element *container, const QString &owner, bool create = false);
+// Removes the channel list of `owner`, if it has one (a property copied without its animation).
+void removeChannelList(Element *container, const QString &owner);
 QStringList channelOwners(const Element *container);
 // The function plugin item 04E1 of `name`, and all of them in order.
 Element *functionItem(Element *container, const QString &name);

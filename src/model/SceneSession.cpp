@@ -540,10 +540,12 @@ void SceneSession::createAtEnd(const QString &label)
 void SceneSession::moveContainers(const QList<int> &handlesIn, int target, TreePos pos, DropMode mode)
 {
     QList<int> handles = topLevelOnly(orderedSelection(handlesIn));
-    // A container cannot go into itself or its own subtree.
+    // A container cannot go into itself or its own subtree; a copy can be placed next to its
+    // original (the duplicate, E§2.4).
+    const bool beside = mode == DropMode::Copy && pos != TreePos::Right;
     QList<int> valid;
     for (int h : handles)
-        if (h != target && !m_model->isAncestor(h, target))
+        if ((h != target || beside) && !m_model->isAncestor(h, target))
             valid.append(h);
     if (valid.isEmpty() || !target)
         return;
@@ -585,7 +587,8 @@ void SceneSession::moveContainersToEnd(const QList<int> &handles, DropMode mode)
     if (!last)
         return;
     QList<int> list = handles;
-    list.removeAll(last);
+    if (mode != DropMode::Copy)
+        list.removeAll(last); // it is there already; its copy goes after it
     if (list.isEmpty())
         return;
     moveContainers(list, last, TreePos::Bottom, mode);
@@ -1215,6 +1218,10 @@ void SceneSession::copyProperty(int srcHandle, const TreeItem &item, int dstHand
     // 2026-11-02): `#dst*TRANSFORMATION SET #src*TRANSFORMATION`.
     const QString path = item.kind == TreeItem::Kind::Transformation ? QStringLiteral("TRANSFORMATION") : item.propertyPath();
     if (!item.copyable() || path.isEmpty() || srcHandle == dstHandle || !m_model->contains(dstHandle))
+        return;
+    // The animation icon is dragged to the trash only: the channels belong to the properties
+    // of their container and are not copied with them (P-03).
+    if (item.kind == TreeItem::Kind::Animation)
         return;
     // "Add Geom" for a geometry icon (§5.1).
     QString label = path.section(u'*', 0, 0).toLower();

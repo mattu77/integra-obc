@@ -447,29 +447,8 @@ Reply Commands::materialDefinition(Container &k, ParsedCommand &c, int first)
                 return ok();
             return fail(why::notAvailable());
         }
-        if (set && c.args.value(0).endsWith(QLatin1String("*MATERIAL_DEFINITION"))) {
-            // P-03: `#dst*MATERIAL_DEFINITION SET #src*MATERIAL_DEFINITION` copies the
-            // definition with its parameters (scene-tree icon drag), as GEOM does.
-            Container *src = containerOf(c.args.value(0).section(u'*', 0, 0));
-            if (!src)
-                return fail(QStringLiteral("parameter is invalid location "));
-            Element *se = const_cast<Element *>(&src->get().el);
-            if (src == &k || !model::hasMaterialDefinition(se))
-                return ok();
-            const Element value = *tableValue(se, 1);
-            const quint8 active = getU8(tableValue(se, 2), 1);
-            QList<QPair<QString, QString>> side;
-            for (auto it = src->get().side.cbegin(); it != src->get().side.cend(); ++it)
-                if (it.key().startsWith(QLatin1String("MATERIAL_DEFINITION*")))
-                    side.append({it.key(), it.value()});
-            dropChannels(m_rt, k, QStringLiteral("MATERIAL_DEFINITION"));
-            if (!setMaterialDefinitionValue(m_rt, k, value))
-                return fail(why::notAvailable());
-            setU8(writableSlot(m_rt, k, 2), active);
-            for (const auto &[key, val] : side)
-                k.mut().side.insert(key, val);
-            return ok();
-        }
+        if (set && c.args.value(0).endsWith(QLatin1String("*MATERIAL_DEFINITION")))
+            return fail(QStringLiteral("parameter is invalid location ")); // P-03 with a source that does not exist (the copy: Commands::copyProperty)
         if (set && !c.args.isEmpty()) {
             // [I] a material-definition asset (scene-tree drop, QUESTIONS "Material asset save").
             const auto aid = assetIdOf(c.args.value(0));

@@ -638,7 +638,8 @@ target_sources(tst_editor_split PRIVATE
     ${PROJECT_SOURCE_DIR}/src/app/SceneLoadBusy.cpp ${PROJECT_SOURCE_DIR}/src/app/m6/OutputFormatsPage.cpp ${PROJECT_SOURCE_DIR}/src/app/m6/VideoOutputPage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/m6/MediaAssetsPanel.cpp ${PROJECT_SOURCE_DIR}/src/app/props/PropWidgets.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/TreeIcons.cpp ${PROJECT_SOURCE_DIR}/src/app/m6/ClipControls.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/docks/SceneTreeDock.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/PluginOverlay.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/PluginsDock.cpp)
 target_link_libraries(tst_editor_split PRIVATE Qt6::GuiPrivate)
 target_compile_definitions(tst_editor_split PRIVATE OBC_EDITOR_EXE="$<TARGET_FILE:obc-editor>")
 add_dependencies(tst_editor_split obc-editor)
