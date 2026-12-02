@@ -967,6 +967,7 @@ QList<FieldDef> sceneSettingsFields()
                                  QStringLiteral("SINGLE")))
       << s(FieldDef::boolean(QStringLiteral("ENABLE_SHADOWS"), QStringLiteral("Shadows"), true))
       << s(layerSet(QStringLiteral("MASK_INVERT"), QStringLiteral("Invert Layers"), QString()))
+      << s(FieldDef::imageSlot(QStringLiteral("ENVIRONMENT_MAP"), QStringLiteral("Environment Map")))
       << s(FieldDef::boolean(QStringLiteral("ENVIRONMENT_MAP*RENDER"), QStringLiteral("Render Environment"), false))
       << s(FieldDef::boolean(QStringLiteral("ENVIRONMENT_MAP*USE_DEFAULT"), QStringLiteral("Use Default"), true))
       << s(FieldDef::number(QStringLiteral("ENVIRONMENT_MAP*INTENSITY"), QStringLiteral("Environment Intensity"), 100.0,

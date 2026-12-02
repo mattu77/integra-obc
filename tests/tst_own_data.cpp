@@ -519,6 +519,41 @@ private slots:
         QVERIFY(okId && file2 && file2->item.unit("IconLarge"));
     }
 
+    // The scene's environment image: set, read back, seen by the renderer's copy of the scene,
+    // kept by a save, and cleared.
+    void environmentMap()
+    {
+        setDefaultEngine("V4");
+        Fixture fx;
+        const QString s = fx.newScene();
+        Scene *scene = fx.in.runtime().scene(Handle(s.mid(1).toInt()));
+        QVERIFY(scene);
+        const QString map = s + QStringLiteral("*ENVIRONMENT_MAP");
+        QCOMPARE(fx.run(map + QStringLiteral(" GET")), QString());
+        SceneMirror &before = fx.in.runtime().mirror(*scene);
+        QVERIFY(!before.document().globals.environmentMapRef.present());
+        const QString image = fx.addImage(QStringLiteral("own_env"), qRgba(40, 80, 200, 255));
+        QVERIFY(!image.isEmpty());
+        QCOMPARE(fx.run(QStringLiteral("%1 SET %2").arg(map, image)), QString());
+        QVERIFY2(fx.run(map + QStringLiteral(" GET")).startsWith(QLatin1String("TEXTURE_IMAGE*#")), qPrintable(fx.run(map + QStringLiteral(" GET"))));
+        const codec::SceneDocument &doc = fx.in.runtime().mirror(*scene).document();
+        QVERIFY(doc.globals.environmentMapRef.present());
+        QVERIFY(int(doc.globals.environmentMapRef.value) < doc.references.size());
+        QCOMPARE(doc.references[int(doc.globals.environmentMapRef.value)].toEngineString(true), image);
+        // The other environment settings are untouched.
+        QCOMPARE(fx.run(map + QStringLiteral("*USE_DEFAULT GET")), QStringLiteral("1"));
+        // A saved scene keeps the image.
+        const QString uuid = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_env_scene\"").arg(s, kFolder));
+        const QString l = fx.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(l.startsWith(u'#'), qPrintable(l));
+        QVERIFY(fx.run(l + QStringLiteral("*ENVIRONMENT_MAP GET")).startsWith(QLatin1String("TEXTURE_IMAGE*#")));
+        // Cleared.
+        QCOMPARE(fx.run(map + QStringLiteral(" SET \"\"")), QString());
+        QCOMPARE(fx.run(map + QStringLiteral(" GET")), QString());
+        QVERIFY(!fx.in.runtime().mirror(*scene).document().globals.environmentMapRef.present());
+        QVERIFY(fx.run(map + QStringLiteral(" SET nothing")).contains(QLatin1String("ERROR")));
+    }
+
     // The cameras and lights of a new scene: cameras 2, 3 and 4 beside the default one and
     // panned towards the origin, the eight lights on the corners of a box, pointing at it.
     void camerasAndLights()

@@ -534,6 +534,54 @@ Reply Commands::sceneObject(Scene &s, ParsedCommand &c, int first)
             return ok();
         }
     }
+    // The environment image (render/v4/ibl.md R4E§1; S§13.5: document key 0x0C, a V4 texture
+    // slot <0006 class 0x011B> <0770 <0777 <0004 [i]>>>).
+    if (prop == QLatin1String("ENVIRONMENT_MAP")) {
+        Element *sv = tableValue(s.document(), 0x0C);
+        if (get) {
+            const Element *ref = path(sv, {0x0770, 0x0777, 0x0004});
+            const int i = ref ? int(getU32(ref)) : -1;
+            return i >= 0 && i < s.references.size() ? ok(QStringLiteral("TEXTURE_IMAGE*") + loc(imageHandle(s, s.references[i]))) : ok();
+        }
+        if (set) {
+            if (!sv)
+                return fail(why::notAvailable());
+            const QString arg = fmt::engineString(c.raw);
+            if (arg.isEmpty() || arg == QLatin1String("NULL")) {
+                sv->children.clear();
+                sv->parts.clear();
+                sv->appendChild(Element::leaf(0x0006, QByteArray(6, '\0')));
+                m_rt.globalsChanged(s);
+                return ok();
+            }
+            const auto id = assetIdOf(arg);
+            if (!id)
+                return fail(why::invalidParameter());
+            const Handle sh = s.handle;
+            return withAssets({*id}, [sh, id](Commands &cmd) -> Reply {
+                Runtime &rt = cmd.rt();
+                Scene *sc = rt.scene(sh);
+                Element *v = sc ? tableValue(sc->document(), 0x0C) : nullptr;
+                if (!v || !rt.assets.contains(*id))
+                    return fail(QStringLiteral("could not load image"));
+                v->children.clear();
+                v->parts.clear();
+                QByteArray h(6, '\0');
+                h[2] = char(0x1B);
+                h[3] = char(0x01);
+                v->appendChild(Element::leaf(0x0006, h));
+                Element t(0x0770);
+                Element r(0x0777);
+                r.appendChild(Element::leaf(0x0004, u32Bytes(quint32(cmd.referenceIndex(*sc, *id)))));
+                t.appendChild(std::move(r));
+                v->appendChild(std::move(t));
+                cmd.imageHandle(*sc, *id);
+                rt.globalsChanged(*sc);
+                cmd.loadingInformation(*id, "IMAGE");
+                return ok();
+            });
+        }
+    }
     // The image drop zones of Global Settings (ui/global-media-assets.md GMA§2.6).
     if (steps.value(1) == QLatin1String("IMAGE")) {
         static const QStringList zones{QStringLiteral("BACKGROUND"), QStringLiteral("FOREGROUND"), QStringLiteral("AUX"), QStringLiteral("DEPTH")};

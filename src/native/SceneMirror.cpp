@@ -1,5 +1,7 @@
 #include "SceneMirror.h"
 
+#include "Elements.h"
+
 
 #include "codec/SceneData.h"
 #include "render/AssetLibrary.h"
@@ -168,9 +170,17 @@ void SceneMirror::applyGlobals(const Element &globals)
         return;
     if (globals.id == 0x0690) {
         // The globals with the document-level children they carry (globalsElement()).
-        for (const Element &c : globals.children)
-            if (Element *d = doc->child(c.id))
+        for (const Element &c : globals.children) {
+            if (c.id == 0x0007) {
+                // An entry of the document's key table (the environment image, S§13.5).
+                const QByteArray key = c.payload();
+                for (Element &d : doc->children)
+                    if (d.id == 0x0007 && d.payload() == key)
+                        d = c;
+            } else if (Element *d = doc->child(c.id)) {
                 *d = c;
+            }
+        }
     } else if (Element *g = doc->child(0x06B0)) {
         *g = globals;
     } else {
@@ -181,13 +191,17 @@ void SceneMirror::applyGlobals(const Element &globals)
 
 codec::Element globalsElement(const codec::Element *doc)
 {
-    // 06B0 and the image zones 0697 / 069A / 6606 / 06FE (GMA§2.6), in a 0690 wrapper.
+    // 06B0, the image zones 0697 / 069A / 6606 / 06FE (GMA§2.6) and the environment image entry,
+    // in a 0690 wrapper.
     Element out(0x0690);
     if (!doc)
         return out;
     for (quint16 id : {quint16(0x06B0), quint16(0x0697), quint16(0x069A), quint16(0x6606), quint16(0x06FE)})
         if (const Element *e = doc->child(id))
             out.appendChild(*e);
+    // The environment image slot (document key 0x0C, S§13.5).
+    if (const Element *e = el::tableEntry(const_cast<Element *>(doc), 0x0C))
+        out.appendChild(*e);
     return out;
 }
 

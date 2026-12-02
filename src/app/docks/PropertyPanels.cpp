@@ -1284,6 +1284,7 @@ void ScenePanel::buildPanels()
     {
         ui::EditorForm *f = add({QStringLiteral("RENDERENGINE_VERSION"), QStringLiteral("BACKGROUND*ALPHA"),
                                  QStringLiteral("KEY_RENDERMODE"), QStringLiteral("BACKGROUND*COLOR*COLOR"),
+                                 QStringLiteral("ENVIRONMENT_MAP"),
                                  QStringLiteral("ENVIRONMENT_MAP*RENDER"), QStringLiteral("ENVIRONMENT_MAP*USE_DEFAULT"),
                                  QStringLiteral("ENVIRONMENT_MAP*INTENSITY"), QStringLiteral("ENVIRONMENT_MAP*ROTATION"),
                                  QStringLiteral("ENABLE_SHADOWS"), QStringLiteral("MASK_INVERT"), QStringLiteral("SHADOW_TYPE"),
@@ -1307,8 +1308,9 @@ void ScenePanel::buildPanels()
         f->addBool(QStringLiteral("ENVIRONMENT_MAP*USE_DEFAULT"), tr("Use Default"));
         f->addNumber(QStringLiteral("ENVIRONMENT_MAP*INTENSITY"), tr("Intensity"));
         f->addNumber(QStringLiteral("ENVIRONMENT_MAP*ROTATION"), tr("Rotation"));
-        // The original's environment Map slot is left out: it has no command in OBC (OBC: removed,
-        // user decision 2026-11-20).
+        // The environment image (render/v4/ibl.md R4E§1): with one set, Use Default is ignored.
+        if (auto *slot = f->addSlot(QStringLiteral("ENVIRONMENT_MAP"), ui::AssetSlot::Accept::Image, tr("Map"))->findChild<ui::AssetSlot *>())
+            slot->setAcceptMediaChannels(false);
         f->addNote(tr("Image and Media Asset Placement"));
         // The image zones (ui/global-media-assets.md GMA§2.6): drop an image from the Asset View
         // or a Live / Clip / GFX channel from the Plugins panel; Active shows it full screen.
