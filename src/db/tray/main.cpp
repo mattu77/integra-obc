@@ -4,6 +4,7 @@
 #include "DbConfig.h"
 #include "TrayApp.h"
 
+#include <QCheckBox>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDesktopServices>
@@ -45,9 +46,15 @@ void showRunningServer(const TrayOptions &o)
 bool firstRunInit(const TrayOptions &o)
 {
     const QString title = QStringLiteral("OBC Database");
-    if (QMessageBox::question(nullptr, title, QStringLiteral("There is no database in %1 yet. Create it now?").arg(o.dataDir))
-        != QMessageBox::Yes)
+    QMessageBox ask(QMessageBox::Question, title, QStringLiteral("There is no database in %1 yet. Create it now?").arg(o.dataDir),
+                    QMessageBox::Yes | QMessageBox::No);
+    auto *demo = new QCheckBox(QStringLiteral("Add the demo content (a Demo folder with a sample scene)"), &ask);
+    demo->setObjectName(QStringLiteral("addDemoContent"));
+    demo->setChecked(true);
+    ask.setCheckBox(demo);
+    if (ask.exec() != QMessageBox::Yes)
         return false;
+    const bool withDemo = demo->isChecked();
     QString password;
     for (;;) {
         bool ok = false;
@@ -67,7 +74,10 @@ bool firstRunInit(const TrayOptions &o)
     QProcess p;
     p.setProcessEnvironment(env);
     p.setProcessChannelMode(QProcess::MergedChannels);
-    p.start(o.obcDbExe, {QStringLiteral("init"), QStringLiteral("--data-dir"), o.dataDir});
+    QStringList args{QStringLiteral("init"), QStringLiteral("--data-dir"), o.dataDir};
+    if (withDemo)
+        args << QStringLiteral("--demo");
+    p.start(o.obcDbExe, args);
     if (p.waitForFinished(60000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0)
         return true;
     QMessageBox::critical(nullptr, title, QStringLiteral("Could not create the database:\n%1").arg(QString::fromUtf8(p.readAll()).trimmed()));

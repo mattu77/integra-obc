@@ -3,7 +3,7 @@
 //
 //   obc-db serve      [--data-dir D] [--foreground] [--log-level L] [--ready-fd N]
 //                     [--naming-port P] [--server-port P] [--listen A] [--http-port P] [--http-listen A] [--no-http]
-//   obc-db init       [--data-dir D] [--admin-password-fd N] [--server-name NAME] [--fixture] [--root-id ID]
+//   obc-db init       [--data-dir D] [--admin-password-fd N] [--server-name NAME] [--demo] [--fixture] [--root-id ID]
 //   obc-db status     [--data-dir D | --url http://host:port] [--json]
 //   obc-db stop       [--data-dir D]
 //   obc-db config     get|set|list [key] [value]
@@ -46,6 +46,7 @@
 
 #include "gh/Cdr.h"
 
+#include <QTemporaryDir>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -329,6 +330,33 @@ bool g_restart = false;
 
 // --- init / import / check (DB1, DB2) --------------------------------------------------------
 
+// The compiled-in demo archive into the (stopped) database of `dataDir`.
+bool importDemo(const QString &dataDir, ImportResult *result, QString *error)
+{
+    QFile in(QStringLiteral(":/obcdb/demo.via"));
+    if (!in.open(QIODevice::ReadOnly)) {
+        *error = QStringLiteral("this build carries no demo content");
+        return false;
+    }
+    // The archive reader takes a file.
+    QTemporaryDir tmp;
+    const QString file = tmp.filePath(QStringLiteral("demo.via"));
+    QFile out(file);
+    if (!tmp.isValid() || !out.open(QIODevice::WriteOnly) || out.write(in.readAll()) < 0) {
+        *error = QStringLiteral("cannot write a temporary file");
+        return false;
+    }
+    out.close();
+    DbStore store;
+    if (!store.open(DbConfig::load(dataDir), error))
+        return false;
+    ImportViaOptions o;
+    o.file = file;
+    o.keepOwner = false; // the new database's Admin owns it
+    o.module = QStringLiteral("obc-db init --demo");
+    return importVia(store, o, result, error);
+}
+
 int cmdInit(QCommandLineParser &p, const QString &dataDir)
 {
     DbInitOptions opt;
@@ -364,6 +392,17 @@ int cmdInit(QCommandLineParser &p, const QString &dataDir)
            opt.fixture ? ", test fixture" : "");
     if (!opt.generatedPassword.isEmpty())
         printf("generated Admin password (shown once, not stored anywhere): %s\n", opt.generatedPassword.constData());
+    // --demo (or OBC_DB_DEMO=1, for installers): the demo content, as an archive import
+    // into the new database. A failure here leaves the database usable and is not fatal.
+    const QByteArray demoEnv = qgetenv("OBC_DB_DEMO");
+    if (p.isSet(QStringLiteral("demo")) || (!demoEnv.isEmpty() && demoEnv != "0")) {
+        QString demoError;
+        ImportResult r;
+        if (importDemo(dataDir, &r, &demoError))
+            printf("demo content added: %d file(s)\n", r.files);
+        else
+            fprintf(stderr, "obc-db init: the demo content was not added: %s\n", qPrintable(demoError));
+    }
     return 0;
 }
 
@@ -1526,6 +1565,7 @@ int main(int argc, char **argv)
         opt("data-dir", "data directory (default $OBC_DB_DATA or the platform default)", "dir"),
         opt("admin-password-fd", "init: read the Admin password from this file descriptor", "fd"),
         opt("server-name", "init: server name (default VizDbServer)", "name"),
+        opt("demo", "init: add the demo content (a /Demo folder with a sample scene); OBC_DB_DEMO=1 does the same"),
         opt("fixture", "init: the test fixture of specs/db/vectors/fixture.md"),
         opt("root-id", "init: id of the root project", "id"),
         opt("pbkdf2-iterations", "init: password hash iterations (tests)", "n"),

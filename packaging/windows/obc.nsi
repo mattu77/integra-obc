@@ -25,6 +25,8 @@ Var Pw1
 Var Pw2
 Var Password
 Var NeedInit
+Var DemoBox
+Var Demo
 
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -91,7 +93,13 @@ Section "OBC Database Windows service" SecService
         ${EndIf}
         ReadEnvStr $0 "OBC_DB_ADMIN_PASSWORD"
         ${If} $0 != ""
-            nsExec::ExecToLog '"$INSTDIR\bin\obc-db.exe" init'
+            ; The demo content: the check box of the password page; a silent install takes it
+            ; from OBC_DB_DEMO=1 in its environment (obc-db reads that itself).
+            ${If} $Demo == ${BST_CHECKED}
+                nsExec::ExecToLog '"$INSTDIR\bin\obc-db.exe" init --demo'
+            ${Else}
+                nsExec::ExecToLog '"$INSTDIR\bin\obc-db.exe" init'
+            ${EndIf}
             Pop $0
             System::Call 'kernel32::SetEnvironmentVariable(t "OBC_DB_ADMIN_PASSWORD", p 0)i'
             ${If} $0 != 0
@@ -127,12 +135,16 @@ Function PasswordPage
     Pop $0
     ${NSD_CreatePassword} 0 58u 60% 12u ""
     Pop $Pw2
+    ${NSD_CreateCheckbox} 0 80u 100% 12u "Add the demo content (a Demo folder with a sample scene)"
+    Pop $DemoBox
+    ${NSD_Check} $DemoBox
     nsDialogs::Show
 FunctionEnd
 
 Function PasswordLeave
     ${NSD_GetText} $Pw1 $Password
     ${NSD_GetText} $Pw2 $0
+    ${NSD_GetState} $DemoBox $Demo
     ${If} $Password == ""
     ${OrIf} $Password != $0
         MessageBox MB_OK|MB_ICONEXCLAMATION "The passwords are empty or differ."

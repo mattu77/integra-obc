@@ -44,6 +44,12 @@ target_compile_options(obcdb PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextr
 
 add_executable(obc-db main.cpp)
 target_link_libraries(obc-db PRIVATE obcdb)
+# The demo content `obc-db init --demo` puts into a new database: one archive, compiled in.
+qt_add_resources(obc-db "obcdb_demo"
+    PREFIX "/obcdb"
+    BASE ${PROJECT_SOURCE_DIR}/resources/db
+    FILES ${PROJECT_SOURCE_DIR}/resources/db/demo.via
+)
 target_compile_definitions(obc-db PRIVATE OBC_VERSION="${PROJECT_VERSION}")
 target_compile_options(obc-db PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 
