@@ -771,6 +771,95 @@ private slots:
         QCOMPARE(get(QStringLiteral("LIGHT8*ROTATION")), QStringLiteral("-650.000000 850.000000 1200.000000"));
     }
 
+    // Color Correction (the scene's Color Space settings): exposure, saturation, contrast, then
+    // gain, lift and gamma per channel; all of it only with GLOBALS*COLOR_CORRECTION on. The
+    // values stay in the scene.
+    void colorCorrection()
+    {
+        setDefaultEngine("V4");
+        Fixture fx;
+        QString s = fx.newScene();
+        auto set = [&](const char *property, const char *value) {
+            return fx.run(QStringLiteral("%1*GLOBALS*%2 SET %3").arg(s, QLatin1String(property), QLatin1String(value)));
+        };
+        auto get = [&](const char *property) { return fx.run(QStringLiteral("%1*GLOBALS*%2 GET").arg(s, QLatin1String(property))); };
+        const QString rect = fx.create(s, QStringLiteral("rect"));
+        QVERIFY(!isError(fx.run(rect + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"))));
+        QVERIFY(!isError(fx.run(rect + QStringLiteral("*MATERIAL_DEFINITION CREATE RenderSystemMaterialPhong"))));
+        fx.run(rect + QStringLiteral("*MATERIAL_DEFINITION*LIT SET 0"));
+        fx.run(rect + QStringLiteral("*MATERIAL_DEFINITION*BASE_COLOR SET 0.5 0.3 0.15 1"));
+        QCOMPARE(get("COLOR_CORRECTION"), QStringLiteral("0"));
+        QCOMPARE(get("TONEMAPPING*SATURATION"), QStringLiteral("1"));
+        QCOMPARE(get("TONEMAPPING*LIFT"), QStringLiteral("0 0 0"));
+        if (!m_renderer)
+            QSKIP("no QRhi backend: the frames are not rendered");
+        struct Rgb {
+            double r = 0, g = 0, b = 0;
+        };
+        // The rectangle's centre as linear light (the default output encodes c^(1/2.2)).
+        auto centre = [&] {
+            Scene *scene = fx.in.runtime().scene(Handle(s.mid(1).toInt()));
+            render::EvalOptions eo;
+            eo.animate = false;
+            eo.v4 = v4Settings(*scene);
+            const render::EvaluatedScene evaluated = render::SceneEvaluator::evaluate(fx.in.runtime().mirror(*scene).live(), eo);
+            render::RenderOptions options;
+            options.size = QSize(320, 180);
+            const render::RenderResult r = m_renderer->render(evaluated, options);
+            Rgb c;
+            if (!r.ok)
+                return c;
+            const QRgb px = r.image.convertToFormat(QImage::Format_RGBA8888).pixel(160, 90);
+            c = {std::pow(qRed(px) / 255.0, 2.2), std::pow(qGreen(px) / 255.0, 2.2), std::pow(qBlue(px) / 255.0, 2.2)};
+            return c;
+        };
+        auto same = [](const Rgb &a, const Rgb &b) {
+            auto code = [](double x) { return 255 * std::pow(std::clamp(x, 0.0, 1.0), 1 / 2.2); };
+            return std::abs(code(a.r) - code(b.r)) <= 3 && std::abs(code(a.g) - code(b.g)) <= 3 && std::abs(code(a.b) - code(b.b)) <= 3;
+        };
+        auto text = [](const Rgb &c) { return QStringLiteral("%1 %2 %3").arg(c.r).arg(c.g).arg(c.b); };
+#define SAME(a, b) QVERIFY2(same(a, b), qPrintable(text(a) + QStringLiteral(" / ") + text(b)))
+        const Rgb x = centre();
+        QVERIFY2(x.r > 0.1 && x.r < 0.6 && x.g < x.r && x.b < x.g && x.b > 0.01, qPrintable(text(x)));
+        // Without the switch the values change nothing.
+        set("TONEMAPPING*EXPOSURE", "1");
+        SAME(centre(), x);
+        set("COLOR_CORRECTION", "1");
+        SAME(centre(), (Rgb{2 * x.r, 2 * x.g, 2 * x.b}));
+        set("TONEMAPPING*EXPOSURE", "0");
+        SAME(centre(), x);
+        // Saturation 0: the Rec. 709 luma in every channel.
+        set("TONEMAPPING*SATURATION", "0");
+        const double luma = 0.2126 * x.r + 0.7152 * x.g + 0.0722 * x.b;
+        SAME(centre(), (Rgb{luma, luma, luma}));
+        set("TONEMAPPING*SATURATION", "1");
+        // Contrast about the pivot 1.146.
+        set("TONEMAPPING*CONTRAST", "1.5");
+        auto contrast = [](double v) { return 1.146 * std::pow(v / 1.146, 1.5); };
+        SAME(centre(), (Rgb{contrast(x.r), contrast(x.g), contrast(x.b)}));
+        set("TONEMAPPING*CONTRAST", "1");
+        // Gain, lift, gamma: (x · gain + lift) ^ gamma per channel.
+        set("TONEMAPPING*GAIN", "0.5 1 1");
+        set("TONEMAPPING*LIFT", "0 0.1 0");
+        set("TONEMAPPING*GAMMA", "1 1 0.5");
+        const Rgb graded{x.r * 0.5, x.g + 0.1, std::sqrt(x.b)};
+        SAME(centre(), graded);
+        // Saved with the scene.
+        const QString uuid = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/cc_v4\"").arg(s, kFolder));
+        QVERIFY2(uuid.startsWith(u'<'), qPrintable(uuid));
+        fx.run(QStringLiteral("SCENE CLOSE \"%1\" DEFAULT").arg(s));
+        s = fx.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(s.startsWith(u'#'), qPrintable(s));
+        QCOMPARE(get("COLOR_CORRECTION"), QStringLiteral("1"));
+        QCOMPARE(get("TONEMAPPING*GAIN"), QStringLiteral("0.5 1 1"));
+        QCOMPARE(get("TONEMAPPING*LIFT"), QStringLiteral("0 0.1 0"));
+        QCOMPARE(get("TONEMAPPING*GAMMA"), QStringLiteral("1 1 0.5"));
+        SAME(centre(), graded);
+        set("COLOR_CORRECTION", "0");
+        SAME(centre(), x);
+#undef SAME
+    }
+
     // The render sequence (BACKGROUND*ALPHA): the command and its file field, and the frame's
     // key (its alpha) in the three sequences drawn — AUTO_KEY (the geometry's alpha), FULLSCREEN
     // (1 everywhere, over the background colour) and OVERLAY (only what has a Key function).

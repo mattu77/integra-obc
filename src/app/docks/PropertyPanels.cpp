@@ -1403,7 +1403,6 @@ void ScenePanel::buildPanels()
         f->addNumber(QStringLiteral("GLOBALS*SSAO*SAMPLES"), tr("Samples"));
         f->endSection();
         f->beginSwitchSection(tr("Tonemapping"), QStringLiteral("GLOBALS*TONEMAPPING"), true);
-        f->addNumber(QStringLiteral("GLOBALS*TONEMAPPING*EXPOSURE"));
         f->addNumber(QStringLiteral("GLOBALS*TONEMAPPING*WHITE_POINT"));
         f->endSection();
         f->beginSwitchSection(tr("Light Glares"), QStringLiteral("GLOBALS*LIGHT_GLARES"), true);
@@ -1432,7 +1431,16 @@ void ScenePanel::buildPanels()
         f->addBool(QStringLiteral("GLOBALS*GAMMA_CORRECTION"));
         // The Gamma number of the engine (GLOBALS*GAMMA) is not shown: it changes nothing in the
         // rendered frame (render/v4/tonemapping.md R4T§5); the value stays in the scene.
-        f->addBool(QStringLiteral("GLOBALS*COLOR_CORRECTION"));
+        // Color Correction (R4T§1, §2, §4): exposure, saturation and contrast before the tone
+        // curve, then gain, lift and gamma per channel. The engine keeps these values under
+        // TONEMAPPING*, but they act only with this switch on.
+        f->beginSwitchSection(tr("Color Correction"), QStringLiteral("GLOBALS*COLOR_CORRECTION"));
+        f->addNumber(QStringLiteral("GLOBALS*TONEMAPPING*EXPOSURE"));
+        f->addNumber(QStringLiteral("GLOBALS*TONEMAPPING*SATURATION"));
+        f->addNumber(QStringLiteral("GLOBALS*TONEMAPPING*CONTRAST"));
+        for (const char *key : {"GLOBALS*TONEMAPPING*LIFT", "GLOBALS*TONEMAPPING*GAMMA", "GLOBALS*TONEMAPPING*GAIN"})
+            f->addFloats(QLatin1String(key), {QStringLiteral("R"), QStringLiteral("G"), QStringLiteral("B")});
+        f->endSection();
         // Color Limits (R4T§6): the encoded output is clamped between the two limits.
         f->beginSwitchSection(tr("Color Limits"), QStringLiteral("GLOBALS*COLOR_LIMITS*LIMIT_OUTPUT"));
         f->addNumber(QStringLiteral("GLOBALS*COLOR_LIMITS*OUTPUT_LIMIT_MIN"));
