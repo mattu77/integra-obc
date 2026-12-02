@@ -34,6 +34,14 @@ sort -u "$list" | while read -r d; do
     [ -f "$bin/$(basename "$d")" ] || cp "$d" "$bin/"
 done
 rm -f "$list" "$list.in"
+# The Vulkan loader. FFmpeg's libplacebo imports vulkan-1.dll, so without it Windows does not
+# start the renderer at all ("vulkan-1.dll was not found"). The walk above never copies it: on
+# the build machine it resolves to the graphics driver's copy in System32, which a PC without
+# a Vulkan driver does not have. With the loader shipped, such a PC starts, finds no Vulkan
+# device and the renderer draws with OpenGL; one with a driver finds its devices as before.
+if ls "$bin"/libplacebo-*.dll >/dev/null 2>&1 && [ ! -f "$bin/vulkan-1.dll" ]; then
+    cp /ucrt64/bin/vulkan-1.dll "$bin/"
+fi
 # GPL and LGPL: the installer carries the licence of OBC and of every library it bundles.
 cp LICENSE "$OUT/LICENSE.txt"
 pkgs=$(cd "$bin" && for d in *.dll; do [ -f "/ucrt64/bin/$d" ] && echo "/ucrt64/bin/$d"; done | xargs pacman -Qoq 2>/dev/null | sort -u)
