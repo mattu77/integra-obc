@@ -202,6 +202,14 @@ struct DrawItem {
     double receiverAlpha = 1;
     double maskTonemap = 0, maskGamma = 0;
     QList<TextureLayer> textureLayers;
+    // The key signal (the frame's alpha; render sequence S§13.1, Key function PC§4.3): the item
+    // writes its colour (`drawColour`, Key DRAW_RGB) and its key (`drawKey`: Key DRAW_KEY; off
+    // in an OVERLAY scene for an item without a Key function). The key it writes is its alpha
+    // × `keyScale` (Key ALPHA with AUTOMATIC_ALPHA off). The defaults are the AUTO_KEY frame.
+    bool drawColour = true;
+    bool drawKey = true;
+    double keyScale = 1;
+    bool plainKey() const { return drawColour && drawKey && keyScale == 1; }
     // B4f global built-ins (specs/plugins/b4f.md PB4F) [I models]:
     // world clip planes (keep n·x + d ≥ 0) of the scene clippers in the
     // container's Clipper PLANES (§2); the Window Mask rectangle of an
@@ -230,8 +238,16 @@ struct DrawGroup {
     bool keepOrder = false; // Z-Sort Priority: the children stay in tree order
 };
 
+// The render sequence (`#S*BACKGROUND*ALPHA`, S§13.1): how the frame's key (its alpha) is made.
+// AutoKey: the geometry's alpha over a keyless background. Fullscreen: the key is 1 everywhere,
+// over the background colour. Overlay: only items with a Key function write key. The other
+// values of the command are drawn as AutoKey.
+enum class RenderSequence { AutoKey, Fullscreen, Overlay };
+
 struct EvaluatedScene {
     RenderEngine engine = RenderEngine::V3;
+    RenderSequence renderSequence = RenderSequence::AutoKey;
+    Color4 background{0, 0, 0, 0}; // Fullscreen: the scene's background colour (BACKGROUND*COLOR), as stored
     quint64 structure = 0;      // LiveScene::structureRevision() of the evaluation (sibling moves)
     CameraParams camera;
     QList<SceneLightInfo> lights;

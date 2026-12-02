@@ -524,7 +524,6 @@ Handle clone(Commands &cmd, Scene &src, QString *why)
     cmd.expandGeometryReferences(*p);
     // Run-time state (NR§3.2) and the directors' playback (aligned pre-order lists).
     p->currentCamera = src.currentCamera;
-    p->backgroundAlpha = src.backgroundAlpha;
     p->mergeStyle = src.mergeStyle;
     p->side = src.side;
     // The copy's Image channels show what the source's do (image-channels.md IC§4.2).

@@ -28,6 +28,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QTest>
 
 #include <algorithm>
@@ -768,6 +769,210 @@ private slots:
         QCOMPARE(get(QStringLiteral("LIGHT3*POSITION")), QStringLiteral("-650.000000 850.000000 -1200.000000"));
         QCOMPARE(get(QStringLiteral("LIGHT8*POSITION")), QStringLiteral("650.000000 -850.000000 -1200.000000"));
         QCOMPARE(get(QStringLiteral("LIGHT8*ROTATION")), QStringLiteral("-650.000000 850.000000 1200.000000"));
+    }
+
+    // The render sequence (BACKGROUND*ALPHA): the command and its file field, and the frame's
+    // key (its alpha) in the three sequences drawn — AUTO_KEY (the geometry's alpha), FULLSCREEN
+    // (1 everywhere, over the background colour) and OVERLAY (only what has a Key function).
+    void renderSequence_data()
+    {
+        QTest::addColumn<bool>("v4");
+        QTest::newRow("V3") << false;
+        QTest::newRow("V4") << true;
+    }
+    void renderSequence()
+    {
+        QFETCH(bool, v4);
+        setDefaultEngine(v4 ? "V4" : "V3");
+        Fixture fx;
+        QString s = fx.newScene();
+        auto get = [&](const QString &of, const char *property) { return fx.run(QStringLiteral("%1*%2 GET").arg(of, QLatin1String(property))); };
+        auto set = [&](const QString &of, const char *property, const char *value) {
+            return fx.run(QStringLiteral("%1*%2 SET %3").arg(of, QLatin1String(property), QLatin1String(value)));
+        };
+        auto stored = [&](const QString &of) {
+            Scene *scene = fx.in.runtime().scene(Handle(of.mid(1).toInt()));
+            const codec::Element *e = scene && scene->document() ? scene->document()->child(0x06B0) : nullptr;
+            e = e ? e->child(0x06B0) : nullptr;
+            e = e ? e->child(0x0695) : nullptr;
+            return e && e->payloadSize() == 4 ? int(qFromLittleEndian<quint32>(e->payload().constData())) : -1;
+        };
+        auto reload = [&](const char *name) {
+            const QString uuid = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/%3_%4\"").arg(s, kFolder, QLatin1String(name), v4 ? QStringLiteral("v4") : QStringLiteral("v3")));
+            if (!uuid.startsWith(u'<'))
+                return false;
+            fx.run(QStringLiteral("SCENE CLOSE \"%1\" DEFAULT").arg(s));
+            s = fx.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+            return s.startsWith(u'#');
+        };
+
+        // The command: a new scene is AUTO_KEY (4 in the file); SET answers nothing, GET the name.
+        QCOMPARE(get(s, "BACKGROUND*ALPHA"), QStringLiteral("AUTO_KEY"));
+        QCOMPARE(stored(s), 4);
+        QCOMPARE(set(s, "BACKGROUND*COLOR*COLOR", "0.2 0.4 0.6"), QString());
+        QCOMPARE(get(s, "BACKGROUND*COLOR*ALPHA"), QStringLiteral("0"));
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "OVERLAY"), QString());
+        QCOMPARE(get(s, "BACKGROUND*ALPHA"), QStringLiteral("OVERLAY"));
+        QCOMPARE(stored(s), 2);
+        QCOMPARE(get(s, "BACKGROUND*COLOR*ALPHA"), QStringLiteral("0"));
+        // FULLSCREEN makes the background material opaque (its alpha 100); leaving it, 0 again.
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "FULLSCREEN"), QString());
+        QCOMPARE(stored(s), 1);
+        QCOMPARE(get(s, "BACKGROUND*COLOR*ALPHA"), QStringLiteral("100"));
+        QVERIFY(reload("rs_full"));
+        QCOMPARE(get(s, "BACKGROUND*ALPHA"), QStringLiteral("FULLSCREEN"));
+        QCOMPARE(stored(s), 1);
+        QCOMPARE(get(s, "BACKGROUND*COLOR*ALPHA"), QStringLiteral("100"));
+        QCOMPARE(get(s, "BACKGROUND*COLOR*COLOR"), QStringLiteral("0.200000 0.400000 0.600000 1.000000"));
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "AUTO_KEY"), QString());
+        QCOMPARE(get(s, "BACKGROUND*COLOR*ALPHA"), QStringLiteral("0"));
+        // A sequence OBC does not draw is kept all the same.
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "VIRTUAL"), QString());
+        QCOMPARE(get(s, "BACKGROUND*ALPHA"), QStringLiteral("VIRTUAL"));
+        QCOMPARE(stored(s), 0);
+        QVERIFY(reload("rs_virtual"));
+        QCOMPARE(get(s, "BACKGROUND*ALPHA"), QStringLiteral("VIRTUAL"));
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "MULTILAYER_EXTERNAL_VS"), QString());
+        QCOMPARE(get(s, "BACKGROUND*ALPHA"), QStringLiteral("MULTILAYER_EXTERNAL_VS"));
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "OVERLAY"), QString());
+        QVERIFY(reload("rs_overlay"));
+        QCOMPARE(get(s, "BACKGROUND*ALPHA"), QStringLiteral("OVERLAY"));
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "AUTO_KEY"), QString());
+
+        // The frames: a rectangle without a Key function on the left, one with it on the right,
+        // and under that one a sub-container below it.
+        if (!m_renderer)
+            QSKIP("no QRhi backend: the frames are not rendered");
+        const QString plain = fx.create(s, QStringLiteral("plain"));
+        QVERIFY(!isError(fx.run(plain + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"))));
+        set(plain, "TRANSFORMATION*POSITION", "-150 60 0");
+        const QString keyed = fx.create(s, QStringLiteral("keyed"));
+        QVERIFY(!isError(fx.run(keyed + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"))));
+        set(keyed, "TRANSFORMATION*POSITION", "150 60 0");
+        const QString child = fx.run(QStringLiteral("%1*TREE CREATE DOWN %2").arg(s, keyed));
+        QVERIFY2(child.startsWith(u'#'), qPrintable(child));
+        QVERIFY(!isError(fx.run(child + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"))));
+        set(child, "TRANSFORMATION*POSITION", "0 -130 0");
+        auto addKey = [&] { return !isError(fx.run(keyed + QStringLiteral("*KEY SET KEY*KEY"))); };
+        QVERIFY(addKey());
+
+        Scene *scene = fx.in.runtime().scene(Handle(s.mid(1).toInt()));
+        QVERIFY(scene);
+        const QSize size(480, 270);
+        struct Pixels {
+            QImage image;
+            QRgb plain = 0, keyed = 0, child = 0, background = 0;
+        };
+        auto frame = [&] {
+            render::EvalOptions eo;
+            eo.animate = false;
+            eo.v4 = v4Settings(*scene);
+            const render::EvaluatedScene evaluated = render::SceneEvaluator::evaluate(fx.in.runtime().mirror(*scene).live(), eo);
+            render::RenderOptions options;
+            options.size = size;
+            options.keepAlpha = true; // the key of a classic frame too
+            const render::RenderResult r = m_renderer->render(evaluated, options);
+            Pixels p;
+            if (!r.ok)
+                return p;
+            p.image = r.image.convertToFormat(QImage::Format_RGBA8888);
+            const render::Mat4d vp = evaluated.camera.viewProjection();
+            auto at = [&](double x, double y) {
+                const render::Vec3d c = vp.mapPoint({x, y, 0});
+                return p.image.pixel(std::clamp(int((c.x + 1) / 2 * size.width()), 0, size.width() - 1),
+                                     std::clamp(int((1 - c.y) / 2 * size.height()), 0, size.height() - 1));
+            };
+            p.plain = at(-150, 60);
+            p.keyed = at(150, 60);
+            p.child = at(150, -70);
+            p.background = p.image.pixel(3, 3);
+            return p;
+        };
+        // A pixel as "r g b a"; the frames are premultiplied, so a white object with the key k
+        // reads k k k k, and white without key 255 255 255 0.
+        auto text = [](QRgb c) { return QStringLiteral("%1 %2 %3 %4").arg(qRed(c)).arg(qGreen(c)).arg(qBlue(c)).arg(qAlpha(c)); };
+        auto near = [](QRgb c, int r, int g, int b, int a, int tolerance = 2) {
+            return std::abs(qRed(c) - r) <= tolerance && std::abs(qGreen(c) - g) <= tolerance && std::abs(qBlue(c) - b) <= tolerance
+                && std::abs(qAlpha(c) - a) <= tolerance;
+        };
+#define PIXEL(c, r, g, b, a) QVERIFY2(near(c, r, g, b, a), qPrintable(QStringLiteral(#c ": ") + text(c)))
+
+        // AUTO_KEY: the key is the geometry; a Key function with its defaults changes nothing.
+        Pixels p = frame();
+        QVERIFY(!p.image.isNull());
+        const QImage automatic = p.image;
+        PIXEL(p.plain, 255, 255, 255, 255);
+        PIXEL(p.keyed, 255, 255, 255, 255);
+        PIXEL(p.child, 255, 255, 255, 255);
+        PIXEL(p.background, 0, 0, 0, 0);
+        QVERIFY(!isError(fx.run(keyed + QStringLiteral("*KEY DELETE"))));
+        QVERIFY2(frame().image == automatic, "a default Key function changes an AUTO_KEY frame");
+        QVERIFY(addKey());
+        // … and its switches apply: no key, no colour, a key of its own.
+        set(keyed, "KEY*DRAW_KEY", "0");
+        p = frame();
+        PIXEL(p.keyed, 255, 255, 255, 0);
+        PIXEL(p.child, 255, 255, 255, 0);
+        PIXEL(p.plain, 255, 255, 255, 255);
+        set(keyed, "KEY*DRAW_KEY", "1");
+        set(keyed, "KEY*DRAW_RGB", "0");
+        p = frame();
+        PIXEL(p.keyed, 0, 0, 0, 255);
+        set(keyed, "KEY*DRAW_RGB", "1");
+        set(keyed, "KEY*AUTOMATIC_ALPHA", "0");
+        set(keyed, "KEY*ALPHA", "50");
+        p = frame();
+        PIXEL(p.keyed, 255, 255, 255, 128);
+        set(keyed, "KEY*AUTOMATIC_ALPHA", "1"); // ALPHA 50 stays, without effect
+        QVERIFY2(frame().image == automatic, "Key ALPHA applies with AUTOMATIC_ALPHA on");
+
+        // OVERLAY: only the container with the Key function (and its sub-container) is in the
+        // key; the other one still shows its colour.
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "OVERLAY"), QString());
+        p = frame();
+        PIXEL(p.plain, 255, 255, 255, 0);
+        PIXEL(p.keyed, 255, 255, 255, 255);
+        PIXEL(p.child, 255, 255, 255, 255);
+        PIXEL(p.background, 0, 0, 0, 0);
+        set(keyed, "KEY*AUTOMATIC_ALPHA", "0");
+        p = frame();
+        PIXEL(p.keyed, 255, 255, 255, 128);
+        set(keyed, "KEY*AUTOMATIC_ALPHA", "1");
+        set(keyed, "KEY*DRAW_RGB", "0");
+        p = frame();
+        PIXEL(p.keyed, 0, 0, 0, 255);
+        set(keyed, "KEY*DRAW_RGB", "1");
+        set(keyed, "KEY*DRAW_KEY", "0");
+        p = frame();
+        PIXEL(p.keyed, 255, 255, 255, 0);
+        set(keyed, "KEY*DRAW_KEY", "1");
+        set(keyed, "KEY*ACTIVE", "0");
+        p = frame();
+        PIXEL(p.keyed, 255, 255, 255, 0);
+        PIXEL(p.child, 255, 255, 255, 0);
+        set(keyed, "KEY*ACTIVE", "1");
+
+        // FULLSCREEN: the key is 1 everywhere, over the background colour, whatever the Key
+        // function says.
+        set(keyed, "KEY*DRAW_KEY", "0");
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "FULLSCREEN"), QString());
+        p = frame();
+        PIXEL(p.plain, 255, 255, 255, 255);
+        PIXEL(p.keyed, 255, 255, 255, 255);
+        PIXEL(p.child, 255, 255, 255, 255);
+        PIXEL(p.background, 51, 102, 153, 255);
+        for (int y = 0; y < p.image.height(); ++y)
+            for (int x = 0; x < p.image.width(); ++x)
+                if (qAlpha(p.image.pixel(x, y)) != 255)
+                    QFAIL(qPrintable(QStringLiteral("FULLSCREEN: key %1 at %2, %3").arg(qAlpha(p.image.pixel(x, y))).arg(x).arg(y)));
+        set(keyed, "KEY*DRAW_KEY", "1");
+
+        // A sequence that is not drawn (VIRTUAL) gives the AUTO_KEY frame.
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "VIRTUAL"), QString());
+        QVERIFY2(frame().image == automatic, "VIRTUAL is not drawn as AUTO_KEY");
+        QCOMPARE(set(s, "BACKGROUND*ALPHA", "AUTO_KEY"), QString());
+        QVERIFY2(frame().image == automatic, "back to AUTO_KEY: another frame");
+#undef PIXEL
     }
 
     // The other objects a command makes from the parts: key, expert, extrusion, a shader,

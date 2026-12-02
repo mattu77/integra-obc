@@ -607,11 +607,32 @@ Reply Commands::sceneObject(Scene &s, ParsedCommand &c, int first)
             m_rt.globalsChanged(s);
         return r;
     }
+    // Render sequence (S§13.1): globals 0695, the index of the name; FULLSCREEN also makes the
+    // background material opaque (its alpha 1), another value transparent again (0) [V].
     if (prop == QLatin1String("BACKGROUND*ALPHA")) {
-        if (get)
-            return ok(s.backgroundAlpha);
+        const codec::SceneSettingKey *k = codec::findSceneSetting(prop);
+        const QStringList names = QString::fromLatin1(k->enums).split(u' ', Qt::SkipEmptyParts);
+        constexpr quint32 Fullscreen = 1, AutoKey = 4;
+        Element *e = kid(globalsEl(s), 0x0695);
+        if (get) {
+            const quint32 i = getU32(e, AutoKey);
+            return ok(i < quint32(names.size()) ? names[int(i)] : QString::number(qint32(i)));
+        }
         if (set) {
-            s.backgroundAlpha = c.args.value(0);
+            const qsizetype i = names.indexOf(c.args.value(0));
+            if (i < 0)
+                return ok(); // not a render sequence: the value stays [I]
+            Element *g = globalsEl(s);
+            if (!g)
+                return fail(why::notAvailable());
+            if (!e)
+                e = &setChild(g, Element::leaf(0x0695, u32Bytes(AutoKey)));
+            const quint32 before = getU32(e, AutoKey);
+            setU32(e, quint32(i));
+            // The background material's alpha (0601; `BACKGROUND*COLOR*ALPHA` 100 / 0) [V files].
+            if ((before == Fullscreen) != (quint32(i) == Fullscreen))
+                setF32(kid(backgroundMaterial(s), 0x0601), quint32(i) == Fullscreen ? 1.0f : 0.0f);
+            m_rt.globalsChanged(s);
             return ok();
         }
     }

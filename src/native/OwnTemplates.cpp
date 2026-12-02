@@ -1103,6 +1103,7 @@ struct SettingDefault {
 };
 const SettingDefault kSettingDefaults[] = {
     {"ENABLE_SHADOWS", {1}},
+    {"BACKGROUND*ALPHA", {4}}, // AUTO_KEY
     {"GLOBALS*GAMMA_CORRECTION", {1}},
     {"GLOBALS*SSR", {1}},
     {"GLOBALS*JITTER", {1}},

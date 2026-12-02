@@ -951,16 +951,9 @@ QList<FieldDef> sceneSettingsFields()
       << s(FieldDef::color(QStringLiteral("BACKGROUND*COLOR*COLOR"), QStringLiteral("Background Color"), rgba(0, 0, 0), false)
                .undoAt(UndoScope::Custom, QStringLiteral("BACKGROUND*COLOR")))
       << s(FieldDef::enumeration(QStringLiteral("BACKGROUND*ALPHA"), QStringLiteral("Render Sequence"),
-                                 pv::readableEnum({QStringLiteral("VIRTUAL"), QStringLiteral("FULLSCREEN"),
-                                                   QStringLiteral("OVERLAY"), QStringLiteral("BACKGROUND_IMAGE"),
-                                                   QStringLiteral("AUTO_KEY"), QStringLiteral("LIBERO"),
-                                                   QStringLiteral("ARENA"), QStringLiteral("ARENA_LIBERO"),
-                                                   QStringLiteral("ECLIPSE"), QStringLiteral("EXTERNAL_VS"),
-                                                   QStringLiteral("EXTERNAL_AR"),
-                                                   QStringLiteral("ARENA_LIBERO_FILL_AND_KEY"),
-                                                   QStringLiteral("PASSTHROUGH"), QStringLiteral("MULTILAYER_VS"),
-                                                   QStringLiteral("MULTILAYER_XR"),
-                                                   QStringLiteral("MULTILAYER_EXTERNAL_VS")}),
+                                 // The render sequences OBC draws (S§13.1); a scene from the engine may hold
+                                 // another one, which the form shows by its name until one of these is picked.
+                                 pv::readableEnum({QStringLiteral("AUTO_KEY"), QStringLiteral("FULLSCREEN"), QStringLiteral("OVERLAY")}),
                                  QStringLiteral("AUTO_KEY")))
       << s(FieldDef::enumeration(QStringLiteral("KEY_RENDERMODE"), QStringLiteral("Key Render Mode"),
                                  items({{"CONFIG", "Config"}, {"DOUBLE", "Double"}, {"SINGLE", "Single"}}),

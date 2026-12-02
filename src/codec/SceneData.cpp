@@ -684,6 +684,22 @@ SceneContainer decodeContainer(Element *c) // 0300
         s.alpha = al;
     }
     s.hasKey = kid(c, 0x0311) != nullptr;
+    s.keyActive = field<quint8>(kid(c, 0x0312));
+    if (Element *x = kid(kid(c, 0x0311), 0x05A0)) {
+        SceneKeyFunction k;
+        k.el = x;
+        k.drawRgb = field<quint8>(kid(x, 0x05A5));
+        k.drawKey = field<quint8>(kid(x, 0x05A4));
+        k.alphaAsKeyOnly = field<quint8>(kid(x, 0x05A1));
+        k.automaticAlpha = field<quint8>(kid(x, 0x05A3));
+        k.alpha = field<float>(kid(x, 0x05A2));
+        k.renderMode = field<quint32>(kid(x, 0x05A6));
+        k.secondKey = field<quint8>(kid(x, 0x05A7));
+        k.combineWithBgKey = field<quint8>(kid(x, 0x05A8));
+        k.drawDepthOnly = field<quint8>(kid(x, 0x05A9));
+        k.separateDepthPass = field<quint8>(kid(x, 0x05AA));
+        s.key = k;
+    }
     s.hasExpert = kid(c, 0x0308) != nullptr;
     s.expertActive = field<quint8>(kid(c, 0x0309));
     if (Element *x = kid(kid(c, 0x0308), 0x0460)) {
@@ -2038,6 +2054,10 @@ const SceneSettingKey kSceneSettings[] = {
     // 06B0 › 06B0 children.
     {"AO*MODE", K::Globals, 0x06FF, K::Enum, 1, "INACTIVE SSAO HBAO"},
     {"MASK_INVERT", K::Globals, 0x06A1, K::Layers},
+    // Render sequence (S§13.1) [V for 0, 1, 2, 4; the others by their place in the command's list, I].
+    {"BACKGROUND*ALPHA", K::Globals, 0x0695, K::Enum, 1,
+     "VIRTUAL FULLSCREEN OVERLAY BACKGROUND_IMAGE AUTO_KEY LIBERO ARENA ARENA_LIBERO ECLIPSE EXTERNAL_VS EXTERNAL_AR "
+     "ARENA_LIBERO_FILL_AND_KEY PASSTHROUGH MULTILAYER_VS MULTILAYER_XR MULTILAYER_EXTERNAL_VS"},
     {"ENABLE_SHADOWS", K::Globals, 0x0691, K::Bit16, 1, nullptr, 0x0100},
     // Globals key/value table.
     {"GLOBALS*TONEMAPPING", K::GlobalsTable, 1, K::U8},

@@ -584,7 +584,12 @@ QWidget *EditorForm::addCombo(const QString &key, const QString &labelIn)
         const props::FieldValue v = m_model->value(key);
         if (combo->view() && combo->view()->isVisible())
             return; // the popup is open
-        combo->setCurrentIndex(v.mixed ? -1 : combo->findData(v.value.toString()));
+        const QString name = v.value.toString();
+        const int index = v.mixed ? -1 : combo->findData(name);
+        // A value the list does not offer (a render sequence OBC does not draw): shown by its
+        // readable name, and kept until the user picks an item.
+        combo->setPlaceholderText(index < 0 && !v.mixed && !name.isEmpty() ? pv::readableEnum({name}).constFirst().label : QString());
+        combo->setCurrentIndex(index);
         l->setNonDefault(m_model->isNonDefault(key));
     });
     return row;

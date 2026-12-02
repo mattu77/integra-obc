@@ -363,7 +363,6 @@ struct Scene {
     int currentCamera = 1;
     QList<Handle> edited;       // EDITED_OBJECTS: containers, primary first
     int editedCamera = 0;       // EDITED_OBJECTS is camera n (1-based), 0 = none
-    QString backgroundAlpha = QStringLiteral("AUTO_KEY");
     QString mergeStyle = QStringLiteral("NEW");
     QHash<QString, QString> side; // NR§3.3 scene-level values (globals, cameras, lights)
 

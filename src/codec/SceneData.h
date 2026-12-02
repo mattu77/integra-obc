@@ -196,6 +196,22 @@ struct SceneExpert {
     Field<quint8> gbufferWrite;      // table key 4 GBUFFER_WRITE_ENABLED (1)
 };
 
+// Key 0311 › 05A0 (S§9.4, specs/plugins/b4f.md PB4F§5) [V]: read only; ACTIVE is the
+// container's 0312 flag (SceneContainer::keyActive).
+struct SceneKeyFunction {
+    Element *el = nullptr; // 05A0
+    Field<quint8> drawRgb;           // 05A5 DRAW_RGB (1)
+    Field<quint8> drawKey;           // 05A4 DRAW_KEY (1)
+    Field<quint8> alphaAsKeyOnly;    // 05A1 AAKO (0)
+    Field<quint8> automaticAlpha;    // 05A3 AUTOMATIC_ALPHA (1)
+    Field<float> alpha;              // 05A2 ALPHA / 100 (1)
+    Field<quint32> renderMode;       // 05A6 RENDER_MODE (0 ADD)
+    Field<quint8> secondKey;         // 05A7
+    Field<quint8> combineWithBgKey;  // 05A8
+    Field<quint8> drawDepthOnly;     // 05A9
+    Field<quint8> separateDepthPass; // 05AA
+};
+
 // Sampler block of a V4 texture slot (S§9.6, key 11 of Phong): read only.
 struct SceneV4Sampler {
     bool present = false;
@@ -316,7 +332,9 @@ struct SceneContainer { // 0300 (S§6)
     Field<quint8> alphaActive;              // 0303
     std::optional<SceneGeometry> geometry;  // 030D
     Field<quint8> geometryActive;           // 030E
-    bool hasKey = false, hasExpert = false; // 0311 (opaque), 0308
+    bool hasKey = false, hasExpert = false; // 0311, 0308
+    std::optional<SceneKeyFunction> key;    // 0311 › 05A0 (S§9.4)
+    Field<quint8> keyActive;                // 0312
     std::optional<SceneExpert> expert;      // 0308 › 0460 (S§9.5, PRX§2)
     Field<quint8> expertActive;             // 0309
     QList<ScenePlugin> functions;           // 030C

@@ -71,6 +71,13 @@ struct Inherited {
     bool receiverShow = true;
     double maskTonemap = 0, maskGamma = 0;
     QList<TextureLayer> textureLayers;
+    // The Key function (PC§4.3) of the container or the nearest ancestor with an active one
+    // [I: it applies to the container's subtree; an inactive one counts as none].
+    struct KeyState {
+        bool drawRgb = true, drawKey = true;
+        double scale = 1; // ALPHA with AUTOMATIC_ALPHA off
+    };
+    std::optional<KeyState> key;
     // B4f (specs/plugins/b4f.md PB4F) [I: each applies to the container's subtree].
     quint32 clipMask = 0;                            // scene clipper planes (bit n−1 = plane n, §2)
     std::optional<std::array<double, 4>> screenRect; // Window Mask of an ancestor (§7)
@@ -908,6 +915,15 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
         }
     }
     item.alpha = here.alpha * colorAlpha * (item.material.kind == MaterialInfo::Classic ? item.material.alpha : 1.0);
+    if (m_out.renderSequence != RenderSequence::Fullscreen) {
+        if (here.key) {
+            item.drawColour = here.key->drawRgb;
+            item.drawKey = here.key->drawKey;
+            item.keyScale = here.key->scale;
+        } else if (m_out.renderSequence == RenderSequence::Overlay) {
+            item.drawKey = false; // no Key function: the fill only
+        }
+    }
     item.wireframe = m_opt.forceWireframe || here.expert.wireframe;
     item.backside = here.expert.backside;
     item.twoSidedLighting = here.expert.twoSided;
@@ -1100,8 +1116,24 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         here.material = m;
     }
 
-    if (c.hasKey)
-        approximate(QStringLiteral("key property not drawn (postfx.md §3)"));
+    // Key function (PC§4.3): ACTIVE, DRAW_RGB, DRAW_KEY, and ALPHA while AUTOMATIC_ALPHA is off
+    // (with it on the key follows the object's alpha). A FULLSCREEN scene ignores it.
+    here.key = parent.key;
+    if (c.hasKey && (!c.keyActive.present() || c.keyActive.value != 0)) {
+        Inherited::KeyState k;
+        if (const auto &f = c.key) {
+            auto flag = [](const codec::Field<quint8> &v, bool def) { return v.present() ? v.value != 0 : def; };
+            k.drawRgb = flag(f->drawRgb, true);
+            k.drawKey = flag(f->drawKey, true);
+            if (!flag(f->automaticAlpha, true))
+                k.scale = std::clamp(f->alpha.present() ? double(f->alpha.value) : 1.0, 0.0, 1.0);
+            if ((f->renderMode.present() && f->renderMode.value != 0) || flag(f->alphaAsKeyOnly, false) || flag(f->secondKey, false)
+                || flag(f->combineWithBgKey, false) || flag(f->drawDepthOnly, false) || flag(f->separateDepthPass, false))
+                approximate(QStringLiteral("Key: RENDER_MODE, AAKO, SECOND_KEY, COMBINE_WITH_BG_KEY, DRAW_DEPTH_ONLY and "
+                                           "SEPARATE_DEPTH_PASS are not drawn"));
+        }
+        here.key = k;
+    }
     // Expert (PRX§1.2): the nearest Expert wins, whatever its ACTIVE (PRX§1.2, RX-Q2).
     here.expert = parent.expert;
     if (const auto &e = c.expert) {
@@ -1603,6 +1635,17 @@ EvaluatedScene Evaluator::run()
         m_out.environment = environment();
 
     m_out.camera = camera();
+
+    // Render sequence (S§13.1): 1 FULLSCREEN, 2 OVERLAY; every other value is drawn as AUTO_KEY.
+    if (const codec::SceneSetting *rs = m_doc.globals.setting(QStringLiteral("BACKGROUND*ALPHA"))) {
+        if (rs->value[0] == 1) {
+            m_out.renderSequence = RenderSequence::Fullscreen;
+            if (const auto &bg = m_doc.globals.background; bg && bg->color.present())
+                m_out.background = color(bg->color.value);
+        } else if (rs->value[0] == 2) {
+            m_out.renderSequence = RenderSequence::Overlay;
+        }
+    }
 
     // Classic scene lights (RM§2.1).
     for (const codec::SceneLight &l : m_doc.lights) {

@@ -2102,9 +2102,15 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // drawn where none of them is set (stencil read mask = the layers, ref 0).
     // `ext`: the OBC_EXTENDED variant and layout (Texture Slot layers, shadow maps).
     // `additive`: the Glow splats (PB4F§1): colour added, destination alpha kept.
+    // `keyed`: the variants of an item whose key is not simply its alpha (DrawItem::plainKey(),
+    // render sequence S§13.1): RgbOnly — a Colour pass that leaves the key alone; KeyTested — a
+    // Key pass with the depth test (an opaque item's key, drawn after its colour); KeyScaled —
+    // a Key pass whose source alpha is multiplied by the blend constant (DrawItem::keyScale).
+    enum Keyed { RgbOnly = 1, KeyTested = 2, KeyScaled = 4 };
     auto pipeline = [&](Pass pass, bool lines, bool depthWrite, int stage = 0, quint8 maskTarget = 0, bool ext = false,
-                        bool additive = false, QRhiGraphicsPipeline::CullMode rasterCull = QRhiGraphicsPipeline::None) -> QRhiGraphicsPipeline * {
-        const quint64 key = quint64(quint32(rasterCull)) << 32 | quint64(int(pass)) << 40
+                        bool additive = false, QRhiGraphicsPipeline::CullMode rasterCull = QRhiGraphicsPipeline::None,
+                        int keyed = 0) -> QRhiGraphicsPipeline * {
+        const quint64 key = quint64(quint32(rasterCull)) << 32 | quint64(int(pass)) << 40 | quint64(keyed) << 48
                           | quint32(((lines ? 2 : 0) + (depthWrite ? 1 : 0)) + 16 * stage + (int(maskTarget) << 22) + (ext ? 1 << 30 : 0)
                                     + (additive ? 1 << 21 : 0));
         if (QRhiGraphicsPipeline *ps = tg.pipelines.value(key))
@@ -2127,7 +2133,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         ps->setSampleCount(pass == Id ? 1 : tg.samples);
         ps->setTopology(lines ? QRhiGraphicsPipeline::Lines : QRhiGraphicsPipeline::Triangles);
         ps->setCullMode(rasterCull);
-        ps->setDepthTest(pass != Key);
+        ps->setDepthTest(pass != Key || (keyed & KeyTested));
         ps->setDepthOp(QRhiGraphicsPipeline::LessOrEqual); // later in tree order wins at equal depth (RG§2)
         ps->setDepthWrite(depthWrite && pass != Key);
         if (maskTarget && pass != Id) {
@@ -2152,10 +2158,15 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
             blend.srcAlpha = QRhiGraphicsPipeline::One;
             blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
-            if (pass == TransparentColour)
+            if (pass == TransparentColour || (pass == Colour && (keyed & RgbOnly)))
                 blend.colorWrite = QRhiGraphicsPipeline::R | QRhiGraphicsPipeline::G | QRhiGraphicsPipeline::B;
             else if (pass == Key)
                 blend.colorWrite = QRhiGraphicsPipeline::A;
+            if (pass == Key && (keyed & KeyScaled)) {
+                // key = α · scale + key_dst · (1 − α): the item's key replaces what it covers [I].
+                blend.srcAlpha = QRhiGraphicsPipeline::ConstantAlpha;
+                ps->setFlags(ps->flags() | QRhiGraphicsPipeline::UsesBlendConstants);
+            }
         } else if (pass == DepthOnly) {
             blend.colorWrite = {};
         }
@@ -2306,6 +2317,44 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 continue;
             }
 
+            if (!p.item->plainKey()) {
+                // The key is not the item's alpha (render sequence S§13.1, Key function PC§4.3):
+                // colour and key in passes of their own. An item without colour (Key DRAW_RGB
+                // off) writes no depth either: it hides nothing [I].
+                const DrawItem &it = *p.item;
+                auto drawKey = [&](bool tested, bool lines) {
+                    QRhiGraphicsPipeline *ps = it.drawKey ? pipeline(Key, lines, false, p.stage, target, p.ext, false, QRhiGraphicsPipeline::None,
+                                                                     KeyScaled | (tested ? KeyTested : 0))
+                                                          : nullptr;
+                    if (!ps)
+                        return;
+                    bindPipeline(ps, 0);
+                    cb->setBlendConstants(QColor::fromRgbF(0, 0, 0, float(std::clamp(it.keyScale, 0.0, 1.0))));
+                    draw(ps, p.srb);
+                };
+                if (!transparent) {
+                    if (it.drawColour)
+                        draw(pipeline(Colour, p.lines, true, p.stage, target, p.ext, false, QRhiGraphicsPipeline::None, RgbOnly), p.srb);
+                    drawKey(true, p.lines);
+                } else if (it.backside && !p.lines) {
+                    const auto front = p.flipped ? QRhiGraphicsPipeline::Back : QRhiGraphicsPipeline::Front;
+                    const auto back = p.flipped ? QRhiGraphicsPipeline::Front : QRhiGraphicsPipeline::Back;
+                    if (it.drawColour) {
+                        draw(pipeline(TransparentColour, false, false, p.stage, target, p.ext, false, front), p.srb);
+                        draw(pipeline(TransparentColour, false, false, p.stage, target, p.ext, false, back), p.srb);
+                    }
+                    drawKey(false, false);
+                    if (it.drawColour)
+                        draw(pipeline(DepthOnly, false, true, 0, target, p.ext), p.srb);
+                } else {
+                    drawKey(false, p.lines);
+                    if (it.drawColour) {
+                        draw(pipeline(DepthOnly, p.lines, true, 0, target, p.ext), p.srb);
+                        draw(pipeline(TransparentColour, p.lines, false, p.stage, target, p.ext), p.srb);
+                    }
+                }
+                continue;
+            }
             if (!transparent) {
                 draw(pipeline(Colour, p.lines, true, p.stage, target, p.ext), p.srb);
                 continue;
@@ -2516,7 +2565,15 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             return false;
     }
     // The stencil holds the mask layers (RK§1): inverted layers start cut.
-    cb->beginPass(tg.rt, clear, {1.0f, masks ? quint32(scene.maskInvert) : 0u}, updates);
+    // FULLSCREEN (S§13.1): the frame starts as the background colour with the key 1, and every
+    // blend keeps a key of 1. V4: the colour is decoded, so that the output pass shows it as
+    // it was entered [I].
+    QColor sceneClear = clear;
+    if (scene.renderSequence == RenderSequence::Fullscreen) {
+        auto ch = [&](double c) { return float(std::clamp(v4 ? v4Decode(std::clamp(c, 0.0, 1.0)) : c, 0.0, 1.0)); };
+        sceneClear = QColor::fromRgbF(ch(scene.background[0]), ch(scene.background[1]), ch(scene.background[2]), 1.0f);
+    }
+    cb->beginPass(tg.rt, sceneClear, {1.0f, masks ? quint32(scene.maskInvert) : 0u}, updates);
     // FOREGROUND_GRAPHICS_TARGET other than DVE: the graphics are out of the composite (GMA§2.5 [I]).
     if (envBackground) {
         cb->setGraphicsPipeline(tg.envBgPipeline);
