@@ -1,3 +1,4 @@
+#include "UpdateCheck.h"
 #include "MainWindow.h"
 
 #include "viewclient/SurfaceView.h"
@@ -433,6 +434,26 @@ void MainWindow::showAbout()
     box.setTextFormat(Qt::RichText);
     box.setText(aboutText());
     box.setStandardButtons(QMessageBox::Close);
+    // Check for Updates: the answer is shown in the dialog, which stays open.
+    QPushButton *check = box.addButton(tr("Check for Updates"), QMessageBox::ActionRole);
+    check->setObjectName(QStringLiteral("checkForUpdates"));
+    check->disconnect(); // a click must not close the dialog (the button box no longer hears it)
+    UpdateCheck updates;
+    connect(check, &QPushButton::clicked, &box, [&] {
+        check->setEnabled(false);
+        box.setInformativeText(tr("Checking for updates…"));
+        updates.start();
+    });
+    connect(&updates, &UpdateCheck::finished, &box, [&](const UpdateCheck::Result &r) {
+        check->setEnabled(true);
+        if (!r.ok)
+            box.setInformativeText(tr("Could not check for updates: %1").arg(r.error.toHtmlEscaped()));
+        else if (r.newer)
+            box.setInformativeText(tr("Version %1 is available: <a href=\"%2\">download</a>.")
+                                       .arg(r.release.version.toHtmlEscaped(), r.release.page.toHtmlEscaped()));
+        else
+            box.setInformativeText(tr("You have the latest version."));
+    });
     box.exec();
 }
 

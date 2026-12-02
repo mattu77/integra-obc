@@ -19,6 +19,7 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     EngineBackend.cpp EngineBackend.h
     RemoteFiles.cpp RemoteFiles.h
     EngineSelection.cpp EngineSelection.h
+    UpdateCheck.cpp UpdateCheck.h
     ProcessLauncher.cpp ProcessLauncher.h
     BackendSelection.cpp BackendSelection.h
     TopBar.cpp TopBar.h

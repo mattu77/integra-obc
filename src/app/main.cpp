@@ -2,6 +2,7 @@
 #include "EngineBackend.h"
 #include "EngineController.h"
 #include "EngineSelection.h"
+#include "UpdateCheck.h"
 #include "MainWindow.h"
 #include "Theme.h"
 #include "dialogs/AssetServerDialogs.h"
@@ -225,6 +226,13 @@ int main(int argc, char **argv)
         w.showMaximized();
     else
         w.show();
+
+    // The start-up look for a newer release: not in automated runs (self-tests, screenshots,
+    // --quit-after), not without a screen, and not with OBC_NO_UPDATE_CHECK set.
+    const bool automated = a.treeSelfTest || a.propSelfTest || a.animSelfTest || a.m6SelfTest || a.floatTest || a.quitAfterMs > 0
+                        || !a.screenshot.isEmpty() || !a.snapshot.isEmpty() || !a.onAirSelfTest.isEmpty() || !a.saveAs.isEmpty();
+    if (!automated && QGuiApplication::platformName() != QLatin1String("offscreen") && !qEnvironmentVariableIsSet("OBC_NO_UPDATE_CHECK"))
+        obc::UpdateCheck::runAtStartup(&w);
 
 #if defined(Q_OS_UNIX)
     // Close cleanly on SIGINT/SIGTERM so engine-side editors get WINDOW_CLOSE.

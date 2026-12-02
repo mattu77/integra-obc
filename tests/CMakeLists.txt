@@ -24,6 +24,15 @@ target_compile_options(tst_own_data PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall
 add_test(NAME tst_own_data COMMAND tst_own_data)
 set_tests_properties(tst_own_data PROPERTIES TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The editor's update check: version comparison and the releases answer (no network).
+add_executable(tst_update_check tst_update_check.cpp ${PROJECT_SOURCE_DIR}/src/app/UpdateCheck.cpp ${PROJECT_SOURCE_DIR}/src/app/UpdateCheck.h)
+target_include_directories(tst_update_check PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_update_check PRIVATE Qt6::Test Qt6::Widgets Qt6::Network)
+target_compile_definitions(tst_update_check PRIVATE OBC_VERSION="${PROJECT_VERSION}")
+target_compile_options(tst_update_check PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_update_check COMMAND tst_update_check)
+set_tests_properties(tst_update_check PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # --- Tests that need nothing outside the published tree -----------------------------
 # The other tests read the private specification vectors (specs/) and are registered
 # only when that directory is present.
