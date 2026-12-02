@@ -1430,9 +1430,14 @@ void ScenePanel::buildPanels()
         f->endSection();
         f->beginSection(tr("Color Space"));
         f->addBool(QStringLiteral("GLOBALS*GAMMA_CORRECTION"));
-        f->addNumber(QStringLiteral("GLOBALS*GAMMA"));
+        // The Gamma number of the engine (GLOBALS*GAMMA) is not shown: it changes nothing in the
+        // rendered frame (render/v4/tonemapping.md R4T§5); the value stays in the scene.
         f->addBool(QStringLiteral("GLOBALS*COLOR_CORRECTION"));
-        f->addBool(QStringLiteral("GLOBALS*COLOR_LIMITS*LIMIT_OUTPUT"));
+        // Color Limits (R4T§6): the encoded output is clamped between the two limits.
+        f->beginSwitchSection(tr("Color Limits"), QStringLiteral("GLOBALS*COLOR_LIMITS*LIMIT_OUTPUT"));
+        f->addNumber(QStringLiteral("GLOBALS*COLOR_LIMITS*OUTPUT_LIMIT_MIN"));
+        f->addNumber(QStringLiteral("GLOBALS*COLOR_LIMITS*OUTPUT_LIMIT_MAX"));
+        f->endSection();
         f->endSection();
         f->beginSection(tr("Camera"));
         f->addCombo(QStringLiteral("CAMERA_ASPECT"));

@@ -1071,7 +1071,8 @@ QList<FieldDef> sceneSettingsFields()
                                         {"ULTRA_PERFORMANCE", "Ultra Performance"}}),
                                  QStringLiteral("MAX_QUALITY")))
       << s(FieldDef::boolean(QStringLiteral("GLOBALS*GAMMA_CORRECTION"), QStringLiteral("Gamma Correction"), true))
-      << s(FieldDef::number(QStringLiteral("GLOBALS*GAMMA"), QStringLiteral("Gamma"), 1.0, 0.01, 10))
+      << s(FieldDef::number(QStringLiteral("GLOBALS*COLOR_LIMITS*OUTPUT_LIMIT_MIN"), QStringLiteral("Lower output limit"), 0.0))
+      << s(FieldDef::number(QStringLiteral("GLOBALS*COLOR_LIMITS*OUTPUT_LIMIT_MAX"), QStringLiteral("Upper output limit"), 1.0))
       << s(FieldDef::boolean(QStringLiteral("GLOBALS*COLOR_CORRECTION"), QStringLiteral("Color Correction"), false))
       << s(FieldDef::boolean(QStringLiteral("GLOBALS*COLOR_LIMITS*LIMIT_OUTPUT"), QStringLiteral("Limit Output"), true))
       << s(FieldDef::enumeration(QStringLiteral("GLOBALS*DEPTH_FUNCTION"), QStringLiteral("Depth Function"),
