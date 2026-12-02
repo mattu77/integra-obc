@@ -36,6 +36,9 @@ struct V4Settings {
     // built-in environment, else no image-based lighting).
     double environmentIntensity = 100, environmentRotation = 0;
     bool environmentUseDefault = true;
+    // ENVIRONMENT_MAP*RENDER: the environment drawn as the frame's opaque
+    // background (its sharpest level along the view ray, × INTENSITY / 100).
+    bool environmentRender = false;
     // SSAO (v4/postfx-v4.md R4P§1): `#S*AO*MODE SSAO` switches it on; the
     // parameters are GLOBALS*SSAO*… (RANGE in world units, BLUR_KERNEL K<n>
     // as its tap count n, the edge-aware K1E / K2E as 1 / 2 with ssaoBlurEdge).

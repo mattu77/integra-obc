@@ -11,12 +11,14 @@
 #include "native/SceneMirror.h"
 #include "native/Templates.h"
 #include "native/Thumbnails.h"
+#include "native/V4Scene.h"
 #include "native/ViewFeed.h"
 
 #include "codec/AssetData.h"
 #include "codec/AssetPackage.h"
 #include "codec/ElementStream.h"
 #include "codec/VdbFile.h"
+#include "render/Environment.h"
 #include "render/Renderer.h"
 #include "render/SceneEvaluator.h"
 
@@ -27,6 +29,9 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
+#include <cmath>
 
 using namespace obc;
 using namespace obc::native;
@@ -552,6 +557,196 @@ private slots:
         QCOMPARE(fx.run(map + QStringLiteral(" GET")), QString());
         QVERIFY(!fx.in.runtime().mirror(*scene).document().globals.environmentMapRef.present());
         QVERIFY(fx.run(map + QStringLiteral(" SET nothing")).contains(QLatin1String("ERROR")));
+    }
+
+    // ENVIRONMENT_MAP*RENDER: the scene's environment as the frame's background. With the
+    // built-in environment (a sky over a grey ground) the frame becomes opaque and is not one
+    // colour; ROTATION turns it, INTENSITY scales it; without an environment, with RENDER 0
+    // and in a classic scene the frame is as before.
+    void environmentBackground()
+    {
+        if (!m_renderer)
+            QSKIP("no QRhi backend: the frame is not rendered");
+        setDefaultEngine("V4");
+        Fixture fx;
+        const QString s = fx.newScene();
+        Scene *scene = fx.in.runtime().scene(Handle(s.mid(1).toInt()));
+        QVERIFY(scene);
+        const QString rect = fx.create(s, QStringLiteral("rect"));
+        QVERIFY(!isError(fx.run(rect + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"))));
+        const QSize size(320, 180);
+        auto evaluate = [&](Scene *of) {
+            render::EvalOptions eo;
+            eo.animate = false;
+            eo.v4 = v4Settings(*of); // as the views get them (ViewDelta::Globals)
+            return render::SceneEvaluator::evaluate(fx.in.runtime().mirror(*of).live(), eo);
+        };
+        // The last of `count` frames (an effect with a history settles over a few).
+        auto frame = [&](Scene *of, int count = 1) {
+            const render::EvaluatedScene evaluated = evaluate(of);
+            render::RenderOptions options;
+            options.size = size;
+            options.keepAlpha = true;
+            render::RenderResult r;
+            for (int i = 0; i < count; ++i)
+                r = m_renderer->render(evaluated, options);
+            return r.ok ? r.image.convertToFormat(QImage::Format_RGBA8888) : QImage();
+        };
+        // What the background must show at pixels off the rectangle: the environment's mirror
+        // level (the lighting's own lookup) along the pixel's ray, turned about +Y by
+        // `rotation`, encoded as the output does by default (c^(1/2.2)). The worst difference
+        // of a channel, in 8-bit steps.
+        auto worstAgainstEnvironment = [&](Scene *of, const QImage &image, double rotation) {
+            const render::EvaluatedScene evaluated = evaluate(of);
+            if (!evaluated.environment)
+                return 1e9;
+            const render::Mat4d clipToWorld = evaluated.camera.viewProjection().inverted();
+            const double t = rotation * 3.14159265358979323846 / 180, c = std::cos(t), sn = std::sin(t);
+            double worst = 0;
+            for (const QPoint &p : {QPoint(3, 2), QPoint(160, 5), QPoint(300, 20), QPoint(40, 70), QPoint(280, 100), QPoint(20, 120),
+                                    QPoint(160, 150), QPoint(310, 176)}) {
+                const double x = (p.x() + 0.5) / size.width() * 2 - 1, y = 1 - (p.y() + 0.5) / size.height() * 2;
+                const render::Vec3d a = clipToWorld.mapPoint({x, y, 0}), b = clipToWorld.mapPoint({x, y, 0.5});
+                const render::Vec3d w = (b - a).normalized();
+                const auto v = evaluated.environment->prefiltered({c * w.x + sn * w.z, w.y, -sn * w.x + c * w.z}, 0);
+                const QRgb px = image.pixel(p);
+                const int got[3] = {qRed(px), qGreen(px), qBlue(px)};
+                for (int k = 0; k < 3; ++k)
+                    worst = std::max(worst, std::fabs(got[k] - 255 * std::pow(std::clamp(v[size_t(k)], 0.0, 1.0), 1 / 2.2)));
+            }
+            return worst;
+        };
+        auto set = [&](const QString &of, const char *property, const char *value) {
+            return fx.run(QStringLiteral("%1*ENVIRONMENT_MAP*%2 SET %3").arg(of, QLatin1String(property), QLatin1String(value)));
+        };
+        auto opaque = [](const QImage &image) {
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) != 255)
+                        return false;
+            return true;
+        };
+        auto differing = [](const QImage &a, const QImage &b) {
+            int n = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < a.width(); ++x)
+                    n += a.pixel(x, y) != b.pixel(x, y);
+            return n;
+        };
+
+        // RENDER 0 (the default): the background stays transparent.
+        QCOMPARE(fx.run(s + QStringLiteral("*ENVIRONMENT_MAP*RENDER GET")), QStringLiteral("0"));
+        const QImage plain = frame(scene);
+        QCOMPARE(plain.size(), size);
+        QCOMPARE(qAlpha(plain.pixel(2, 2)), 0);
+        QCOMPARE(qAlpha(plain.pixel(size.width() - 3, size.height() - 3)), 0);
+
+        // RENDER 1: opaque everywhere; the sky at the top is bluish and differs from the bottom.
+        QCOMPARE(set(s, "RENDER", "1"), QString());
+        const QImage sky = frame(scene);
+        QCOMPARE(sky.size(), size);
+        if (const QString out = qEnvironmentVariable("OBC_RENDER_OUT"); !out.isEmpty())
+            sky.save(out + QStringLiteral("/own_environment_background.png"));
+        QVERIFY(opaque(sky));
+        const QRgb top = sky.pixel(4, 1), bottom = sky.pixel(4, size.height() - 2);
+        QVERIFY2(qBlue(top) > qRed(top) + 10, qPrintable(QStringLiteral("top %1").arg(top, 8, 16)));
+        QVERIFY2(std::abs(qBlue(top) - qBlue(bottom)) + std::abs(qRed(top) - qRed(bottom)) > 20,
+                 qPrintable(QStringLiteral("top %1 bottom %2").arg(top, 8, 16).arg(bottom, 8, 16)));
+        QSet<QRgb> colours;
+        for (int y = 0; y < size.height(); ++y)
+            colours.insert(sky.pixel(4, y));
+        QVERIFY2(colours.size() > 8, qPrintable(QString::number(colours.size())));
+        const double worstSky = worstAgainstEnvironment(scene, sky, 0);
+        QVERIFY2(worstSky <= 3, qPrintable(QStringLiteral("worst difference from the environment %1 / 255").arg(worstSky)));
+        // The rectangle is drawn over it as before.
+        const QPoint centre(size.width() / 2, size.height() / 2);
+        QCOMPARE(qAlpha(plain.pixel(centre)), 255);
+        QCOMPARE(sky.pixel(centre), plain.pixel(centre));
+
+        // ROTATION turns the background: 210 degrees bring the sun's side of the built-in sky
+        // (its glow, above the frame) in front of the default camera.
+        QCOMPARE(set(s, "ROTATION", "210"), QString());
+        const QImage turned = frame(scene);
+        QVERIFY(opaque(turned));
+        QVERIFY2(differing(turned, sky) > 500, qPrintable(QString::number(differing(turned, sky))));
+        const double worstTurned = worstAgainstEnvironment(scene, turned, 210);
+        QVERIFY2(worstTurned <= 3, qPrintable(QStringLiteral("worst difference from the turned environment %1 / 255").arg(worstTurned)));
+        qInfo("background against the environment: worst %.2f / 255, rotated %.2f / 255", worstSky, worstTurned);
+        QCOMPARE(set(s, "ROTATION", "0"), QString());
+        QCOMPARE(differing(frame(scene), sky), 0);
+
+        // The same background without multisampling, with the TRIANGLE resolve and under the
+        // post effects: opaque everywhere, and where an effect has nothing to add to a plain
+        // background the same picture (a few 8-bit steps: the effects' own filtering).
+        struct Variant {
+            const char *property, *on, *off;
+            int frames, tolerance; // tolerance < 0: only opaque and not one colour
+        };
+        const Variant variants[] = {{"GLOBALS*MSAA", "1", "0", 1, 2}, // MSAA_SAMPLES 1: no multisampling
+                                    {"GLOBALS*RESOLVE*FILTER", "TRIANGLE", "AVERAGE", 1, 2},
+                                    {"AO*MODE", "SSAO", "INACTIVE", 1, 2},
+                                    {"GLOBALS*SSR", "1", "0", 4, 2},
+                                    {"GLOBALS*ANTIALIASING_MODE", "FXAA", "INACTIVE", 1, 6},
+                                    {"GLOBALS*ANTIALIASING_MODE", "TAA", "INACTIVE", 12, 6},
+                                    {"GLOBALS*BLOOM", "1", "0", 1, -1},
+                                    {"DEFOCUS_MODE", "ACTIVE", "INACTIVE", 1, -1},
+                                    {"GLOBALS*TONEMAPPING", "1", "0", 1, -1}};
+        for (const Variant &v : variants) {
+            const QString property = s + u'*' + QLatin1String(v.property);
+            const QString was = fx.run(property + QStringLiteral(" GET"));
+            QVERIFY2(!isError(fx.run(property + QStringLiteral(" SET ") + QLatin1String(v.on))), v.property);
+            const QImage with = frame(scene, v.frames);
+            QVERIFY2(!isError(fx.run(property + QStringLiteral(" SET ") + (was.isEmpty() || isError(was) ? QLatin1String(v.off) : was))), v.property);
+            QVERIFY2(!with.isNull() && opaque(with), v.property);
+            const QRgb t = with.pixel(4, 1), b = with.pixel(4, size.height() - 2);
+            QVERIFY2(qBlue(t) > qRed(t) + 10 && std::abs(qBlue(t) - qBlue(b)) + std::abs(qRed(t) - qRed(b)) > 20, v.property);
+            if (v.tolerance < 0)
+                continue;
+            int worst = 0;
+            for (int y = 0; y < size.height(); ++y)
+                for (int x = 0; x < size.width(); ++x) {
+                    if (std::abs(x - centre.x()) < 40 && std::abs(y - centre.y()) < 40)
+                        continue; // the rectangle and its surroundings (its edges, its shading)
+                    const QRgb p = with.pixel(x, y), q = sky.pixel(x, y);
+                    worst = std::max({worst, std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)), std::abs(qBlue(p) - qBlue(q))});
+                }
+            QVERIFY2(worst <= v.tolerance, qPrintable(QStringLiteral("%1 %2: worst %3 / 255").arg(QLatin1String(v.property), QLatin1String(v.on)).arg(worst)));
+        }
+        QCOMPARE(differing(frame(scene), sky), 0);
+
+        // INTENSITY scales it: 0 is a black, still opaque background.
+        QCOMPARE(set(s, "INTENSITY", "0"), QString());
+        const QImage black = frame(scene);
+        QVERIFY(opaque(black));
+        QCOMPARE(black.pixel(4, 1), qRgba(0, 0, 0, 255));
+        QCOMPARE(set(s, "INTENSITY", "100"), QString());
+
+        // No environment (no image, USE_DEFAULT 0): nothing is drawn.
+        QCOMPARE(set(s, "USE_DEFAULT", "0"), QString());
+        QCOMPARE(qAlpha(frame(scene).pixel(2, 2)), 0);
+        QCOMPARE(set(s, "USE_DEFAULT", "1"), QString());
+
+        // A saved scene keeps the setting.
+        const QString uuid = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_env_background\"").arg(s, kFolder));
+        const QString loaded = fx.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(loaded.startsWith(u'#'), qPrintable(loaded));
+        QCOMPARE(fx.run(loaded + QStringLiteral("*ENVIRONMENT_MAP*RENDER GET")), QStringLiteral("1"));
+
+        // RENDER 0 again: the frame as before.
+        QCOMPARE(set(s, "RENDER", "0"), QString());
+        QCOMPARE(differing(frame(scene), plain), 0);
+
+        // A classic scene has no environment background.
+        setDefaultEngine("V3");
+        const QString c = fx.newScene();
+        Scene *classic = fx.in.runtime().scene(Handle(c.mid(1).toInt()));
+        QVERIFY(classic);
+        QCOMPARE(fx.run(c + QStringLiteral("*RENDERENGINE_VERSION GET")), QStringLiteral("V3"));
+        const QImage classicPlain = frame(classic);
+        set(c, "RENDER", "1");
+        QCOMPARE(differing(frame(classic), classicPlain), 0);
+        QCOMPARE(qAlpha(classicPlain.pixel(2, 2)), 0);
+        setDefaultEngine("V4");
     }
 
     // The cameras and lights of a new scene: cameras 2, 3 and 4 beside the default one and

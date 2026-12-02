@@ -479,11 +479,12 @@ bool anyRefractive(const QList<codec::SceneContainer> &list)
 // The scene's environment (R4E§1): its image when one is set (USE_DEFAULT is
 // then ignored), else the built-in default when USE_DEFAULT, else none. An
 // intensity of 0 needs none, unless a refractive material sees it (R4H§3,
-// glass_noenv). Without EvalOptions::waitForEnvironment an environment still
+// glass_noenv) or it is drawn as the background (ENVIRONMENT_MAP*RENDER: the
+// background is then black, but opaque). Without EvalOptions::waitForEnvironment an environment still
 // being prepared is null for now; update() picks it up.
 std::shared_ptr<const PrefilteredEnvironment> Evaluator::environment()
 {
-    if (m_out.v4.environmentIntensity <= 0 && !anyRefractive(m_doc.containers))
+    if (m_out.v4.environmentIntensity <= 0 && !m_out.v4.environmentRender && !anyRefractive(m_doc.containers))
         return nullptr;
     const codec::Field<quint32> &ref = m_doc.globals.environmentMapRef;
     if (ref.present()) {

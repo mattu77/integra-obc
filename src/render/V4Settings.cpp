@@ -47,6 +47,7 @@ V4Settings v4SettingsFrom(const std::function<QString(const char *)> &str)
     v4.environmentIntensity = num("ENVIRONMENT_MAP*INTENSITY", 100);
     v4.environmentRotation = num("ENVIRONMENT_MAP*ROTATION", 0);
     v4.environmentUseDefault = num("ENVIRONMENT_MAP*USE_DEFAULT", 1) != 0;
+    v4.environmentRender = num("ENVIRONMENT_MAP*RENDER", 0) != 0;
     // SSAO (R4P§1): AO*MODE and the GLOBALS*SSAO* parameters.
     v4.ssao = str("AO*MODE") == QLatin1String("SSAO");
     v4.ssaoFactor = num("GLOBALS*SSAO*FACTOR", 1);

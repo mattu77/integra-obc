@@ -84,6 +84,10 @@ static_assert(sizeof(ShadowUniforms) == 16 * (MaxV4Lights + MaxShadowLights + 2)
 struct OutputUniforms {
     float params[4], extra[4], cc[4], lift[4], gamma[4], gain[4], hableP[4], hableQ[4];
 };
+// std140 layout of the `EnvBackground` block of shaders/envbg.frag (R4E§1, ENVIRONMENT_MAP*RENDER).
+struct EnvBackgroundUniforms {
+    float clipToWorld[16], rotation[4], band[4], atlas[4];
+};
 constexpr int V4SlotCount = 5; // scene.frag slot0 … slot4 (bindings 5 … 9)
 constexpr int EnvBinding = 10, DfgBinding = 11; // scene.frag envAtlas, dfgTable (R4E§3)
 constexpr int SsaoBinding = 12;                  // scene.frag ssaoTex (R4P§1)
@@ -234,8 +238,12 @@ struct SceneRenderer::Private {
         QHash<QPair<QRhiTexture *, QRhiTexture *>, QRhiShaderResourceBindings *> outSrbs;
         quint64 outPostGeneration = 0;
         QHash<quint64, QRhiGraphicsPipeline *> pipelines;
+        // The environment as the background (R4E§1, ENVIRONMENT_MAP*RENDER), made when a scene first draws it.
+        QRhiGraphicsPipeline *envBgPipeline = nullptr;
         void release()
         {
+            delete envBgPipeline;
+            envBgPipeline = nullptr;
             for (QRhiShaderResourceBindings *b : outSrbs)
                 delete b;
             outSrbs.clear();
@@ -271,6 +279,13 @@ struct SceneRenderer::Private {
     // time, replaced when the scene's environment changes) and the DFG table.
     QRhiTexture *envTex = nullptr, *dfgTex = nullptr;
     quint64 envKey = 0;
+    // The environment as the frame's background (R4E§1, ENVIRONMENT_MAP*RENDER;
+    // shaders/envbg.*): loaded and created when a scene first draws it. The
+    // bindings reference the atlas they were made for.
+    QShader envBgVs, envBgFs;
+    QRhiBuffer *envBgUbuf = nullptr;
+    QRhiShaderResourceBindings *envBgSrb = nullptr;
+    QRhiTexture *envBgSrbTex = nullptr;
     // The post effects (PostPass.h) and their geometry pre-pass (README §3
     // step 3), both created when a scene first enables an effect.
     PostChain post;
@@ -825,6 +840,11 @@ struct SceneRenderer::Private {
         lightsUbuf = outUbuf = nullptr;
         lut = nullptr;
         lutUploaded = false;
+        delete envBgSrb;
+        delete envBgUbuf;
+        envBgSrb = nullptr;
+        envBgUbuf = nullptr;
+        envBgSrbTex = nullptr;
         delete envTex;
         delete dfgTex;
         envTex = dfgTex = nullptr;
@@ -1252,6 +1272,9 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     if (env && env->key != d->envKey) {
         if (d->envTex)
             d->envTex->deleteLater();
+        delete d->envBgSrb; // it references the old atlas
+        d->envBgSrb = nullptr;
+        d->envBgSrbTex = nullptr;
         d->envTex = rhi->newTexture(envFormat, env->atlasSize);
         d->envTex->create();
         const QByteArray data = halfToUpload(env->atlas);
@@ -1737,6 +1760,62 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             d->maskFs = loadShader(QStringLiteral("mask.frag"));
         put4(ou.hableQ, E, F, maskActive && d->maskFs.isValid() ? 1 : 0, 0);
         updates->updateDynamicBuffer(d->outUbuf, 0, sizeof ou, &ou);
+    }
+    // ENVIRONMENT_MAP*RENDER (R4E§1): the scene's environment as the frame's
+    // background — its sharpest level along each pixel's view ray, rotated by
+    // ENVIRONMENT_MAP*ROTATION and scaled by INTENSITY / 100 as the lighting's
+    // lookups, opaque. The ray comes from the frame's own clip transform (with
+    // the TAA jitter) of the camera without its position, so the picture lines
+    // up with the geometry on every backend. Nothing without an environment.
+    bool envBackground = false;
+    if (v4 && env && scene.v4.environmentRender && scene.graphics && d->envTex && d->envKey == env->key) {
+        if (!d->envBgFs.isValid()) {
+            d->envBgVs = loadShader(QStringLiteral("envbg.vert"));
+            d->envBgFs = loadShader(QStringLiteral("envbg.frag"));
+        }
+        if (!d->envBgUbuf) {
+            d->envBgUbuf = rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(EnvBackgroundUniforms));
+            d->envBgUbuf->create();
+        }
+        if (!d->envBgSrb || d->envBgSrbTex != d->envTex) {
+            delete d->envBgSrb;
+            d->envBgSrb = rhi->newShaderResourceBindings();
+            d->envBgSrb->setBindings({QRhiShaderResourceBinding::uniformBuffer(0, fragment, d->envBgUbuf),
+                                      QRhiShaderResourceBinding::sampledTexture(1, fragment, d->envTex, envSampler)});
+            d->envBgSrb->create();
+            d->envBgSrbTex = d->envTex;
+        }
+        if (!tg.envBgPipeline && d->envBgVs.isValid() && d->envBgFs.isValid()) {
+            QRhiGraphicsPipeline *ps = rhi->newGraphicsPipeline();
+            ps->setShaderStages({{QRhiShaderStage::Vertex, d->envBgVs}, {QRhiShaderStage::Fragment, d->envBgFs}});
+            ps->setVertexInputLayout({});
+            ps->setShaderResourceBindings(d->envBgSrb);
+            ps->setRenderPassDescriptor(tg.rp);
+            ps->setSampleCount(tg.samples);
+            ps->setCullMode(QRhiGraphicsPipeline::None);
+            // Behind everything: no depth or stencil test, nothing written but the colour.
+            if (ps->create())
+                tg.envBgPipeline = ps;
+            else
+                delete ps;
+        }
+        bool invertible = false;
+        Mat4d view = scene.camera.viewMatrix();
+        for (int r = 0; r < 3; ++r)
+            view.at(r, 3) = 0; // directions only
+        const Mat4d worldToClip = scene.camera.projectionMatrix() * view;
+        const QMatrix4x4 clipToWorld = worldToClip.inverted(&invertible).toQMatrix() * (clipJitter * corr).inverted();
+        if (tg.envBgPipeline && invertible) {
+            EnvBackgroundUniforms eu{};
+            putMatrix(eu.clipToWorld, clipToWorld);
+            const double theta = radians(scene.v4.environmentRotation);
+            put4(eu.rotation, std::cos(theta), std::sin(theta), std::max(scene.v4.environmentIntensity, 0.0) / 100, 0);
+            const PrefilteredEnvironment::Band &b = env->bands[0];
+            put4(eu.band, b.y, b.width, b.height, 0);
+            put4(eu.atlas, env->atlasSize.width(), env->atlasSize.height(), 0, 0);
+            updates->updateDynamicBuffer(d->envBgUbuf, 0, sizeof eu, &eu);
+            envBackground = true;
+        }
     }
 
     for (qsizetype n = 0; n < scene.items.size(); ++n) {
@@ -2439,6 +2518,12 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // The stencil holds the mask layers (RK§1): inverted layers start cut.
     cb->beginPass(tg.rt, clear, {1.0f, masks ? quint32(scene.maskInvert) : 0u}, updates);
     // FOREGROUND_GRAPHICS_TARGET other than DVE: the graphics are out of the composite (GMA§2.5 [I]).
+    if (envBackground) {
+        cb->setGraphicsPipeline(tg.envBgPipeline);
+        cb->setViewport({0, 0, float(size.width()), float(size.height())});
+        cb->setShaderResources(d->envBgSrb);
+        cb->draw(3);
+    }
     if (scene.graphics)
         drawItems(Colour);
     QRhiResourceUpdateBatch *readback = nullptr;

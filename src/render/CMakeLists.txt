@@ -86,6 +86,8 @@ qt_add_shaders(obcrender "obcrender_output_shaders"
     FILES
         shaders/output.vert
         shaders/output.frag
+        shaders/envbg.vert
+        shaders/envbg.frag
         shaders/ssao.frag
         shaders/ssaoblur.frag
         shaders/ssr.frag
