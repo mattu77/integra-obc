@@ -333,7 +333,8 @@ QPixmap PluginsDock::fallbackIcon(const PluginInfo &p) const
             {QStringLiteral("LOOK_AT"), QStringLiteral("look-at")}, {QStringLiteral("PRIORITY"), QStringLiteral("zsort")},
             {QStringLiteral("WINDOW_MASK"), QStringLiteral("window-mask")}, {QStringLiteral("INSTANCING_PLUGIN"), QStringLiteral("instancing")},
             {QStringLiteral("INSTANCING_PRODUCER_PLUGIN"), QStringLiteral("instancing")}, {QStringLiteral("PROJECTOR"), QStringLiteral("projector")},
-            {QStringLiteral("PROJECTION_TARGET"), QStringLiteral("projector")}, {QStringLiteral("VIRTUAL_WINDOW"), QStringLiteral("virtual-window")}};
+            {QStringLiteral("PROJECTION_TARGET"), QStringLiteral("projector")}, {QStringLiteral("VIRTUAL_WINDOW"), QStringLiteral("virtual-window")},
+                {QStringLiteral("SHADOW_CASTER"), QStringLiteral("shadow-caster")}, {QStringLiteral("SHADOW_RECEIVER"), QStringLiteral("shadow-receiver")}};
         name = byId.value(p.id, QStringLiteral("plugin"));
         break;
     }

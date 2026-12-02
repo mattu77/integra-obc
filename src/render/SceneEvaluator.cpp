@@ -944,10 +944,10 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
     item.maskTarget = ownSource ? 0 : here.maskTarget;
     item.lightMask = here.lightMask;
     item.casterLights = here.casterLights.value_or(~0u);
-    item.castsShadow = here.casterLights.has_value(); // without any caster in the scene: all (run())
-    item.receiverAlpha = here.receiverAlpha.value_or(-1); // -1: no receiver built-in (run())
-    if (catcher && !here.receiverAlpha)
-        item.receiverAlpha = 0; // PIM§4: an Invisible item without SHADOW_RECEIVER draws nothing
+    // Only what lies under a Shadow Caster casts, only what lies under a Shadow
+    // Receiver receives; a scene without the built-ins has no shadows (R4H§4.3).
+    item.castsShadow = here.casterLights.has_value();
+    item.receiverAlpha = here.receiverAlpha.value_or(0);
     item.maskTonemap = here.maskTonemap;
     item.maskGamma = here.maskGamma;
     if (v4Material)
@@ -1687,18 +1687,11 @@ EvaluatedScene Evaluator::run()
             if (i < 0)
                 i = m_out.opaqueCount + ~i;
     sortDrawItems(m_out);
-    // Shadows (R4H§4.3, policy QUESTIONS.md "Implementation notes R2h (part 2)"):
-    // the built-ins are not required in V4; once a scene has one, only casters
-    // cast and only receivers receive.
     for (DrawItem &item : m_out.items) {
-        if (!m_anyCaster)
-            item.castsShadow = true;
         // An Invisible catcher draws nothing of its own, so it shadows nothing either:
         // as a caster it would darken itself through its own shadow map (PIM§6.1) [I].
         if (item.material.kind == MaterialInfo::Invisible && m_out.engine == RenderEngine::V4)
             item.castsShadow = false;
-        if (item.receiverAlpha < 0)
-            item.receiverAlpha = m_anyReceiver ? 0 : 1;
     }
     if (m_out.engine == RenderEngine::V4) {
         bool shadowLight = false;

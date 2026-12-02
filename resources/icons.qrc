@@ -116,6 +116,8 @@
     <file>icons/instancing.svg</file>
     <file>icons/projector.svg</file>
     <file>icons/virtual-window.svg</file>
+    <file>icons/shadow-caster.svg</file>
+    <file>icons/shadow-receiver.svg</file>
     <file>icons/expert.svg</file>
     <file>icons/eye-off.svg</file>
     <file>icons/gi.svg</file>
