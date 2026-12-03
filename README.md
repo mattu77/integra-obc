@@ -4,7 +4,7 @@
   <h4 align="center">Scene editor, renderer and asset database for broadcast graphics.</h4>
 </div>
 
-![OBC Editor with a demo scene](docs/images/obc-editor.png)
+![OBC Editor with the simple_vs demo studio open](docs/images/obc-editor.png)
 
 ## About
 
