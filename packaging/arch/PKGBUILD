@@ -1,0 +1,44 @@
+# Arch Linux package of Integra OBC: `makepkg -si` in this directory builds the release tag
+# v$pkgver. integra-obc holds the editor, the renderer, the database and the plugins (as the
+# .rpm and .deb do); integra-obc-sdk is the optional plugin SDK.
+# packaging/build-arch.sh builds it in a container for the release.
+pkgbase=integra-obc
+pkgname=(integra-obc integra-obc-sdk)
+pkgver=0.1.12
+pkgrel=1
+pkgdesc='OBC Editor, OBC Renderer and OBC Database: scene editor, renderer and asset database for broadcast graphics'
+arch=(x86_64)
+url='https://github.com/mattu77/integra-obc'
+license=(GPL-3.0-only)
+_adstag=v5.1.1
+makedepends=(cmake ninja git mingw-w64-gcc vulkan-headers
+             qt6-base qt6-svg qt6-shadertools qt6-wayland ffmpeg vulkan-icd-loader
+             wayland libdrm mesa freetype2 fontconfig zlib)
+source=("$pkgbase::git+$url.git#tag=v$pkgver"
+        "qtads::git+https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System.git#tag=$_adstag")
+sha256sums=('SKIP' 'SKIP')
+
+build() {
+    cmake -S "$pkgbase" -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DOBC_BUILD_TESTS=OFF \
+        -DOBC_ADS_SOURCE_DIR="$srcdir/qtads"
+    cmake --build build
+}
+
+package_integra-obc() {
+    depends=(qt6-base qt6-svg qt6-shadertools qt6-wayland ffmpeg vulkan-icd-loader
+             wayland libdrm mesa freetype2 fontconfig zlib gcc-libs glibc hicolor-icon-theme)
+    for c in obc-renderer obc-editor obc-db plugins; do
+        DESTDIR="$pkgdir" cmake --install build --component "$c" --strip
+    done
+    install -Dm644 "$pkgbase/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
+
+package_integra-obc-sdk() {
+    pkgdesc='Plugin SDK of Integra OBC'
+    depends=(integra-obc)
+    DESTDIR="$pkgdir" cmake --install build --component sdk
+    install -Dm644 "$pkgbase/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

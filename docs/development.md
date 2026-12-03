@@ -71,7 +71,9 @@ The plugin fault guard works: a vectored exception handler quarantines a plugin 
 
 ## Packages
 
-`packaging/build-linux.sh` builds the `.rpm` (Fedora 44) or `.deb` (Ubuntu 26.04) from a git tag in a container. All
+`packaging/build-linux.sh` builds the `.rpm` (Fedora 44) or `.deb` (Ubuntu 26.04) from a git tag in a container, and
+`packaging/build-arch.sh` the Arch Linux `.pkg.tar.zst` files of `packaging/arch/PKGBUILD` (the PKGBUILD alone builds
+the release tag with `makepkg -si`). All
 packages are 64-bit (x86-64). One package, `integra-obc`, holds OBC Editor, OBC Renderer, OBC Database and the
 plugins; the plugin SDK is `integra-obc-sdk`, separate and optional. On Windows, `packaging/windows/make-payload.sh`
 and `packaging/windows/obc.nsi` make `IntegraOBC-<version>-setup.exe`, which also creates the database and registers

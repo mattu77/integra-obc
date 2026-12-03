@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(IntegraBC
-    VERSION 0.1.11
+    VERSION 0.1.12
     DESCRIPTION "Integra OBC: scene editor, renderer and asset database for broadcast graphics"
     LANGUAGES C CXX)
 

@@ -14,7 +14,7 @@
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Linux" src="https://img.shields.io/badge/Download-Linux-c94f1c?style=for-the-badge"></a>
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-0067b8?style=for-the-badge"></a>
   <br>
-  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · AppImage · Windows installer · 64-bit · free software, GPL v3</sub>
+  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · Arch Linux · AppImage · Windows installer · 64-bit · free software, GPL v3</sub>
 </p>
 
 ![OBC Editor with the simple_vs demo studio open](docs/images/obc-editor.png)
@@ -46,7 +46,7 @@ Integra OBC contains no licensing of any kind: no licence keys, dongles, activat
 | OBC Editor | ✅ | ✅ | planned |
 | OBC Renderer | ✅ | ✅ | planned |
 | OBC Database | ✅ | ✅ | planned |
-| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), AppImage (other distributions as new as Ubuntu 24.04) | installer | – |
+| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | – |
 
 All builds are 64-bit (x86-64). The renderer needs a Vulkan driver or OpenGL 3.3.
 
@@ -56,6 +56,9 @@ Packages are attached to the [releases](https://github.com/mattu77/integra-obc/r
 `integra-obc`, holds the editor, the renderer, the database and the plugins; `integra-obc-sdk` is the optional
 plugin SDK. After installing, start **OBC Database** from the menu (it offers to create a database on a new
 machine), then **OBC Editor**.
+
+On Arch Linux, install the attached `.pkg.tar.zst` files with `sudo pacman -U`, or build them from the release tag
+with `makepkg -si` in [`packaging/arch`](packaging/arch/PKGBUILD).
 
 The Ubuntu 24.04 package and the AppImage carry their own Qt and FFmpeg (24.04's Qt is older than OBC needs).
 The AppImage holds all four programs. Make it executable and run it for the editor;
