@@ -4,6 +4,19 @@
   <h4 align="center">Scene editor, renderer and asset database for broadcast graphics.</h4>
 </div>
 
+<p align="center">
+  <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mattu77/integra-obc?style=for-the-badge&color=70a5e0"></a>
+  <a href="https://github.com/mattu77/integra-obc/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/mattu77/integra-obc/total?style=for-the-badge&color=3d6fb0"></a>
+  <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/github/license/mattu77/integra-obc?style=for-the-badge&color=555"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Linux" src="https://img.shields.io/badge/Download-Linux-c94f1c?style=for-the-badge"></a>
+  <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-0067b8?style=for-the-badge"></a>
+  <br>
+  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · AppImage · Windows installer (port in progress) · 64-bit · free software, GPL v3</sub>
+</p>
+
 ![OBC Editor with the simple_vs demo studio open](docs/images/obc-editor.png)
 
 ## About
