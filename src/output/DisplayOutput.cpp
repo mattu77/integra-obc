@@ -60,8 +60,10 @@ void convertDisplayRow(const uchar *rgba, quint32 *xrgb, int width, OutputReques
     case OutputRequest::Signal::FillUnshaped:
         for (int x = 0; x < width; ++x) {
             const quint32 a = rgba[4 * x + 3];
-            if (a == 0) {
-                xrgb[x] = 0xff000000u;
+            // A pixel whose colour exceeds its key was drawn outside the key (Key DRAW_KEY
+            // off, OVERLAY, a key-only mask): not shaped by it, so it stays as it is (OO§2.3).
+            if (a == 0 || std::max({rgba[4 * x], rgba[4 * x + 1], rgba[4 * x + 2]}) > a) {
+                xrgb[x] = 0xff000000u | (quint32(rgba[4 * x]) << 16) | (quint32(rgba[4 * x + 1]) << 8) | rgba[4 * x + 2];
                 continue;
             }
             const quint32 r = std::min(255u, (rgba[4 * x] * 255u + a / 2) / a), g = std::min(255u, (rgba[4 * x + 1] * 255u + a / 2) / a),

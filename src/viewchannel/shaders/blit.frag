@@ -2,7 +2,8 @@
 // The shared frame holds display-encoded RGBA8 (SV§2.3): copied as it is, opaque.
 // The program monitor (SV§6.2) picks a signal of the program frame: the fill, the key (the
 // alpha as a grey) or both, beside or above each other; the fill shaped (as it is,
-// premultiplied) or unshaped (divided by the alpha).
+// premultiplied) or unshaped (divided by the alpha where the colour does not exceed it;
+// a pixel drawn outside the key stays as it is, OO§2.3).
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 fragColor;
 
@@ -29,6 +30,6 @@ void main()
     if (key)
         rgb = vec3(c.a);
     else if (flags.z > 0.5)
-        rgb = c.a > 0.0 ? min(c.rgb / c.a, vec3(1.0)) : vec3(0.0);
+        rgb = c.a > 0.0 && max(max(c.r, c.g), c.b) <= c.a ? min(c.rgb / c.a, vec3(1.0)) : c.rgb;
     fragColor = vec4(rgb, 1.0);
 }

@@ -26,8 +26,8 @@ ivec3 px(int x, int y)
     ivec4 c = ivec4(round(texelFetch(program, ivec2(x, ty), 0) * 255.0));
     if (info.w == 1) // key: α as a grey (Y' = 16 + 219 α / 255, Cb = Cr = 128)
         return c.aaa;
-    if (info.w == 2) // unshaped fill: c = α ? min(255, round(c_pm · 255 / α)) : 0 (OO§2.3)
-        return c.a > 0 ? min(ivec3(255), (c.rgb * 255 + c.a / 2) / c.a) : ivec3(0);
+    if (info.w == 2) // unshaped fill: c = 0 < max(c) <= α ? round(c_pm · 255 / α) : c (OO§2.3)
+        return c.a > 0 && max(max(c.r, c.g), c.b) <= c.a ? min(ivec3(255), (c.rgb * 255 + c.a / 2) / c.a) : c.rgb;
     return c.rgb;
 }
 
