@@ -37,7 +37,7 @@ Outputs in `build/`:
 | `tools/obcplugincheck/obc-plugin-check` | validates plugin bundles (exports, dependencies, manifest, descriptors) |
 | `plugins/*.obcplugin` | the 32 plugin modules (geometry, container functions, shaders) as bundles |
 
-### Windows (MSYS2 UCRT64, port in progress)
+### Windows (MSYS2 UCRT64)
 
 MinGW, not MSVC. In a UCRT64 shell with GCC, CMake, Ninja, Qt 6, FFmpeg, Vulkan headers
 (`mingw-w64-ucrt-x86_64-ffmpeg` carries libavdevice too: the DirectShow capture devices of the Live
