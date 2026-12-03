@@ -1541,7 +1541,8 @@ GlareGeometry glareGeometry(const V4Settings &v, QSize frame, bool yUp)
 
 bool ssrSurface(const DrawItem &i)
 {
-    if (i.maskSource || i.wireframe || i.glowSplat || i.material.kind == MaterialInfo::Invisible)
+    // An item without colour (Key DRAW_RGB off) is not in the picture: it hides no surface from SSR.
+    if (i.maskSource || !i.drawColour || !i.depthWrite || !i.gbufferWrite || i.wireframe || i.glowSplat || i.material.kind == MaterialInfo::Invisible)
         return false;
     if (!i.transparent)
         return true;
@@ -1552,7 +1553,7 @@ bool ssrSurface(const DrawItem &i)
 
 bool ssrReflects(const DrawItem &i)
 {
-    if (!i.material.reflective || i.wireframe || i.maskSource)
+    if (!i.material.reflective || !i.drawColour || !i.depthWrite || !i.gbufferWrite || i.wireframe || i.maskSource)
         return false;
     // An Invisible catcher is drawn in the transparent pass but reflects like
     // an opaque PBR surface (plugins/im.md PIM§6.3).

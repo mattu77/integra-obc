@@ -91,6 +91,7 @@ struct Inherited {
     // Expert (PRX§1.2–1.3): the nearest Expert's state, all fields (a child's Expert overrides).
     struct ExpertState {
         bool backside = false, twoSided = false, wireframe = false;
+        bool depthWrite = true, depthTest = true, gbufferWrite = true; // ZBUFFER_DRAW, !ZBUFFER_READ, GBUFFER_WRITE_ENABLED
     };
     ExpertState expert;
 };
@@ -966,6 +967,9 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
     item.wireframe = m_opt.forceWireframe || here.expert.wireframe;
     item.backside = here.expert.backside;
     item.twoSidedLighting = here.expert.twoSided;
+    item.depthWrite = here.expert.depthWrite;
+    item.depthTest = here.expert.depthTest;
+    item.gbufferWrite = here.expert.gbufferWrite;
     item.shader = here.shader;
     if (m_out.engine == RenderEngine::V4 && !here.textureLayers.isEmpty() && item.material.kind == MaterialInfo::White && !item.texture) {
         // Texture Slot on an item without a material definition (PTS§5.1): the slots mix onto
@@ -1180,6 +1184,10 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         here.expert.backside = on(e->backside);
         here.expert.twoSided = on(e->twoSidedLighting);
         here.expert.wireframe = on(e->wireframe);
+        auto flagOr = [](const codec::Field<quint8> &f, bool fallback) { return f.present() ? f.value != 0 : fallback; };
+        here.expert.depthWrite = flagOr(e->zbufferDraw, true);
+        here.expert.depthTest = !flagOr(e->zbufferRead, false);
+        here.expert.gbufferWrite = flagOr(e->gbufferWrite, true);
         if (on(e->outline))
             approximate(QStringLiteral("Expert DRAW_MODE OUTLINE drawn as NORMAL (PRX§2)"));
     }

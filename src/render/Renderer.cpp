@@ -1967,7 +1967,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         const double faces = (flipped ? -1.0 : 1.0) * (1 + (cull ? 1 : 0) + (twoSided ? 2 : 0));
         // SSAO (R4P§1.1): opaque V4 items read the opaque layer; semi-transparent whole
         // surfaces (the SSR pre-pass already holds some of them as opaque) their own layer.
-        if (aoTex && v4Material && !item.wireframe && !item.maskSource) {
+        if (aoTex && v4Material && !item.wireframe && !item.maskSource && item.drawColour && item.depthWrite && item.gbufferWrite) {
             if (!item.transparent || (preMaterial && ssrSurface(item)))
                 p.aoLayer = 1;
             else if (d->pre.pipelineT && item.alpha > 1.0 / 255 && !(item.texture && item.texture->hasAlpha) && item.mesh && !item.mesh->vertexAlpha
@@ -2190,10 +2190,14 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // Key pass with the depth test (an opaque item's key, drawn after its colour); KeyScaled —
     // a Key pass whose source alpha is multiplied by the blend constant (DrawItem::keyScale).
     enum Keyed { RgbOnly = 1, KeyTested = 2, KeyScaled = 4 };
+    // The drawn item's Expert depth options (DrawItem::depthWrite / depthTest): bit 0 no depth
+    // write, bit 1 no depth test; not for the Id pass (picking sees the item as drawn in place).
+    int itemDepth = 0;
     auto pipeline = [&](Pass pass, bool lines, bool depthWrite, int stage = 0, quint8 maskTarget = 0, bool ext = false,
                         bool additive = false, QRhiGraphicsPipeline::CullMode rasterCull = QRhiGraphicsPipeline::None,
                         int keyed = 0) -> QRhiGraphicsPipeline * {
-        const quint64 key = quint64(quint32(rasterCull)) << 32 | quint64(int(pass)) << 40 | quint64(keyed) << 48
+        const int depth = pass == Id ? 0 : itemDepth;
+        const quint64 key = quint64(quint32(rasterCull)) << 32 | quint64(int(pass)) << 40 | quint64(keyed) << 48 | quint64(depth) << 56
                           | quint32(((lines ? 2 : 0) + (depthWrite ? 1 : 0)) + 16 * stage + (int(maskTarget) << 22) + (ext ? 1 << 30 : 0)
                                     + (additive ? 1 << 21 : 0));
         if (QRhiGraphicsPipeline *ps = tg.pipelines.value(key))
@@ -2216,9 +2220,9 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         ps->setSampleCount(pass == Id ? 1 : tg.samples);
         ps->setTopology(lines ? QRhiGraphicsPipeline::Lines : QRhiGraphicsPipeline::Triangles);
         ps->setCullMode(rasterCull);
-        ps->setDepthTest(pass != Key || (keyed & KeyTested));
+        ps->setDepthTest((pass != Key || (keyed & KeyTested)) && !(depth & 2));
         ps->setDepthOp(QRhiGraphicsPipeline::LessOrEqual); // later in tree order wins at equal depth (RG§2)
-        ps->setDepthWrite(depthWrite && pass != Key);
+        ps->setDepthWrite(depthWrite && pass != Key && !(depth & 1));
         if (maskTarget && pass != Id) {
             QRhiGraphicsPipeline::StencilOpState st;
             st.failOp = st.depthFailOp = st.passOp = QRhiGraphicsPipeline::Keep;
@@ -2378,6 +2382,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             const Prepared &p = prepared[i];
             if (p.item->maskSource)
                 continue; // never drawn on the output (RK§1)
+            itemDepth = (p.item->depthWrite ? 0 : 1) | (p.item->depthTest ? 0 : 2);
             const bool transparent = p.item->transparent;
             const quint8 target = masks ? p.item->maskTarget : 0;
             const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);
@@ -2462,6 +2467,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             draw(pipeline(DepthOnly, p.lines, true, 0, target, p.ext), p.srb);
             draw(pipeline(TransparentColour, p.lines, false, p.stage, target, p.ext), p.srb);
         }
+        itemDepth = 0;
     };
 
     const QColor clear(0, 0, 0, 0); // transparent black (RM§7)
@@ -2583,7 +2589,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             // A REFLECTIVE Invisible catcher (transparent pass) gives SSR its
             // normal, depth and roughness here (plugins/im.md PIM§6.3).
             const bool catcher = preMaterial && p.item->material.kind == MaterialInfo::Invisible && ssrReflects(*p.item);
-            if ((p.item->transparent && !catcher && !(preMaterial && ssrSurface(*p.item))) || p.lines || p.item->maskSource)
+            if ((p.item->transparent && !catcher && !(preMaterial && ssrSurface(*p.item))) || p.lines || p.item->maskSource
+                || !p.item->drawColour || !p.item->depthWrite || !p.item->gbufferWrite) // key only, Expert: no SSR / SSAO surface
                 continue;
             const QRhiCommandBuffer::DynamicOffset offset{0, p.offset};
             const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);

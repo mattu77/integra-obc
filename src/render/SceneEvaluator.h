@@ -188,6 +188,12 @@ struct DrawItem {
     // mirroring world matrix like V3 (PRX§1.5).
     bool backside = false;
     bool twoSidedLighting = false;
+    // Expert depth options (PRX§2): `depthWrite` ZBUFFER_DRAW ("Write to Depth"), `depthTest`
+    // off with ZBUFFER_READ ("Disable Depth Test"), `gbufferWrite` GBUFFER_WRITE_ENABLED: an
+    // item without it (or without depth or colour) gives SSR and SSAO no surface.
+    bool depthWrite = true;
+    bool depthTest = true;
+    bool gbufferWrite = true;
     bool vertexColorReplaces = false; // Rectangle use_vertexcolors
     std::optional<StageBinding> shader; // a classic shader plugin of the container or an ancestor (PL§3.4)
     // Classic masks (render/masks.md RK§1): a Mask Source item draws its
