@@ -20,7 +20,7 @@
 #include <QElapsedTimer>
 #include <QScopeGuard>
 #include <QThreadPool>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanInstance>
 #endif
 #include <QFloat16>
@@ -941,7 +941,7 @@ QSize SceneRenderer::targetSize() const { return d->target.size; }
 
 // The OffscreenRenderer: its own QRhi (no window) and one SceneRenderer.
 struct OffscreenRenderer::Private {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     std::unique_ptr<QVulkanInstance> vulkan;
     std::shared_ptr<void> rtDevice; // the device of ray-traced reflections (RtDevice.h); outlives the QRhi
 #endif
@@ -956,7 +956,7 @@ OffscreenRenderer::~OffscreenRenderer()
 {
     d->scene.reset();
     d->rhi.reset();
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     d->rtDevice.reset();
 #endif
 }
@@ -985,7 +985,7 @@ std::unique_ptr<OffscreenRenderer> OffscreenRenderer::create(Backend backend, QS
     if (backend == Backend::Vulkan && metalNative())
         backend = Backend::Metal; // macOS: Metal is the native API, Qt has no Vulkan there
     QStringList errors;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (backend == Backend::Auto || backend == Backend::Vulkan) {
         r->d->vulkan = std::make_unique<QVulkanInstance>();
         prepareRtInstance(r->d->vulkan.get());

@@ -3,7 +3,7 @@
 #include <QtGui/qtguiglobal.h>
 #include <rhi/qrhi.h>
 
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if OBC_VULKAN && defined(Q_OS_LINUX)
 #include <QVulkanDeviceFunctions>
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
@@ -13,7 +13,7 @@
 
 namespace obc::render {
 
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if OBC_VULKAN && defined(Q_OS_LINUX)
 
 namespace {
 

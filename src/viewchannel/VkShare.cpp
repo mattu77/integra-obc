@@ -3,7 +3,7 @@
 #include "ViewProtocol.h"
 
 #include <rhi/qrhi.h>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanDeviceFunctions>
 #include <QVulkanFunctions>
 #endif
@@ -15,7 +15,7 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <vulkan/vulkan_win32.h>
 #endif
 #else
@@ -88,7 +88,7 @@ int createMemfd(const char *name, quint64 size, void **map)
 #endif
 }
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 
 void prepareInstance(QVulkanInstance *inst)
 {

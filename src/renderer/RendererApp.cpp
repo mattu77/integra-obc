@@ -1068,7 +1068,7 @@ int RendererApp::startGui()
     gs.ownerPid = m_options.ownerPid;
     gs.hostName = QHostInfo::localHostName();
     // RTR§1: the device can trace reflections (the token rt-reflections), and the engine in use.
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     gs.rtReflections = m_channel->backendName() == QLatin1String("Vulkan") && render::rtReflectionsSupported(m_channel->vulkanInstance());
 #endif
     gs.reflections = render::reflectionsEngineName(m_channel->rayTracingAvailable() ? render::requestedReflections() : render::ReflectionsEngine::Ssr);

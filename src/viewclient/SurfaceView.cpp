@@ -22,7 +22,7 @@
 #include <QWaitCondition>
 #include <QWheelEvent>
 #include <QWindow>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanDeviceFunctions>
 #include <QVulkanInstance>
 #endif
@@ -239,7 +239,7 @@ public:
         : m_window(window), m_state(std::move(state)), m_vsync(vsync)
     {
         setObjectName(QStringLiteral("obc-view-present"));
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         m_vulkan = window->surfaceType() == QSurface::VulkanSurface;
 #endif
         m_metal = window->surfaceType() == QSurface::MetalSurface;
@@ -266,7 +266,7 @@ private:
         quint32 transport = vc::Shm;
         QSize alloc;
         struct Buf {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
             vc::SharedImage image;
 #endif
             QRhiTexture *texture = nullptr;
@@ -277,7 +277,7 @@ private:
         void *map = nullptr;
         quint64 mapSize = 0;
         quint32 stride = 0;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         vc::HostBuffer host;
 #endif
         bool hostImported = false;
@@ -302,7 +302,7 @@ private:
     bool m_metal = false;
     std::unique_ptr<QOffscreenSurface> m_fallback;
     std::unique_ptr<QRhi> m_rhi;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     vc::VkContext m_vk;
 #endif
     bool m_haveVk = false;
@@ -310,7 +310,7 @@ private:
 
 bool PresentLoop::createRhi()
 {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (m_vulkan) {
         QRhiVulkanInitParams params;
         params.inst = editorVulkanInstance();
@@ -345,12 +345,12 @@ void PresentLoop::destroyGen(Gen &g)
     for (auto &b : g.bufs) {
         delete b.texture;
         b.texture = nullptr;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (m_haveVk)
             b.image.destroy(m_vk);
 #endif
     }
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (m_haveVk)
         g.host.destroy(m_vk);
 #endif
@@ -393,7 +393,7 @@ bool PresentLoop::importGen(Gen &g, const vc::SurfaceBuffers &b, QList<int> fds,
         g.stride = b.buffers.first().planes.value(0).rowPitch;
         for (int i = 0; i < g.count; ++i)
             g.bufs[size_t(i)].offset = b.buffers[i].planes.value(0).offset;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (m_haveVk) {
             QString why;
             g.hostImported = vc::importHostPointer(m_vk, g.map, g.mapSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &g.host, &why);
@@ -410,7 +410,7 @@ bool PresentLoop::importGen(Gen &g, const vc::SurfaceBuffers &b, QList<int> fds,
         g.valid = true;
         return true;
     }
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (!m_haveVk || fds.size() != b.buffers.size()) {
         closeAll();
         *error = QStringLiteral("GPU buffers without Vulkan on the editor side");
@@ -677,7 +677,7 @@ void PresentLoop::run()
                 u->uploadTexture(g.shmTexture, QRhiTextureUploadDescription({0, 0, sub}));
             } else if (g.transport == vc::Shm) {
                 const QSize content(int(f.contentWidth), int(f.contentHeight));
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
                 if (m_haveVk && g.hostImported) {
                     cb->resourceUpdate(u);
                     u = m_rhi->nextResourceUpdateBatch();
@@ -709,7 +709,7 @@ void PresentLoop::run()
                     u->uploadTexture(g.shmTexture, QRhiTextureUploadDescription({0, 0, sub}));
                 }
             } else {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
                 // Acquire from the renderer's queue (SV§4.1).
                 cb->resourceUpdate(u);
                 u = m_rhi->nextResourceUpdateBatch();
@@ -861,7 +861,7 @@ public:
             setSurfaceType(QSurface::MetalSurface);
         } else
 #endif
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (QVulkanInstance *inst = editorVulkanInstance()) {
             setSurfaceType(QSurface::VulkanSurface);
             setVulkanInstance(inst);

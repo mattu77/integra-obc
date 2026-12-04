@@ -24,7 +24,7 @@ namespace obc::render {
 // OpenGL, on a device QRhi created itself, on a null rhi).
 bool rtReflectionsEnabled(QRhi *rhi);
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 // Before QVulkanInstance::create(): with ray tracing requested, at least
 // Vulkan 1.1 (the extensions need it); nothing otherwise.
 void prepareRtInstance(QVulkanInstance *inst);

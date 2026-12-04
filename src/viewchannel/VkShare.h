@@ -11,7 +11,7 @@
 #include <QString>
 #include <QtGui/qtguiglobal.h>
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanInstance>
 #endif
 
@@ -21,7 +21,7 @@ class QRhi;
 
 namespace obc::viewchannel {
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 
 // Before QVulkanInstance::create(): the API version the sharing needs (1.1).
 void prepareInstance(QVulkanInstance *inst);

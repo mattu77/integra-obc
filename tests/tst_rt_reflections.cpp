@@ -25,7 +25,7 @@
 #include <QTest>
 #include <rhi/qrhi.h>
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
 #endif
@@ -380,7 +380,7 @@ private slots:
     // A software Vulkan device (llvmpipe) is not used for ray tracing (RTR§2): SSR, silently.
     void softwareDevice()
     {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         const QString rhi = qEnvironmentVariable("OBC_RHI").toLower();
         if (rhi == QLatin1String("gl") || rhi == QLatin1String("opengl"))
             QSKIP("OpenGL");

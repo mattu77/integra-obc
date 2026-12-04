@@ -24,7 +24,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QWaitCondition>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanDeviceFunctions>
 #include <QVulkanInstance>
 #endif
@@ -725,7 +725,7 @@ public:
     explicit RenderThread(std::shared_ptr<Shared> shared) : m_shared(std::move(shared))
     {
         setObjectName(QStringLiteral("obc-view-render"));
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         const bool gl = m_shared->settings.rhi.compare(QLatin1String("gl"), Qt::CaseInsensitive) == 0
                      || qEnvironmentVariable("OBC_RHI").compare(QLatin1String("gl"), Qt::CaseInsensitive) == 0;
         if (!gl) {
@@ -765,7 +765,7 @@ protected:
 
 private:
     struct Buf {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         vc::SharedImage image;
 #endif
         QRhiTexture *texture = nullptr;
@@ -789,7 +789,7 @@ private:
         void *map = nullptr;
         quint64 mapSize = 0;
         quint32 stride = 0;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         vc::HostBuffer host;
 #endif
         bool hostImported = false;
@@ -845,12 +845,12 @@ private:
 
     std::shared_ptr<Shared> m_shared;
     QVulkanInstance *m_vulkan = nullptr;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     std::unique_ptr<QVulkanInstance> m_ownVulkan;
 #endif
     std::shared_ptr<void> m_rtDevice; // the device of ray-traced reflections (render/RtDevice.h); released after the QRhi
     std::unique_ptr<QRhi> m_rhi;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     vc::VkContext m_vk;
 #endif
     bool m_haveVk = false;
@@ -865,7 +865,7 @@ private:
 
 bool ViewService::RenderThread::createRhi()
 {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (m_vulkan) {
         QRhiVulkanInitParams params;
         params.inst = m_vulkan;
@@ -907,7 +907,7 @@ void ViewService::RenderThread::run()
         m_shared->gpuReady = ok;
         if (ok) {
             m_shared->gpu = QStringLiteral("%1 %2").arg(QString::fromLatin1(m_rhi->backendName()), QString::fromUtf8(m_rhi->driverInfo().deviceName));
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
             if (m_haveVk) {
                 m_shared->vulkan = true;
                 m_shared->opaqueFd = m_vk.opaqueFd;
@@ -1062,12 +1062,12 @@ void ViewService::RenderThread::releaseBuffers(Slot &slot)
     for (Buf &b : slot.bufs) {
         delete b.texture;
         b.texture = nullptr;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (m_haveVk)
             b.image.destroy(m_vk);
 #endif
     }
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (m_haveVk)
         slot.host.destroy(m_vk);
 #endif
@@ -1129,7 +1129,7 @@ bool ViewService::RenderThread::allocateBuffers(Slot &slot, QSize alloc)
     QList<int> fds;
     QString error;
     bool ok = true;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (m_haveVk && (slot.transport == vc::VkOpaqueFd || slot.transport == vc::DmaBuf)) {
         const vc::Handle handle = slot.transport == vc::VkOpaqueFd ? vc::Handle::OpaqueFd : vc::Handle::DmaBuf;
         sb.usage = quint32(vc::sharedImageUsage());
@@ -1172,7 +1172,7 @@ bool ViewService::RenderThread::allocateBuffers(Slot &slot, QSize alloc)
             qCWarning(lcViewService) << "memfd for the view failed:" << std::strerror(errno);
             return false;
         }
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (m_haveVk) {
             QString why;
             slot.hostImported = vc::importHostPointer(m_vk, slot.map, total, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &slot.host, &why);
@@ -1344,7 +1344,7 @@ void ViewService::RenderThread::serviceSlot(Slot &slot, qint64 now, bool *busy, 
         slot.awaitingAck = false;
         if (ackStatus != 0) {
             // SV§3.4: the editor could not import: the next transport.
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
             const bool dmabuf = m_haveVk && m_vk.dmaBuf;
 #else
             const bool dmabuf = false;
@@ -1532,7 +1532,7 @@ bool ViewService::RenderThread::renderSlot(Slot &slot, QSize size, int buffer, q
         u->readBackTexture(QRhiReadbackDescription(slot.work), &readback);
         cb->resourceUpdate(u);
     } else if (buffer >= 0) {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (m_haveVk && slot.transport != vc::Shm) {
             Buf &b = slot.bufs[size_t(buffer)];
             cb->beginExternal();

@@ -9,7 +9,7 @@
 #include <mutex>
 #include <optional>
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanDeviceFunctions>
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
@@ -54,7 +54,7 @@ ReflectionsEngine requestedReflections()
 
 void setRequestedReflections(ReflectionsEngine engine) { s_requested.store(int(engine)); }
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 
 namespace {
 
@@ -362,7 +362,7 @@ bool rtReflectionsSupported()
     return supported;
 }
 
-#else // !QT_CONFIG(vulkan)
+#else // !OBC_VULKAN
 
 bool rtReflectionsEnabled(QRhi *) { return false; }
 bool rtReflectionsSupported() { return false; }

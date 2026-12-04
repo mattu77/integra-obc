@@ -3,10 +3,11 @@
 # (integra-obc-<version>-macos-<arch>.dmg) on a Mac, from a source tree of the
 # public configuration (OBC_ENGINE_DATA off).
 #
-# Needs Xcode's command line tools and, from MacPorts (Homebrew has no Intel
-# bottles any more): cmake ninja pkgconfig qt6-qtbase qt6-qtsvg
-# qt6-qtshadertools qt6-sqlite-plugin ffmpeg8. QT_PREFIX and FFMPEG_PREFIX override where they
-# are looked for.
+# Needs Xcode's command line tools and the libraries from
+#   Apple silicon (arm64): Homebrew: cmake ninja pkgconf qt ffmpeg
+#   Intel (x86_64): MacPorts (Homebrew has no Intel bottles any more): cmake ninja
+#     pkgconfig qt6-qtbase qt6-qtsvg qt6-qtshadertools qt6-sqlite-plugin ffmpeg8
+# QT_PREFIX and FFMPEG_PREFIX override where they are looked for.
 #
 # OBC Editor.app holds the whole installation: the editor, obc-renderer,
 # obc-db and obc-db-tray in Contents/MacOS (the editor starts the renderer
@@ -17,15 +18,20 @@
 set -euo pipefail
 src=$(cd "$1" && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd)
-QT=${QT_PREFIX:-/opt/local/libexec/qt6}
-FF=${FFMPEG_PREFIX:-/opt/local/libexec/ffmpeg8}
-export PATH="$QT/bin:/opt/local/bin:$PATH"
+arch=$(uname -m)
+if [ "$arch" = arm64 ]; then
+    pkgs=/opt/homebrew; QT=${QT_PREFIX:-$pkgs}; FF=${FFMPEG_PREFIX:-$pkgs}
+else
+    pkgs=/opt/local; QT=${QT_PREFIX:-$pkgs/libexec/qt6}; FF=${FFMPEG_PREFIX:-$pkgs/libexec/ffmpeg8}
+fi
+export PATH="$QT/bin:$pkgs/bin:$PATH"
+qtplugins=$( (qtpaths6 --query QT_INSTALL_PLUGINS || qtpaths --query QT_INSTALL_PLUGINS) 2>/dev/null || true)
+[ -d "$qtplugins" ] || { echo "no Qt plugin folder (qtpaths)"; exit 1; }
 version=$(sed -n 's/^ *VERSION \([0-9][0-9.]*\)$/\1/p' "$src/CMakeLists.txt" | head -1)
 [ -n "$version" ] || { echo "no version in $src/CMakeLists.txt"; exit 1; }
-arch=$(uname -m)
 # obc-db keeps its catalogue in SQLite: without Qt's driver the image would have no database.
-[ -e "$QT/plugins/sqldrivers/libqsqlite.dylib" ] \
-    || { echo "Qt's SQLite driver is missing (port install qt6-sqlite-plugin)"; exit 1; }
+[ -e "$qtplugins/sqldrivers/libqsqlite.dylib" ] \
+    || { echo "Qt's SQLite driver is missing (MacPorts: port install qt6-sqlite-plugin)"; exit 1; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/obc-macos.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -47,17 +53,45 @@ cp -R "$work/stage/lib/obc/plugins/"*.obcplugin "$app/Contents/Resources/plugins
 # The offscreen platform too (obc-renderer --headless, as the editor may start it); macdeployqt
 # deploys cocoa only, but rewrites the links of what it is given with -executable.
 mkdir -p "$app/Contents/PlugIns/platforms"
-cp "$QT/plugins/platforms/libqoffscreen.dylib" "$app/Contents/PlugIns/platforms/"
+cp "$qtplugins/platforms/libqoffscreen.dylib" "$app/Contents/PlugIns/platforms/"
 macdeployqt "$app" -always-overwrite \
     -executable="$app/Contents/PlugIns/platforms/libqoffscreen.dylib" \
     -executable="$app/Contents/MacOS/obc-renderer" \
     -executable="$app/Contents/MacOS/obc-db" \
     -executable="$app/Contents/MacOS/obc-db-tray" \
-    -libpath="$FF/lib" -libpath=/opt/local/lib
+    -libpath="$FF/lib" -libpath="$pkgs/lib"
 
-# Nothing may still point into MacPorts or the build tree.
+# What macdeployqt left pointing into the package manager (a library it reached through
+# another path, such as Homebrew's opt/ links): copied into Frameworks once and relinked,
+# until nothing is left.
+fw="$app/Contents/Frameworks"
+external='^(/opt/local|/opt/homebrew|/usr/local)/'
+for pass in 1 2 3 4 5; do
+    fixed=0
+    while IFS= read -r f; do
+        # A library's own install name (its first otool -L line) too.
+        own=$(otool -D "$f" 2>/dev/null | tail -n +2 | head -1)
+        if [[ "$own" =~ $external ]]; then
+            install_name_tool -id "@executable_path/../Frameworks/$(basename "$own")" "$f" 2>/dev/null
+            fixed=1
+        fi
+        while IFS= read -r dep; do
+            name=$(basename "$dep")
+            if [ ! -e "$fw/$name" ]; then
+                cp -L "$dep" "$fw/$name"
+                chmod u+w "$fw/$name"
+                install_name_tool -id "@executable_path/../Frameworks/$name" "$fw/$name" 2>/dev/null
+            fi
+            install_name_tool -change "$dep" "@executable_path/../Frameworks/$name" "$f" 2>/dev/null
+            fixed=1
+        done < <(otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep -E "$external" || true)
+    done < <(find "$app" -type f \( -perm +111 -o -name '*.dylib' \))
+    [ "$fixed" = 1 ] || break
+done
+
+# Nothing may still point into MacPorts, Homebrew or the build tree.
 leaks=$(find "$app" -type f \( -perm +111 -o -name '*.dylib' \) -exec otool -L {} + 2>/dev/null \
-    | grep -E '^\s+(/opt/local|/usr/local|'"$work"')' || true)
+    | awk -v pat="^(/opt/local|/opt/homebrew|/usr/local|$work)" '/:$/ {file=$0; next} $1 ~ pat {print file " " $1}' || true)
 if [ -n "$leaks" ]; then
     echo "libraries outside the bundle:"; echo "$leaks"; exit 1
 fi

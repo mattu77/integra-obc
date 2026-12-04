@@ -7,7 +7,7 @@
 #include <QLoggingCategory>
 #include <QThread>
 #include <QWaitCondition>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanInstance>
 #endif
 #include <rhi/qrhi.h>
@@ -22,7 +22,7 @@ namespace vc = obc::viewchannel;
 
 QVulkanInstance *editorVulkanInstance()
 {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (qEnvironmentVariable("OBC_RHI").compare(QLatin1String("gl"), Qt::CaseInsensitive) == 0)
         return nullptr;
     static QVulkanInstance *inst = [] {
@@ -44,7 +44,7 @@ const LocalGpu &localGpu()
 {
     static const LocalGpu gpu = [] {
         LocalGpu g;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         QVulkanInstance *inst = editorVulkanInstance();
         if (!inst)
             return g;

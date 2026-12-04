@@ -13,8 +13,9 @@
 
 namespace obc::program {
 
-// CLOCK_MONOTONIC in nanoseconds (the same clock as std::chrono::steady_clock
-// on Linux, so it matches native::steadyNowNs() and the director clocks).
+// The monotonic clock in nanoseconds, the one std::chrono::steady_clock uses
+// (CLOCK_MONOTONIC on Linux, CLOCK_UPTIME_RAW on macOS), so it matches
+// native::steadyNowNs() and the director clocks.
 qint64 monotonicNs();
 // Sleeps until the absolute monotonic time (a high-resolution waitable timer on Windows, clock_nanosleep TIMER_ABSTIME on Linux).
 void sleepUntilNs(qint64 t);

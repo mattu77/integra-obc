@@ -23,7 +23,7 @@
 #include <QWaitCondition>
 #include <QWheelEvent>
 #include <QWindow>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanInstance>
 #endif
 #include <rhi/qrhi.h>
@@ -46,14 +46,14 @@ Api chosenApi()
         return Api::OpenGL;
     if (render::metalNative())
         return Api::Metal;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     return Api::Vulkan;
 #else
     return Api::OpenGL;
 #endif
 }
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 // One instance for every view, created on the GUI thread.
 QVulkanInstance *sharedVulkanInstance()
 {
@@ -179,7 +179,7 @@ private:
 
 bool RenderLoop::createRhi()
 {
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (m_api == Api::Vulkan) {
         QRhiVulkanInitParams params;
         params.inst = sharedVulkanInstance();
@@ -399,7 +399,7 @@ public:
         if (api == Api::Metal) {
             setSurfaceType(QSurface::MetalSurface);
         } else
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (api == Api::Vulkan) {
             setSurfaceType(QSurface::VulkanSurface);
             setVulkanInstance(sharedVulkanInstance());
@@ -480,7 +480,7 @@ SceneView::SceneView(QWidget *parent, native::ViewHost *host, std::shared_ptr<na
                || QGuiApplication::platformName() == QLatin1String("minimal");
     if (!m_offscreen) {
         Api api = chosenApi();
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (api == Api::Vulkan && !sharedVulkanInstance())
             api = Api::OpenGL;
 #endif
@@ -510,7 +510,7 @@ void SceneView::startLoop()
     if (m_loop)
         return;
     Api api = chosenApi();
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (api == Api::Vulkan && !sharedVulkanInstance())
         api = Api::OpenGL;
 #endif

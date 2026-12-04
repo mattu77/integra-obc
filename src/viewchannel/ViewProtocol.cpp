@@ -4,6 +4,7 @@
 #include <QStandardPaths>
 #include <QtEndian>
 
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <unistd.h>
@@ -647,9 +648,14 @@ bool HubLoginResult::decode(const QByteArray &d)
 
 quint64 monotonicNs()
 {
+#ifdef __APPLE__
+    // steady_clock's own clock (CLOCK_UPTIME_RAW), as the program clock uses there.
+    return quint64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+#else
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return quint64(ts.tv_sec) * 1'000'000'000ull + quint64(ts.tv_nsec);
+#endif
 }
 
 QString surfaceToken(int instance, quint32 client, quint32 surface)

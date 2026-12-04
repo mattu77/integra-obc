@@ -676,3 +676,25 @@ obc_add_render_test(tst_obc_export obcnative)
 set_tests_properties(tst_obc_export PROPERTIES TIMEOUT 600
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-export-xdg;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-export-xdg;XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-export-xdg")
 
+
+# Every test gets its own settings folder (XDG_CONFIG_HOME, which OBC follows on every platform),
+# emptied when a run starts. A shared one let a test that stopped half way (after
+# RENDERENGINE_VERSION SET V3, before setting V4 back) change the defaults of every later test.
+# Tests that name their own folder keep it.
+set(OBC_TEST_CONFIG_ROOT "${CMAKE_BINARY_DIR}/test-config")
+add_test(NAME obc_test_config_reset COMMAND ${CMAKE_COMMAND} -E rm -rf "${OBC_TEST_CONFIG_ROOT}")
+set_tests_properties(obc_test_config_reset PROPERTIES FIXTURES_SETUP obc_test_config)
+foreach(dir IN ITEMS "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/plugins")
+    get_property(_obc_tests DIRECTORY ${dir} PROPERTY TESTS)
+    foreach(t IN LISTS _obc_tests)
+        if(t STREQUAL "obc_test_config_reset")
+            continue()
+        endif()
+        get_property(_obc_env TEST ${t} DIRECTORY ${dir} PROPERTY ENVIRONMENT)
+        if(NOT _obc_env MATCHES "XDG_CONFIG_HOME=")
+            set_property(TEST ${t} DIRECTORY ${dir} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+                         "XDG_CONFIG_HOME=set:${OBC_TEST_CONFIG_ROOT}/${t}")
+        endif()
+        set_property(TEST ${t} DIRECTORY ${dir} APPEND PROPERTY FIXTURES_REQUIRED obc_test_config)
+    endforeach()
+endforeach()

@@ -17,12 +17,25 @@ namespace obc::vs {
 
 namespace {
 
+// The NaN this CPU's arithmetic makes (0/0, sqrt(-1)): x86 sets its sign (the "indefinite"),
+// ARM leaves it clear. Made at run time, not folded by the compiler.
+double machineNaN()
+{
+    static const double nan = [] {
+        volatile double zero = 0.0;
+        return zero / zero;
+    }();
+    return nan;
+}
+
 // The C runtime of the engine prints NaN as "-nan(ind)" (the x86 indefinite,
-// sign set) or "nan", infinities as "inf" / "-inf" (VL§5.3).
+// sign set) or "nan", infinities as "inf" / "-inf" (VL§5.3). The engine runs on x86:
+// a NaN with the sign of this CPU's own arithmetic NaN is the indefinite, the other
+// sign (a negated one) is "nan", on ARM as on x86.
 bool special(double d, QByteArray *out)
 {
     if (std::isnan(d)) {
-        *out = std::signbit(d) ? QByteArrayLiteral("-nan(ind)") : QByteArrayLiteral("nan");
+        *out = std::signbit(d) == std::signbit(machineNaN()) ? QByteArrayLiteral("-nan(ind)") : QByteArrayLiteral("nan");
         return true;
     }
     if (std::isinf(d)) {
@@ -71,7 +84,7 @@ bool plain(char c)
 
 double indefinite()
 {
-    return -std::numeric_limits<double>::quiet_NaN();
+    return machineNaN();
 }
 
 QByteArray cformat(const char *fmt, double d)

@@ -714,11 +714,13 @@ Reply Commands::containerObject(Container &k, ParsedCommand &c, int first)
             setString(kid(&k.mut().el, 0x0317), n->isEmpty() ? QStringLiteral("noname") : *n); // an empty name: `noname` [V PC4C p3b]
             m_rt.containerChanged(k);
             // MS§7.2: the merged director of a reference is renamed with its container.
-            if (k.get().mergedDirector && merged::isReference(k))
-                if (const stage::DirNode *d = stage::director(stage::directors(*s), k.get().mergedDirector)) {
+            if (k.get().mergedDirector && merged::isReference(k)) {
+                const QList<stage::DirNode> tree = stage::directors(*s); // d points into it
+                if (const stage::DirNode *d = stage::director(tree, k.get().mergedDirector)) {
                     setString(kid(d->dir, 0x0422), nameOf(k));
                     m_rt.touch(*s);
                 }
+            }
             return ok();
         }
     }

@@ -17,7 +17,7 @@
 #include <QMutexLocker>
 #include <QOffscreenSurface>
 #include <QThread>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanInstance>
 #endif
 #include <rhi/qrhi.h>
@@ -216,7 +216,7 @@ bool ProgramChannel::RenderThread::createRhi()
 {
     const QString want = (m_ch->m_settings.backend.isEmpty() ? qEnvironmentVariable("OBC_RHI") : m_ch->m_settings.backend).toLower();
     const bool gl = want == QLatin1String("gl") || want == QLatin1String("opengl");
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     if (!gl && m_ch->m_vulkan) {
         QRhiVulkanInitParams params;
         params.inst = m_ch->m_vulkan;
@@ -1059,7 +1059,7 @@ bool ProgramChannel::start(QString *error)
 {
     if (m_thread)
         return true;
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     const QString want = (m_settings.backend.isEmpty() ? qEnvironmentVariable("OBC_RHI") : m_settings.backend).toLower();
     if (want != QLatin1String("gl") && want != QLatin1String("opengl")) {
         if (!m_settings.device.isEmpty())
@@ -1110,7 +1110,7 @@ void ProgramChannel::stop()
         m_outputs.clear();
     }
     m_fallbackSurface.reset();
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
     delete m_vulkan;
 #endif
     m_vulkan = nullptr;

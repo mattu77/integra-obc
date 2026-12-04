@@ -37,6 +37,14 @@ if(Qt6_VERSION VERSION_GREATER_EQUAL 6.9)
     find_package(Qt6 REQUIRED COMPONENTS ShaderToolsPrivate)
 endif()
 qt_standard_project_setup()
+# OBC_VULKAN: the Vulkan paths (view channel GPU sharing, ray-traced reflections, the Vulkan
+# backend). Qt's own feature, but never on Apple: Metal is the backend there, and Homebrew's Qt
+# has the feature (MoltenVK) without the headers being installed.
+if(QT_FEATURE_vulkan AND NOT APPLE)
+    add_compile_definitions(OBC_VULKAN=1)
+else()
+    add_compile_definitions(OBC_VULKAN=0)
+endif()
 
 include(cmake/Dependencies.cmake)
 

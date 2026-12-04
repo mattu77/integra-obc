@@ -15,7 +15,7 @@
 #include <functional>
 #include <vector>
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanDeviceFunctions>
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
@@ -29,7 +29,7 @@ bool rtReflected(const DrawItem &i)
     return i.mesh && !i.maskSource && i.drawColour && !i.wireframe && !i.glowSplat && i.material.kind != MaterialInfo::Invisible && i.alpha > 1.0 / 255;
 }
 
-#if !QT_CONFIG(vulkan)
+#if !OBC_VULKAN
 
 struct RtReflections::Private {};
 RtReflections::RtReflections() = default;
@@ -1214,6 +1214,6 @@ bool RtReflections::trace(QRhiCommandBuffer *cb, const RtFrame &fr, QString *err
     return true;
 }
 
-#endif // QT_CONFIG(vulkan)
+#endif // OBC_VULKAN
 
 } // namespace obc::render

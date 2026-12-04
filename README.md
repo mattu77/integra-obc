@@ -15,7 +15,7 @@
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-0067b8?style=for-the-badge"></a>
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS-555555?style=for-the-badge"></a>
   <br>
-  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · Arch Linux · AppImage · Windows installer · macOS disk image (Intel) · 64-bit · free software, GPL v3</sub>
+  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · Arch Linux · AppImage · Windows installer · macOS disk images (Apple silicon, Intel) · 64-bit · free software, GPL v3</sub>
 </p>
 
 ![OBC Editor with the simple_vs demo studio open](docs/images/obc-editor.png)
@@ -44,12 +44,12 @@ Integra OBC contains no licensing of any kind: no licence keys, dongles, activat
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| OBC Editor | ✅ | ✅ | ✅ (Intel) |
-| OBC Renderer | ✅ | ✅ | ✅ (Intel) |
-| OBC Database | ✅ | ✅ | ✅ (Intel) |
-| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | `.dmg` (macOS 15 or newer) |
+| OBC Editor | ✅ | ✅ | ✅ |
+| OBC Renderer | ✅ | ✅ | ✅ |
+| OBC Database | ✅ | ✅ | ✅ |
+| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | `.dmg`: Apple silicon (macOS 27.2 or newer), Intel (macOS 15 or newer) |
 
-All builds are 64-bit (x86-64). The renderer needs a Vulkan driver or OpenGL 3.3 (Metal on macOS).
+All builds are 64-bit (x86-64; arm64 on Apple silicon Macs). The renderer needs a Vulkan driver or OpenGL 3.3 (Metal on macOS).
 
 ## Install
 
@@ -66,10 +66,10 @@ The AppImage holds all four programs. Make it executable and run it for the edit
 name another program first for the rest, for example `./IntegraOBC-<version>-x86_64.AppImage obc-db serve` or
 `… obc-renderer`. It installs no menu entries and no service.
 
-On macOS, open the `.dmg` and drag **OBC Editor** to Applications. The app holds all programs: OBC Renderer, OBC
+On macOS, open the `.dmg` for your Mac (`arm64` for Apple silicon, `x86_64` for Intel) and drag **OBC Editor** to Applications. The app holds all programs: OBC Renderer, OBC
 Database (`/Applications/OBC Editor.app/Contents/MacOS/obc-db serve`) and its tray (`obc-db-tray`) are in
 `Contents/MacOS`. It is not notarised: the first start is blocked, allow it in System Settings → Privacy &
-Security → Open Anyway. Built for Intel Macs; not tested on Apple silicon.
+Security → Open Anyway.
 
 ## Build
 

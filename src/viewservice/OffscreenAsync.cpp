@@ -10,7 +10,7 @@
 #include <thread>
 #include <vector>
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanDeviceFunctions>
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
@@ -26,7 +26,7 @@ constexpr int Ring = 4;     // tokens (fence + 2 timestamp queries each); ≤ 2 
 constexpr int InFlight = 2; // QRhi's Vulkan frame slots (QVK_FRAMES_IN_FLIGHT)
 } // namespace
 
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 
 namespace {
 
@@ -384,7 +384,7 @@ void OffscreenAsync::shutdown()
     d->async = false;
 }
 
-#else // !QT_CONFIG(vulkan)
+#else // !OBC_VULKAN
 
 struct OffscreenAsync::D {};
 OffscreenAsync::OffscreenAsync() : d(std::make_unique<D>()) {}

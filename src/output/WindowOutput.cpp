@@ -8,7 +8,7 @@
 #include <QKeyEvent>
 #include <QPlatformSurfaceEvent>
 #include <QScreen>
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
 #include <QVulkanInstance>
 #endif
 #include <QWindow>
@@ -83,7 +83,7 @@ public:
         if (metal) {
             setSurfaceType(QSurface::MetalSurface);
         } else
-#if QT_CONFIG(vulkan)
+#if OBC_VULKAN
         if (vulkan) {
             setSurfaceType(QSurface::VulkanSurface);
             setVulkanInstance(vulkan);

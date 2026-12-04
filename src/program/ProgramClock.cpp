@@ -1,6 +1,7 @@
 #include "ProgramClock.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cerrno>
 #include <cmath>
 #include <ctime>
@@ -15,9 +16,17 @@ namespace obc::program {
 
 qint64 monotonicNs()
 {
+#ifdef __APPLE__
+    // The director clocks run on steady_clock (native::steadyNowNs()), which is
+    // CLOCK_UPTIME_RAW on macOS: it stops while the Mac sleeps, CLOCK_MONOTONIC does
+    // not. After a sleep the two differ by its length, and the program evaluated
+    // every director that far ahead (the picture stood still).
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#else
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return qint64(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+#endif
 }
 
 void sleepUntilNs(qint64 t)
