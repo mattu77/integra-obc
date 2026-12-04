@@ -297,7 +297,7 @@ bool GfxPass::convert(Channel &c, QRhiCommandBuffer *cb, QRhiTexture *frame, QSt
         c.srbFrame = frame;
     }
     QRhiResourceUpdateBatch *u = m_rhi->nextResourceUpdateBatch();
-    const float params[4] = {m_rhi->isYUpInFramebuffer() ? 1.0f : 0.0f, 0, 0, 0};
+    const float params[4] = {m_rhi->isYUpInFramebuffer() ? 1.0f : 0.0f, m_rhi->isYUpInNDC() != m_rhi->isYUpInFramebuffer() ? 1.0f : 0.0f, 0, 0};
     u->updateDynamicBuffer(m_ubuf, 0, sizeof params, params);
     cb->beginPass(c.rt, QColor(0, 0, 0, 0), {1.0f, 0}, u);
     cb->setGraphicsPipeline(c.pipeline);

@@ -5,6 +5,7 @@
 #include "native/testing/NativeBackend.h"
 #include "render/Camera.h"
 #include "render/RtDevice.h"
+#include "render/RhiMetal.h"
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
@@ -36,13 +37,15 @@ namespace obc::nativeview {
 
 namespace {
 
-enum class Api { Vulkan, OpenGL };
+enum class Api { Vulkan, OpenGL, Metal };
 
 Api chosenApi()
 {
     const QString env = qEnvironmentVariable("OBC_RHI").toLower();
     if (env == QLatin1String("gl") || env == QLatin1String("opengl"))
         return Api::OpenGL;
+    if (render::metalNative())
+        return Api::Metal;
 #if QT_CONFIG(vulkan)
     return Api::Vulkan;
 #else
@@ -192,6 +195,12 @@ bool RenderLoop::createRhi()
             return false;
     }
 #endif
+    if (m_api == Api::Metal) {
+        m_rhi.reset(render::createMetalRhi(QRhi::EnableTimestamps));
+        if (m_rhi)
+            m_backendName = QStringLiteral("Metal");
+        return bool(m_rhi);
+    }
     QRhiGles2InitParams params;
     QSurfaceFormat core = QSurfaceFormat::defaultFormat();
     core.setVersion(4, 1);
@@ -387,6 +396,9 @@ class SceneWindow : public QWindow
 public:
     SceneWindow(SceneView *view, Api api) : m_view(view)
     {
+        if (api == Api::Metal) {
+            setSurfaceType(QSurface::MetalSurface);
+        } else
 #if QT_CONFIG(vulkan)
         if (api == Api::Vulkan) {
             setSurfaceType(QSurface::VulkanSurface);
@@ -501,9 +513,11 @@ void SceneView::startLoop()
 #if QT_CONFIG(vulkan)
     if (api == Api::Vulkan && !sharedVulkanInstance())
         api = Api::OpenGL;
-    if (m_window)
-        api = m_window->surfaceType() == QSurface::VulkanSurface ? Api::Vulkan : Api::OpenGL;
 #endif
+    if (m_window)
+        api = m_window->surfaceType() == QSurface::VulkanSurface ? Api::Vulkan
+            : m_window->surfaceType() == QSurface::MetalSurface  ? Api::Metal
+                                                                 : Api::OpenGL;
     static QOffscreenSurface *fallback = nullptr; // GL needs one, created on the GUI thread
     if (api == Api::OpenGL && !fallback)
         fallback = QRhiGles2InitParams::newFallbackSurface();

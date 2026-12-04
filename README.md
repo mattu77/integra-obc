@@ -13,8 +13,9 @@
 <p align="center">
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Linux" src="https://img.shields.io/badge/Download-Linux-c94f1c?style=for-the-badge"></a>
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-0067b8?style=for-the-badge"></a>
+  <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS-555555?style=for-the-badge"></a>
   <br>
-  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · Arch Linux · AppImage · Windows installer · 64-bit · free software, GPL v3</sub>
+  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · Arch Linux · AppImage · Windows installer · macOS disk image (Intel) · 64-bit · free software, GPL v3</sub>
 </p>
 
 ![OBC Editor with the simple_vs demo studio open](docs/images/obc-editor.png)
@@ -43,12 +44,12 @@ Integra OBC contains no licensing of any kind: no licence keys, dongles, activat
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| OBC Editor | ✅ | ✅ | planned |
-| OBC Renderer | ✅ | ✅ | planned |
-| OBC Database | ✅ | ✅ | planned |
-| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | – |
+| OBC Editor | ✅ | ✅ | ✅ (Intel) |
+| OBC Renderer | ✅ | ✅ | ✅ (Intel) |
+| OBC Database | ✅ | ✅ | ✅ (Intel) |
+| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | `.dmg` (macOS 15 or newer) |
 
-All builds are 64-bit (x86-64). The renderer needs a Vulkan driver or OpenGL 3.3.
+All builds are 64-bit (x86-64). The renderer needs a Vulkan driver or OpenGL 3.3 (Metal on macOS).
 
 ## Install
 
@@ -64,6 +65,11 @@ The Ubuntu 24.04 package and the AppImage carry their own Qt and FFmpeg (24.04's
 The AppImage holds all four programs. Make it executable and run it for the editor;
 name another program first for the rest, for example `./IntegraOBC-<version>-x86_64.AppImage obc-db serve` or
 `… obc-renderer`. It installs no menu entries and no service.
+
+On macOS, open the `.dmg` and drag **OBC Editor** to Applications. The app holds all programs: OBC Renderer, OBC
+Database (`/Applications/OBC Editor.app/Contents/MacOS/obc-db serve`) and its tray (`obc-db-tray`) are in
+`Contents/MacOS`. It is not notarised: the first start is blocked, allow it in System Settings → Privacy &
+Security → Open Anyway. Built for Intel Macs; not tested on Apple silicon.
 
 ## Build
 
@@ -100,4 +106,4 @@ Mateusz Ryczko, <mateusz@integra.fun>
 
 GNU General Public License, version 3 (GPL-3.0-only); see [LICENSE](LICENSE).
 Copyright (C) 2026 INTEGRA Mateusz Ryczko. No warranty. Third-party components keep their own licences:
-Qt (LGPL-3.0), Qt Advanced Docking System (LGPL-2.1) and, in the Windows installer, FFmpeg (GPL-3.0-or-later).
+Qt (LGPL-3.0), Qt Advanced Docking System (LGPL-2.1) and, in the Windows installer and the macOS disk image, FFmpeg (GPL-3.0-or-later).

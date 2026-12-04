@@ -69,6 +69,19 @@ if(WIN32)
     enable_language(RC)
     target_sources(obc-editor PRIVATE ${PROJECT_SOURCE_DIR}/packaging/windows/obc-editor.rc)
 endif()
+if(APPLE)
+    # The application bundle (packaging/build-macos.sh renames it "OBC Editor.app").
+    set(OBC_EDITOR_ICNS ${PROJECT_SOURCE_DIR}/packaging/macos/obc-editor.icns)
+    target_sources(obc-editor PRIVATE ${OBC_EDITOR_ICNS})
+    set_source_files_properties(${OBC_EDITOR_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_target_properties(obc-editor PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "OBC Editor"
+        MACOSX_BUNDLE_GUI_IDENTIFIER fun.integra.obc-editor
+        MACOSX_BUNDLE_ICON_FILE obc-editor.icns
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+        MACOSX_BUNDLE_COPYRIGHT "INTEGRA Mateusz Ryczko, GPL-3.0-only")
+endif()
 
 set_target_properties(obc-editor PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"

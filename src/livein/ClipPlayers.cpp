@@ -1,5 +1,6 @@
 #include "ClipPlayers.h"
 
+#include "platform/XdgDirs.h"
 #include "render/LiveInputs.h"
 
 #include <QDateTime>
@@ -50,7 +51,9 @@ QString sanitize(QString s)
 
 QString defaultClipRoot()
 {
-    QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    QString base = obc::platform::xdgOverride("XDG_DATA_HOME");
+    if (base.isEmpty())
+        base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     if (base.isEmpty())
         base = QDir::homePath() + QStringLiteral("/.local/share");
     return base + QStringLiteral("/obc/clips");

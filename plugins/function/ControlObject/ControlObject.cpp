@@ -38,6 +38,8 @@
 #include <DataKit.h>
 
 #include <algorithm>
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -83,7 +85,7 @@ bool numbers(std::string_view s, std::vector<double> *out)
             continue;
         const size_t from = w[0] == '+' ? 1 : 0;
         double v = 0;
-        const auto r = std::from_chars(w.data() + from, w.data() + w.size(), v, std::chars_format::general);
+        const auto r = obc::from_chars(w.data() + from, w.data() + w.size(), v, std::chars_format::general);
         if (r.ec != std::errc() || r.ptr != w.data() + w.size())
             return false;
         out->push_back(v);

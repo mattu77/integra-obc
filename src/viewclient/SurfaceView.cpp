@@ -242,7 +242,8 @@ public:
 #if QT_CONFIG(vulkan)
         m_vulkan = window->surfaceType() == QSurface::VulkanSurface;
 #endif
-        if (!m_vulkan)
+        m_metal = window->surfaceType() == QSurface::MetalSurface;
+        if (!m_vulkan && !m_metal)
             m_fallback.reset(QRhiGles2InitParams::newFallbackSurface());
     }
     ~PresentLoop() override { stop(); }
@@ -298,6 +299,7 @@ private:
     std::shared_ptr<SurfaceView::State> m_state;
     bool m_vsync;
     bool m_vulkan = false;
+    bool m_metal = false;
     std::unique_ptr<QOffscreenSurface> m_fallback;
     std::unique_ptr<QRhi> m_rhi;
 #if QT_CONFIG(vulkan)
@@ -320,6 +322,13 @@ bool PresentLoop::createRhi()
         return bool(m_rhi);
     }
 #endif
+    if (m_metal) {
+#ifdef Q_OS_MACOS
+        QRhiMetalInitParams params;
+        m_rhi.reset(QRhi::create(QRhi::Metal, &params, QRhi::EnableTimestamps));
+#endif
+        return bool(m_rhi);
+    }
     QRhiGles2InitParams params;
     QSurfaceFormat core = QSurfaceFormat::defaultFormat();
     core.setVersion(4, 1);
@@ -845,6 +854,13 @@ class SurfaceWindow : public QWindow
 public:
     explicit SurfaceWindow(SurfaceView *view) : m_view(view)
     {
+#ifdef Q_OS_MACOS
+        // Metal, the native API (Qt has no Vulkan on macOS); OBC_RHI=gl keeps OpenGL.
+        const QString rhi = qEnvironmentVariable("OBC_RHI").toLower();
+        if (rhi != QLatin1String("gl") && rhi != QLatin1String("opengl")) {
+            setSurfaceType(QSurface::MetalSurface);
+        } else
+#endif
 #if QT_CONFIG(vulkan)
         if (QVulkanInstance *inst = editorVulkanInstance()) {
             setSurfaceType(QSurface::VulkanSurface);

@@ -7,6 +7,7 @@
 #include "Ltc.h"
 #include "PostPass.h"
 #include "RtDevice.h"
+#include "RhiMetal.h"
 #include "Shading.h"
 #include "Shadows.h"
 
@@ -978,7 +979,11 @@ std::unique_ptr<OffscreenRenderer> OffscreenRenderer::create(Backend backend, QS
             backend = Backend::OpenGL;
         else if (env == QLatin1String("vulkan") || env == QLatin1String("vk"))
             backend = Backend::Vulkan;
+        else if (env == QLatin1String("metal"))
+            backend = Backend::Metal;
     }
+    if (backend == Backend::Vulkan && metalNative())
+        backend = Backend::Metal; // macOS: Metal is the native API, Qt has no Vulkan there
     QStringList errors;
 #if QT_CONFIG(vulkan)
     if (backend == Backend::Auto || backend == Backend::Vulkan) {
@@ -998,6 +1003,13 @@ std::unique_ptr<OffscreenRenderer> OffscreenRenderer::create(Backend backend, QS
         }
     }
 #endif
+    if (metalNative() && (backend == Backend::Auto || backend == Backend::Metal)) {
+        r->d->rhi.reset(createMetalRhi(QRhi::EnableTimestamps));
+        if (r->d->rhi)
+            r->d->backend = QStringLiteral("Metal");
+        else
+            errors << QStringLiteral("Metal: no QRhi");
+    }
     if (!r->d->rhi && (backend == Backend::Auto || backend == Backend::OpenGL)) {
         // A core profile: the default (compatibility) context has no float render targets in QRhi.
         QSurfaceFormat core = QSurfaceFormat::defaultFormat();
@@ -1574,6 +1586,16 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // Shared camera / light uniforms.
     const Mat4d viewProj = scene.camera.viewProjection();
     const QMatrix4x4 corr = rhi->clipSpaceCorrMatrix();
+    // The post passes (SSAO, SSR, ray-traced reflections) map texture rows to
+    // clip space as uv · 2 − 1, which holds where NDC and the framebuffer agree
+    // on Y (Vulkan, OpenGL). Metal has Y up in NDC and row 0 at the top: there
+    // their projection also flips Y.
+    QMatrix4x4 postCorr = corr;
+    if (rhi->isYUpInNDC() != rhi->isYUpInFramebuffer()) {
+        QMatrix4x4 flip;
+        flip.scale(1, -1, 1);
+        postCorr = flip * corr;
+    }
     const Vec3d toViewer = scene.camera.cameraToWorld().mapVector({0, 0, 1}).normalized();
 
     struct Prepared {
@@ -2633,7 +2655,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         in.material = pp.material;
         in.depth = pp.depth;
         in.size = size;
-        in.projection = corr * scene.camera.projectionMatrix().toQMatrix();
+        in.projection = postCorr * scene.camera.projectionMatrix().toQMatrix();
         in.view = scene.camera.viewMatrix().toQMatrix();
         // What a ray-traced reflection shades its hits with (RtReflections.h).
         QList<QRhiTexture *> itemTextures;
@@ -2792,7 +2814,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         PostInputs in;
         in.colour = tg.colour;
         in.size = size;
-        in.projection = corr * scene.camera.projectionMatrix().toQMatrix();
+        in.projection = postCorr * scene.camera.projectionMatrix().toQMatrix();
         in.view = scene.camera.viewMatrix().toQMatrix();
         d->post.endFrame(rhi, cb, scene, in);
     }
@@ -2805,7 +2827,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             in.colour = tg.colour;
             in.normalDepth = prePass ? d->pre.normalDepth : nullptr; // depth of field
             in.size = size;
-            in.projection = corr * scene.camera.projectionMatrix().toQMatrix();
+            in.projection = postCorr * scene.camera.projectionMatrix().toQMatrix();
             in.view = scene.camera.viewMatrix().toQMatrix();
             QRhiTexture *result = tg.colour;
             if (!d->post.record(PostPass::Stage::AfterResolve, rhi, cb, scene, in, &result, error))

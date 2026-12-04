@@ -97,6 +97,8 @@ public:
     // The Vulkan instance windows must use (null with OpenGL).
     QVulkanInstance *vulkanInstance() const;
     bool isOpenGL() const;
+    // Metal (macOS): windows take a Metal surface.
+    bool isMetal() const;
 
     // Runs `f` on the render thread between two frames and waits for it (at
     // most `timeoutMs`; false when it did not run in time). Outputs use it to
@@ -159,6 +161,7 @@ private:
     std::unique_ptr<RenderThread> m_thread;
     std::shared_ptr<CaptureOutput> m_capture;
     QVulkanInstance *m_vulkan = nullptr;
+    bool m_metal = false; // set in start(): the render thread creates a Metal QRhi
     std::unique_ptr<QOffscreenSurface> m_fallbackSurface;
     MirrorCache m_cache;
 

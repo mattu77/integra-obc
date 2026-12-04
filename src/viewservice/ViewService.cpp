@@ -9,6 +9,7 @@
 #include "viewchannel/ViewSocket.h"
 #include "viewchannel/VkShare.h"
 #include "render/RtDevice.h"
+#include "render/RhiMetal.h"
 #include "videocodec/ViewStream.h"
 
 #include <QElapsedTimer>
@@ -45,6 +46,7 @@
 #else
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include "platform/PosixCompat.h"
 #endif
 
 Q_LOGGING_CATEGORY(lcViewService, "obc.viewservice")
@@ -341,7 +343,7 @@ private:
             admitTcp(new vc::ViewSocket(tcp, this));
 #else
         while (true) {
-            const int fd = ::accept4(m_tcpFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+            const int fd = obc::posix::accept4(m_tcpFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
             if (fd < 0)
                 return;
             vc::ViewSocket::tuneTcp(fd);
@@ -371,7 +373,7 @@ private:
             addConnection(new vc::ViewSocket(pipe, this), false, QString());
 #else
         while (true) {
-            const int fd = ::accept4(m_fd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+            const int fd = obc::posix::accept4(m_fd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
             if (fd < 0)
                 return;
             auto *sock = new vc::ViewSocket(fd, this);
@@ -843,7 +845,9 @@ private:
 
     std::shared_ptr<Shared> m_shared;
     QVulkanInstance *m_vulkan = nullptr;
+#if QT_CONFIG(vulkan)
     std::unique_ptr<QVulkanInstance> m_ownVulkan;
+#endif
     std::shared_ptr<void> m_rtDevice; // the device of ray-traced reflections (render/RtDevice.h); released after the QRhi
     std::unique_ptr<QRhi> m_rhi;
 #if QT_CONFIG(vulkan)
@@ -879,6 +883,10 @@ bool ViewService::RenderThread::createRhi()
         }
     }
 #endif
+    if (m_shared->settings.rhi.compare(QLatin1String("metal"), Qt::CaseInsensitive) == 0) {
+        m_rhi.reset(render::createMetalRhi(QRhi::EnableTimestamps));
+        return bool(m_rhi);
+    }
     if (!m_shared->settings.fallback)
         return false;
     QRhiGles2InitParams params;

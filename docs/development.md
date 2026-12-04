@@ -69,6 +69,20 @@ and sleeps on a high-resolution waitable timer, which Windows 10 has from versio
 The plugin fault guard works: a vectored exception handler quarantines a plugin that faults
 (`src/pluginhost/FaultGuard.*`).
 
+### macOS (Intel)
+
+Xcode's command line tools and, from MacPorts, `cmake ninja pkgconfig qt6-qtbase qt6-qtsvg qt6-qtshadertools
+qt6-sqlite-plugin ffmpeg8`:
+
+```sh
+cmake -B build -G Ninja -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt6;/opt/local/libexec/ffmpeg8"
+cmake --build build
+```
+
+The whole tree builds; plugins are `.dylib` bundles (`macos-x86_64`). The renderer and the editor's views use Metal
+(`OBC_RHI=gl` for OpenGL); there is no Vulkan. The view channel's shared memory is `shm_open`. Tests run with
+`QT_QPA_PLATFORM=offscreen` (Metal works there) and private `XDG_*` folders, which OBC follows on macOS as on Linux.
+
 ## Packages
 
 `packaging/build-linux.sh` builds the `.rpm` (Fedora 44) or `.deb` (Ubuntu 26.04) from a git tag in a container, and
@@ -77,7 +91,9 @@ the release tag with `makepkg -si`). All
 packages are 64-bit (x86-64). One package, `integra-obc`, holds OBC Editor, OBC Renderer, OBC Database and the
 plugins; the plugin SDK is `integra-obc-sdk`, separate and optional. On Windows, `packaging/windows/make-payload.sh`
 and `packaging/windows/obc.nsi` make `IntegraOBC-<version>-setup.exe`, which also creates the database and registers
-the service.
+the service. On macOS, `packaging/build-macos.sh` makes `integra-obc-<version>-macos-x86_64.dmg` with
+`OBC Editor.app` (all programs in `Contents/MacOS`, plugins in `Contents/Resources/plugins`, Qt and FFmpeg bundled,
+signed ad hoc).
 
 The menus get **OBC Editor** and **OBC Database** (and OBC Renderer, for on-air machines). OBC Database starts the
 tray; on a new machine it offers to create the database, and once the tray runs it opens the web interface.

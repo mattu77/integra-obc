@@ -3,6 +3,7 @@
 #include "render/LiveInputs.h"
 #include "render/DmabufImage.h"
 #include "render/RtDevice.h"
+#include "render/RhiMetal.h"
 
 #include "Realtime.h"
 
@@ -16,7 +17,9 @@
 #include <QMutexLocker>
 #include <QOffscreenSurface>
 #include <QThread>
+#if QT_CONFIG(vulkan)
 #include <QVulkanInstance>
+#endif
 #include <rhi/qrhi.h>
 
 #include <cmath>
@@ -228,6 +231,15 @@ bool ProgramChannel::RenderThread::createRhi()
         }
     }
 #endif
+    if (m_ch->m_metal) {
+        m_rhi.reset(render::createMetalRhi(QRhi::EnableTimestamps));
+        if (m_rhi) {
+            QMutexLocker lock(&m_ch->m_infoMutex);
+            m_ch->m_backendName = QStringLiteral("Metal");
+            m_ch->m_deviceName = QString::fromUtf8(m_rhi->driverInfo().deviceName);
+        }
+        return bool(m_rhi);
+    }
     if (!m_ch->m_fallbackSurface)
         return false;
     QRhiGles2InitParams params;
@@ -1060,7 +1072,11 @@ bool ProgramChannel::start(QString *error)
         }
     }
 #endif
-    if (!m_vulkan) {
+    if (render::metalNative()) {
+        const QString want = (m_settings.backend.isEmpty() ? qEnvironmentVariable("OBC_RHI") : m_settings.backend).toLower();
+        m_metal = want != QLatin1String("gl") && want != QLatin1String("opengl");
+    }
+    if (!m_vulkan && !m_metal) {
         m_fallbackSurface.reset(QRhiGles2InitParams::newFallbackSurface());
     }
     m_thread = std::make_unique<RenderThread>(this);
@@ -1094,7 +1110,9 @@ void ProgramChannel::stop()
         m_outputs.clear();
     }
     m_fallbackSurface.reset();
+#if QT_CONFIG(vulkan)
     delete m_vulkan;
+#endif
     m_vulkan = nullptr;
 }
 
@@ -1181,7 +1199,12 @@ QVulkanInstance *ProgramChannel::vulkanInstance() const
 
 bool ProgramChannel::isOpenGL() const
 {
-    return !m_vulkan;
+    return !m_vulkan && !m_metal;
+}
+
+bool ProgramChannel::isMetal() const
+{
+    return m_metal;
 }
 
 void ProgramChannel::post(std::function<void()> f)

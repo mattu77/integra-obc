@@ -13,6 +13,7 @@
 #include "native/Thumbnails.h"
 #include "native/V4Scene.h"
 #include "native/ViewFeed.h"
+#include "platform/XdgDirs.h"
 
 #include "codec/AssetData.h"
 #include "codec/AssetPackage.h"
@@ -88,7 +89,8 @@ struct Fixture {
 
 void setDefaultEngine(const char *engine)
 {
-    QSettings(QStringLiteral("Integra"), QStringLiteral("OBC Editor"))
+    // Where the engine reads it (the private XDG_CONFIG_HOME also on macOS / Windows).
+    QSettings(obc::platform::userSettingsFormat(), QSettings::UserScope, QStringLiteral("Integra"), QStringLiteral("OBC Editor"))
         .setValue(QStringLiteral("native/config/SCENE_DEFAULTS/RENDERENGINE_VERSION"), QLatin1String(engine));
 }
 

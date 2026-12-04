@@ -153,19 +153,7 @@ private:
     // The colour curve "t r g b t r g b …" (the default: white at both keys).
     static OBCColor colorAt(std::string_view curve, double t)
     {
-        std::vector<double> v;
-        std::string s(curve);
-        const char *q = s.c_str();
-        while (*q) {
-            char *end = nullptr;
-            const double x = std::strtod(q, &end);
-            if (end == q) {
-                ++q;
-                continue;
-            }
-            v.push_back(x);
-            q = end;
-        }
+        const std::vector<double> v = cfx::numbers(curve);
         const size_t keys = v.size() / 4;
         if (keys == 0)
             return OBCColor{1, 1, 1, 1};

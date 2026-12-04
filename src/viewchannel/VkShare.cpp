@@ -2,9 +2,11 @@
 
 #include "ViewProtocol.h"
 
+#include <rhi/qrhi.h>
+#if QT_CONFIG(vulkan)
 #include <QVulkanDeviceFunctions>
 #include <QVulkanFunctions>
-#include <rhi/qrhi.h>
+#endif
 
 #include <cerrno>
 #include <cstring>
@@ -18,7 +20,13 @@
 #endif
 #else
 #include <sys/mman.h>
+#ifdef __linux__
 #include <sys/sysmacros.h>
+#else
+#include <QRandomGenerator>
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
 #endif
 
 namespace obc::viewchannel {
@@ -40,14 +48,34 @@ int createMemfd(const char *name, quint64 size, void **map)
     }
     return int(quintptr(h));
 #else
+#ifdef __linux__
     const int fd = ::memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING);
+#else
+    // No memfd (macOS): a POSIX shared memory object, unlinked at once so only
+    // the descriptor (and its copies passed over the socket) keeps it.
+    Q_UNUSED(name)
+    int fd = -1;
+    for (int attempt = 0; attempt < 8 && fd < 0; ++attempt) {
+        const QByteArray shmName = "/obc-" + QByteArray::number(::getpid(), 36) + '-'
+                                   + QByteArray::number(QRandomGenerator::global()->generate64(), 36).left(16);
+        fd = ::shm_open(shmName.constData(), O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0)
+            ::shm_unlink(shmName.constData());
+        else if (errno != EEXIST)
+            break;
+    }
+    if (fd >= 0)
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
     if (fd < 0)
         return -1;
     if (::ftruncate(fd, off_t(size)) != 0) {
         ::close(fd);
         return -1;
     }
+#ifdef __linux__
     ::fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
+#endif
     if (map) {
         void *p = ::mmap(nullptr, size_t(size), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (p == MAP_FAILED) {

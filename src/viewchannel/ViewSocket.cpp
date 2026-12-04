@@ -15,12 +15,19 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#ifdef __linux__
 #include <linux/sockios.h>
+#endif
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#ifdef __APPLE__
+#include <sys/ucred.h>
+#endif
 #include <unistd.h>
+
+#include "platform/PosixCompat.h"
 
 Q_LOGGING_CATEGORY(lcViewSocket, "obc.viewchannel")
 
@@ -86,7 +93,7 @@ ViewSocket *ViewSocket::connectTo(const QString &path, QString *error, QObject *
     sockaddr_un addr;
     if (!fillAddress(path, &addr, error))
         return nullptr;
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    const int fd = obc::posix::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         if (error)
             *error = QString::fromLocal8Bit(std::strerror(errno));
@@ -112,7 +119,7 @@ int ViewSocket::listenAt(const QString &path, QString *error)
     sockaddr_un addr;
     if (!fillAddress(path, &addr, error))
         return -1;
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    const int fd = obc::posix::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         if (error)
             *error = QString::fromLocal8Bit(std::strerror(errno));
@@ -120,7 +127,7 @@ int ViewSocket::listenAt(const QString &path, QString *error)
     }
     // A live listener keeps its socket (another renderer); a stale one of a crashed run is replaced.
     if (QFileInfo::exists(path)) {
-        const int probe = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        const int probe = obc::posix::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
         const bool live = probe >= 0 && ::connect(probe, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0;
         if (probe >= 0)
             ::close(probe);
@@ -153,7 +160,11 @@ void ViewSocket::tuneTcp(int fd)
     ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
     // SL§5.3: a vanished remote peer is noticed within ~10 s.
     const int idle = 5, interval = 1, count = 5;
+#ifdef TCP_KEEPIDLE
     ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+#else
+    ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof idle); // macOS
+#endif
     ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof interval);
     ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count);
     // Room for a few encoded frames, small enough that congestion shows in the queue (SV§9).
@@ -178,7 +189,7 @@ ViewSocket *ViewSocket::connectTcp(const QString &host, quint16 port, int timeou
     QString why;
     int fd = -1;
     for (addrinfo *a = res; a; a = a->ai_next) {
-        fd = ::socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
+        fd = obc::posix::socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
         if (fd < 0)
             continue;
         int rc = ::connect(fd, a->ai_addr, a->ai_addrlen);
@@ -230,7 +241,7 @@ int ViewSocket::listenTcp(const QString &address, quint16 port, QString *error)
             *error = QStringLiteral("not an address: %1").arg(address);
         return -1;
     }
-    const int fd = ::socket(ss.ss_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    const int fd = obc::posix::socket(ss.ss_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) {
         if (error)
             *error = QString::fromLocal8Bit(std::strerror(errno));
@@ -308,13 +319,20 @@ quint64 ViewSocket::bytesQueued() const
 quint64 ViewSocket::kernelQueued() const
 {
     int n = 0;
+#ifdef SIOCOUTQ
     if (::ioctl(m_fd, SIOCOUTQ, &n) != 0 || n < 0)
         return 0;
+#elif defined(SO_NWRITE)
+    socklen_t len = sizeof(n);
+    if (::getsockopt(m_fd, SOL_SOCKET, SO_NWRITE, &n, &len) != 0 || n < 0)
+        return 0;
+#endif
     return quint64(n);
 }
 
 bool ViewSocket::peerCredentials(qint64 *pid, quint32 *uid) const
 {
+#ifdef SO_PEERCRED
     ucred cred{};
     socklen_t len = sizeof(cred);
     if (::getsockopt(m_fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0)
@@ -324,6 +342,26 @@ bool ViewSocket::peerCredentials(qint64 *pid, quint32 *uid) const
     if (uid)
         *uid = cred.uid;
     return true;
+#elif defined(LOCAL_PEERCRED)
+    xucred cred{};
+    socklen_t len = sizeof(cred);
+    if (::getsockopt(m_fd, SOL_LOCAL, LOCAL_PEERCRED, &cred, &len) != 0 || cred.cr_version != XUCRED_VERSION)
+        return false;
+    pid_t peer = 0;
+    socklen_t plen = sizeof(peer);
+    if (pid) {
+        if (::getsockopt(m_fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &plen) != 0)
+            return false;
+        *pid = peer;
+    }
+    if (uid)
+        *uid = cred.cr_uid;
+    return true;
+#else
+    Q_UNUSED(pid);
+    Q_UNUSED(uid);
+    return false;
+#endif
 }
 
 bool ViewSocket::send(Type type, quint32 surface, const QByteArray &payload, const QList<int> &fds)
@@ -463,8 +501,12 @@ void ViewSocket::onReadable()
             if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
                 const int count = int((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
                 const int *fds = reinterpret_cast<const int *>(CMSG_DATA(c));
-                for (int i = 0; i < count; ++i)
+                for (int i = 0; i < count; ++i) {
+#ifndef __linux__
+                    ::fcntl(fds[i], F_SETFD, FD_CLOEXEC); // no MSG_CMSG_CLOEXEC
+#endif
                     m_inFds << fds[i];
+                }
             }
         if (msg.msg_flags & MSG_CTRUNC) {
             close(QStringLiteral("too many descriptors in one read"));

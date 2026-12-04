@@ -7,6 +7,7 @@
 
 #include "engine/CommandBackend.h"
 #include "gh/GhAsset.h"
+#include "platform/XdgDirs.h"
 
 #include <QDir>
 #include <QHash>
@@ -83,7 +84,7 @@ const QHash<QString, QString> &configDefaults()
 
 QString configValue(const QString &key)
 {
-    QSettings s(QStringLiteral("Integra"), QStringLiteral("OBC Editor"));
+    QSettings s(obc::platform::userSettingsFormat(), QSettings::UserScope, QStringLiteral("Integra"), QStringLiteral("OBC Editor"));
     return s.value(QStringLiteral("native/config/") + QString(key).replace(u'*', u'/'), configDefaults().value(key)).toString();
 }
 
@@ -188,7 +189,7 @@ Reply Commands::mainGroup(ParsedCommand &c)
         if (v == QLatin1String("SET")) {
             if (!CommandBackend::isConfigurationWriteAllowed(key))
                 return fail(why::notAvailable());
-            QSettings s(QStringLiteral("Integra"), QStringLiteral("OBC Editor"));
+            QSettings s(obc::platform::userSettingsFormat(), QSettings::UserScope, QStringLiteral("Integra"), QStringLiteral("OBC Editor"));
             s.setValue(QStringLiteral("native/config/") + QString(key).replace(u'*', u'/'), fmt::engineString(c.raw));
             return ok();
         }

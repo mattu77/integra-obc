@@ -88,6 +88,9 @@ function(obc_add_plugin target)
         LIBRARY_OUTPUT_DIRECTORY "${bundle}/bin/${tag}"
         RUNTIME_OUTPUT_DIRECTORY "${bundle}/bin/${tag}"
         AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    if(APPLE) # a MODULE is .so by default on macOS; the manifest names .dylib
+        set_target_properties(${target} PROPERTIES SUFFIX ".dylib")
+    endif()
     if(MSVC)
         target_compile_options(${target} PRIVATE /fp:precise)
     else()
@@ -106,8 +109,8 @@ function(obc_add_plugin target)
             endif()
         endif()
     elseif(APPLE)
-        target_link_options(${target} PRIVATE "-Wl,-exported_symbols_list,${_OBC_PLUGIN_CMAKE_DIR}/obc_plugin_exports.txt"
-                            -Wl,-undefined,error)
+        # Undefined symbols are an error by default (ld64 deprecates -undefined error).
+        target_link_options(${target} PRIVATE "-Wl,-exported_symbols_list,${_OBC_PLUGIN_CMAKE_DIR}/obc_plugin_exports.txt")
     elseif(WIN32 AND NOT MSVC)
         if(NOT OBC_PLUGIN_ALLOW_UNDEFINED)
             target_link_options(${target} PRIVATE -Wl,--no-undefined)
@@ -194,7 +197,8 @@ function(obc_add_plugin target)
     # every backend of the renderer (SKB§4.4); without qsb the host bakes them at load.
     if(P_STAGES OR P_SHADERS)
         if(NOT OBC_QSB)
-            find_program(OBC_QSB qsb HINTS "${Qt6_DIR}/../../../bin" "${Qt6_DIR}/../../../libexec" /usr/lib64/qt6/bin /usr/lib/qt6/bin)
+            find_program(OBC_QSB qsb HINTS "${Qt6_DIR}/../../../bin" "${Qt6_DIR}/../../../libexec" /usr/lib64/qt6/bin /usr/lib/qt6/bin
+                         /opt/local/libexec/qt6/bin) # MacPorts
         endif()
     endif()
     if(P_STAGES AND OBC_QSB AND OBC_STAGE_TEMPLATE)

@@ -4,6 +4,8 @@
 #pragma once
 
 #include <algorithm>
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <string>
 #include <string_view>
@@ -43,7 +45,7 @@ inline bool strictNumber(std::string_view s, double *out)
     if (k != s.size())
         return false;
     const size_t from = s[0] == '+' ? 1 : 0; // validated above; from_chars is locale-free
-    return std::from_chars(s.data() + from, s.data() + s.size(), *out, std::chars_format::general).ec == std::errc();
+    return obc::from_chars(s.data() + from, s.data() + s.size(), *out, std::chars_format::general).ec == std::errc();
 }
 
 // format 0 Number (condition 0 <, 1 >, 2 <=, 3 >=, 4 =), 1 Text (exact equality, the condition

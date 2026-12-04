@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <array>
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <cmath>
 #include <map>
@@ -169,7 +171,7 @@ private:
                 s.remove_prefix(end);
                 if (n >= 2 && n <= 5) {
                     uint32_t x = 0;
-                    if (std::from_chars(tok.data(), tok.data() + tok.size(), x, 16).ec != std::errc())
+                    if (obc::from_chars(tok.data(), tok.data() + tok.size(), x, 16).ec != std::errc())
                         break;
                     v[n] = double(x);
                 } else if (!parseNumber(tok, &v[n])) {

@@ -123,6 +123,8 @@ private:
 
 // A piecewise-linear curve "t v t v …" in 0 … 1 (CFxPlusPlus curves, PB4C§9); `fallback` for an
 // empty / unparsable string.
+// The numbers of a space-separated list (C locale); text between them is skipped.
+std::vector<double> numbers(std::string_view text);
 double curveValue(std::string_view curve, double t, double fallback);
 
 // The PathFinder path (specs/plugins/b4e.md PB4E§11, resolves PB4C-Q7): the shape's path points,

@@ -17,6 +17,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include "platform/PosixCompat.h"
 #endif
 
 namespace obc {
@@ -148,7 +149,7 @@ void EngineSelection::probe(int timeoutMs)
     }
     int fd = -1;
     for (addrinfo *a = res; a && fd < 0; a = a->ai_next) {
-        const int s = ::socket(a->ai_family, a->ai_socktype | SOCK_NONBLOCK, a->ai_protocol);
+        const int s = obc::posix::socket(a->ai_family, a->ai_socktype | SOCK_NONBLOCK, a->ai_protocol);
         if (s < 0)
             continue;
         if (::connect(s, a->ai_addr, a->ai_addrlen) == 0) {

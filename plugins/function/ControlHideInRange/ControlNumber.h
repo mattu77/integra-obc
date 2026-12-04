@@ -3,6 +3,8 @@
 // inf / nan (SignContainer). The whole string must be the number ("4abc", "1 2", "3,5" are none).
 #pragma once
 
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <limits>
 #include <string>
@@ -67,7 +69,7 @@ inline bool decimal(std::string_view s, double *v)
     if (k != s.size())
         return false;
     double x = 0;
-    const auto r = std::from_chars(s.data() + from, s.data() + s.size(), x, std::chars_format::general);
+    const auto r = obc::from_chars(s.data() + from, s.data() + s.size(), x, std::chars_format::general);
     if (r.ec != std::errc() && r.ec != std::errc::result_out_of_range)
         return false;
     *v = negative ? -x : x;
@@ -110,7 +112,7 @@ inline bool cNumber(std::string_view s, double *v)
     if (k != s.size())
         return false;
     double x = 0;
-    const auto r = std::from_chars(s.data() + from, s.data() + s.size(), x, std::chars_format::hex);
+    const auto r = obc::from_chars(s.data() + from, s.data() + s.size(), x, std::chars_format::hex);
     if (r.ec != std::errc() && r.ec != std::errc::result_out_of_range)
         return false;
     *v = negative ? -x : x;

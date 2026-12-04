@@ -1,6 +1,8 @@
 #include "DataKit.h"
 
 #include <algorithm>
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <cctype>
 #include <cmath>
@@ -41,7 +43,7 @@ bool nextNumber(std::string_view &s, double *out)
     if (i < s.size() && s[i] == '+')
         ++i;
     double v = 0;
-    const auto r = std::from_chars(s.data() + i, s.data() + s.size(), v, std::chars_format::general);
+    const auto r = obc::from_chars(s.data() + i, s.data() + s.size(), v, std::chars_format::general);
     if (r.ec != std::errc())
         return false;
     *out = v;
@@ -656,7 +658,7 @@ bool scanNumber(std::string_view &s, double *out)
         v = std::nan("");
         end = i + 3;
     } else if (i + 1 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
-        const auto r = std::from_chars(s.data() + i + 2, s.data() + s.size(), v, std::chars_format::hex);
+        const auto r = obc::from_chars(s.data() + i + 2, s.data() + s.size(), v, std::chars_format::hex);
         if (r.ec == std::errc() && s.substr(i + 2, 1).find_first_of("+-") == std::string_view::npos)
             end = size_t(r.ptr - s.data());
         else { // "0x" without hex digits: strtod reads the 0
@@ -666,7 +668,7 @@ bool scanNumber(std::string_view &s, double *out)
     } else {
         if (i < s.size() && (s[i] == '+' || s[i] == '-'))
             return false;
-        const auto r = std::from_chars(s.data() + i, s.data() + s.size(), v, std::chars_format::general);
+        const auto r = obc::from_chars(s.data() + i, s.data() + s.size(), v, std::chars_format::general);
         if (r.ec != std::errc() && r.ec != std::errc::result_out_of_range)
             return false;
         end = size_t(r.ptr - s.data());

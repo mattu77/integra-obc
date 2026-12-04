@@ -343,7 +343,12 @@ int main(int argc, char **argv)
 
     // On Windows the offscreen platform has neither OpenGL nor Vulkan, and a session
     // always has a display: --headless = the normal platform, no outputs.
-#ifndef Q_OS_WIN
+#if defined(Q_OS_MACOS)
+    // macOS has no DISPLAY: the window server is always there for a logged-in user.
+    if (!listMonitors && headless) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+#elif !defined(Q_OS_WIN)
     // OO§6.3: headless with --headless or without a display.
     if (!listMonitors && (headless || (qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("DISPLAY")))) {
         headless = true;

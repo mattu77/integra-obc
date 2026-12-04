@@ -72,7 +72,7 @@ if(TARGET obc-display-helper)
     # Run as root through pkexec: libexec (a root-owned /usr/libexec or /usr/local/libexec in a system install).
     install(TARGETS obc-display-helper RUNTIME DESTINATION libexec COMPONENT obc-renderer)
 endif()
-install(TARGETS obc-editor RUNTIME DESTINATION bin COMPONENT obc-editor)
+install(TARGETS obc-editor RUNTIME DESTINATION bin BUNDLE DESTINATION . COMPONENT obc-editor)
 install(TARGETS obc-db RUNTIME DESTINATION bin COMPONENT obc-db)
 # OBC Database tray (specs/db/tray.md): binary, desktop entry, icon. The
 # autostart entry is written by the tray's "Start at login" only (T§4).

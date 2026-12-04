@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <array>
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <cmath>
 #include <string>
@@ -79,7 +81,7 @@ inline bool parseNumber(std::string_view s, double *out)
     const char *begin = s.data() + a, *end = s.data() + b;
     if (*begin == '+')
         ++begin;
-    const auto r = std::from_chars(begin, end, *out);
+    const auto r = obc::from_chars(begin, end, *out);
     return r.ec == std::errc() && r.ptr == end;
 }
 // All blank-separated numbers of a text; empty when any token is not a number.

@@ -1228,7 +1228,9 @@ void RendererApp::startViews()
         vs.streamEncoder = m_config.value(QStringLiteral("view.streamEncoder"));
     }
     vs.vulkan = m_channel ? m_channel->vulkanInstance() : nullptr;
-    if (!vs.vulkan) {
+    if (!vs.vulkan && m_channel && m_channel->isMetal()) {
+        vs.rhi = QStringLiteral("metal");
+    } else if (!vs.vulkan) {
         runOnMain([this] { m_viewFallback.reset(QRhiGles2InitParams::newFallbackSurface()); });
         vs.fallback = m_viewFallback.get();
         vs.rhi = QStringLiteral("gl");

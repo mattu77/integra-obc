@@ -1371,8 +1371,9 @@ public:
         int offset = 0;
         bool dst = false;
         QTimeZone tz = z.isEmpty() ? QTimeZone::systemTimeZone() : QTimeZone(z.toUtf8());
-#ifdef Q_OS_WIN
-        // The Windows zones have no abbreviations ("GMT-07:00"): a POSIX rule keeps its own names.
+#if defined(Q_OS_WIN) || defined(Q_OS_DARWIN)
+        // The Windows zones have no abbreviations ("GMT-07:00"), nor macOS's for a POSIX id such
+        // as PST8PDT ("GMT-7"): a POSIX rule keeps its own names.
         const bool usePosix = !z.isEmpty() && parsePosixZone(z).valid;
 #else
         const bool usePosix = false;

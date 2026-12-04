@@ -144,9 +144,9 @@ private:
 class OffscreenRenderer
 {
 public:
-    enum class Backend { Auto, Vulkan, OpenGL };
+    enum class Backend { Auto, Vulkan, OpenGL, Metal };
 
-    // Needs a QGuiApplication. Auto: OBC_RHI if set, else Vulkan, then OpenGL.
+    // Needs a QGuiApplication. Auto: OBC_RHI if set, else Vulkan (Metal on macOS), then OpenGL.
     // `glSurface` hands out the OpenGL fallback surface of a format (made on
     // the GUI thread, kept by the caller) for a renderer created on another
     // thread; without it (or when it answers null) one is made here.

@@ -24,10 +24,12 @@
 
 #include <future>
 
-#ifdef Q_OS_LINUX
+#ifdef Q_OS_UNIX
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+
+#include "platform/PosixCompat.h"
 #elif defined(Q_OS_WIN)
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -46,11 +48,15 @@ const QByteArray kNameServiceKey = QByteArrayLiteral("NameService");
 void setKeepAlive(QTcpSocket *s)
 {
     s->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
-#ifdef Q_OS_LINUX
+#ifdef Q_OS_UNIX
     // P§5.4: 30 s idle, 10 s interval, 3 probes.
     const int fd = int(s->socketDescriptor());
     int idle = 30, intvl = 10, cnt = 3;
+#ifdef TCP_KEEPIDLE
     ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+#else
+    ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof idle); // macOS
+#endif
     ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
     ::setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
 #elif defined(Q_OS_WIN)
@@ -380,6 +386,9 @@ DbServer::~DbServer()
 
 bool DbServer::start(QString *error)
 {
+#ifdef Q_OS_UNIX
+    obc::posix::raiseDescriptorLimit(); // one socket per client (macOS starts with 256 descriptors)
+#endif
     QList<QHostAddress> addrs;
     for (const QString &l : m_config.listen) {
         if (l == QLatin1String("localhost")) {

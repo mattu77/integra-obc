@@ -13,6 +13,8 @@
 #include <DataKit.h>
 
 #include <algorithm>
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -88,7 +90,7 @@ double atofPrefix(std::string_view s)
     if (k >= s.size() || !((s[k] >= '0' && s[k] <= '9') || s[k] == '.'))
         return 0;
     double v = 0;
-    if (std::from_chars(s.data() + k, s.data() + s.size(), v, std::chars_format::fixed).ec != std::errc())
+    if (obc::from_chars(s.data() + k, s.data() + s.size(), v, std::chars_format::fixed).ec != std::errc())
         return 0;
     return negative ? -v : v;
 }

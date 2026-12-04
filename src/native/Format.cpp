@@ -2,6 +2,8 @@
 
 #include "codec/AssetId.h"
 
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -100,7 +102,7 @@ std::optional<double> number(const QString &token)
     if (*s == '+')
         ++s;
     double v = 0;
-    const auto res = std::from_chars(s, end, v);
+    const auto res = obc::from_chars(s, end, v);
     if (res.ec != std::errc() || res.ptr == s)
         return std::nullopt;
     return v;

@@ -24,7 +24,7 @@ write_basic_package_version_file("${OBC_SDK_INTREE}/OBCPluginSDKConfigVersion.cm
 # Installed package (component sdk).
 set(OBC_SDK_CMAKE_DEST lib/cmake/OBCPluginSDK)
 configure_file(cmake/OBCPluginSDKConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/install/OBCPluginSDKConfig.cmake" @ONLY)
-install(FILES include/obc/plugin.h include/obc/plugin_gpu.h include/obc/plugin.hpp include/obc/math.hpp
+install(FILES include/obc/plugin.h include/obc/plugin_gpu.h include/obc/plugin.hpp include/obc/math.hpp include/obc/charconv.hpp
         DESTINATION include/obc COMPONENT sdk)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/install/OBCPluginSDKConfig.cmake" "${OBC_SDK_INTREE}/OBCPluginSDKConfigVersion.cmake"
               cmake/OBCPlugin.cmake cmake/OBCComposeStage.cmake cmake/obc_plugin.map cmake/obc_plugin_exports.txt

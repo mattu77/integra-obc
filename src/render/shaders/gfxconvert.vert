@@ -1,7 +1,7 @@
 #version 440
 // A GFX channel's frame → its picture (gfx-channels.md GFX§8.2.5): a full-screen triangle; vRow is
-// the target position as memory fractions (row 0 first on every backend, without the clip-space
-// correction), so the picture is stored top row first like an uploaded image.
+// the target position as memory fractions (row 0 first where NDC and the framebuffer agree on y,
+// without the clip-space correction), so the picture is stored top row first like an uploaded image.
 layout(location = 0) out vec2 vRow;
 void main()
 {

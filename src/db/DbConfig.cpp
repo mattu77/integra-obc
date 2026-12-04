@@ -1,6 +1,7 @@
 #include "DbConfig.h"
 
 #include "DbPlatform.h"
+#include "platform/XdgDirs.h"
 
 #include <QDir>
 #include <QSettings>
@@ -47,6 +48,8 @@ QString DbConfig::defaultDataDir()
     const QString programData = qEnvironmentVariable("ProgramData", QStringLiteral("C:/ProgramData"));
     return QDir::fromNativeSeparators(programData) + QStringLiteral("/OBC/db");
 #else
+    if (const QString xdg = obc::platform::xdgOverride("XDG_DATA_HOME"); !xdg.isEmpty())
+        return xdg + QStringLiteral("/obc-db"); // macOS: as on Linux when set
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/obc-db");
 #endif
 }

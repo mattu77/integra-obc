@@ -13,6 +13,10 @@
 #include <QTimer>
 #include <QUdpSocket>
 
+#ifdef Q_OS_UNIX
+#include "platform/PosixCompat.h"
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -533,6 +537,9 @@ CommandServer::~CommandServer()
 bool CommandServer::start(const ServerConfig &config, CommandExecutor *executor, QString *error)
 {
     stop();
+#ifdef Q_OS_UNIX
+    obc::posix::raiseDescriptorLimit(); // communication.maxConnections sockets (macOS starts with 256)
+#endif
     m_config = config;
     m_executor = executor;
     m_shared = std::make_shared<ServerShared>();

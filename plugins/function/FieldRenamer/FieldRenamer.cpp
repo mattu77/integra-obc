@@ -12,6 +12,8 @@
 
 #include <DataKit.h>
 
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <string>
 #include <vector>
@@ -31,7 +33,7 @@ constexpr const char *FieldClasses[] = {"ControlText",       "ControlParameter",
 bool integer(std::string_view s, long long *v)
 {
     const size_t from = !s.empty() && s[0] == '+' ? 1 : 0;
-    return std::from_chars(s.data() + from, s.data() + s.size(), *v).ec == std::errc();
+    return obc::from_chars(s.data() + from, s.data() + s.size(), *v).ec == std::errc();
 }
 
 class FieldRenamer

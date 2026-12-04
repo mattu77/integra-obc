@@ -1,6 +1,8 @@
 #include "LayoutKit.h"
 
 #include <cctype>
+#include <obc/charconv.hpp>
+
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -71,7 +73,7 @@ bool toDouble(std::string_view s, double *out)
     if (s.empty())
         return false;
     double v = 0;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), v, std::chars_format::general);
+    const auto r = obc::from_chars(s.data(), s.data() + s.size(), v, std::chars_format::general);
     if (r.ec != std::errc() || r.ptr != s.data() + s.size())
         return false;
     *out = v;

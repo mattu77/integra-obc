@@ -4,6 +4,7 @@
 #include "DbControl.h"
 #include "DbPlatform.h"
 #include "DbService.h"
+#include "platform/XdgDirs.h"
 
 #include <QAction>
 #include <QApplication>
@@ -47,16 +48,12 @@ namespace obc::db::tray {
 
 namespace {
 
-// QStandardPaths honours XDG_* on Unix only; the tests redirect them everywhere.
+// QStandardPaths honours XDG_* on Linux only; the tests redirect them everywhere.
 QString writableDir(const char *xdg, QStandardPaths::StandardLocation location)
 {
-#ifdef Q_OS_WIN
-    const QString env = qEnvironmentVariable(xdg);
+    const QString env = obc::platform::xdgOverride(xdg);
     if (!env.isEmpty())
         return env;
-#else
-    Q_UNUSED(xdg)
-#endif
     return QStandardPaths::writableLocation(location);
 }
 

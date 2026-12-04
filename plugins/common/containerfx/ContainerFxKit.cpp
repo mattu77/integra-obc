@@ -2,6 +2,7 @@
 
 #include "TextFxKit.h"
 
+#include <obc/charconv.hpp>
 #include <obc/plugin.hpp>
 
 #include <algorithm>
@@ -202,21 +203,30 @@ void ChildFxTable::adjustColor(OBCNode owner, OBCColor &color) const
         color = f->color;
 }
 
-double curveValue(std::string_view curve, double t, double fallback)
+std::vector<double> numbers(std::string_view text)
 {
+    // Not strtod: it reads the process locale's decimal point (a comma in pl_PL).
     std::vector<double> v;
-    std::string s(curve);
-    const char *p = s.c_str();
-    while (*p) {
-        char *end = nullptr;
-        const double x = std::strtod(p, &end);
-        if (end == p) {
+    const char *p = text.data(), *end = p + text.size();
+    while (p < end) {
+        if (*p == '+')
+            ++p;
+        double x = 0;
+        const std::from_chars_result r = obc::from_chars(p, end, x);
+        if (r.ptr == p) {
             ++p;
             continue;
         }
-        v.push_back(x);
-        p = end;
+        if (r.ec == std::errc())
+            v.push_back(x);
+        p = r.ptr;
     }
+    return v;
+}
+
+double curveValue(std::string_view curve, double t, double fallback)
+{
+    const std::vector<double> v = numbers(curve);
     if (v.size() < 2)
         return fallback;
     const size_t keys = v.size() / 2;

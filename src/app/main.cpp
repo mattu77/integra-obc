@@ -6,6 +6,7 @@
 #include "MainWindow.h"
 #include "Theme.h"
 #include "dialogs/AssetServerDialogs.h"
+#include "platform/XdgDirs.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -57,14 +58,9 @@ int main(int argc, char **argv)
     // Set this early: the engine selection reads the settings before the QApplication exists.
     QCoreApplication::setOrganizationName(QStringLiteral("Integra"));
     QCoreApplication::setApplicationName(QStringLiteral("OBC Editor"));
-#ifdef Q_OS_WIN
     // QSettings() below, not (organization, application): that form ignores the default format.
-    // A private settings folder, as XDG_CONFIG_HOME gives on Linux: the registry is shared by all runs.
-    if (const QString dir = qEnvironmentVariable("XDG_CONFIG_HOME"); !dir.isEmpty()) {
-        QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
-    }
-#endif
+    // A private settings folder, as XDG_CONFIG_HOME gives on Linux (Windows, macOS).
+    obc::platform::settingsFollowXdg();
 
     // SL§3.2 step 1: before the QApplication, probe the engine with a plain
     // socket (MAIN VERSION, MAIN*OBC_CAPABILITIES GET). The result decides the

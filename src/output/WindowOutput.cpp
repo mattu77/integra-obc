@@ -8,7 +8,9 @@
 #include <QKeyEvent>
 #include <QPlatformSurfaceEvent>
 #include <QScreen>
+#if QT_CONFIG(vulkan)
 #include <QVulkanInstance>
+#endif
 #include <QWindow>
 #include <rhi/qrhi.h>
 
@@ -76,8 +78,11 @@ QString describeScreens()
 class ProgramWindow : public QWindow
 {
 public:
-    ProgramWindow(WindowOutput *output, QVulkanInstance *vulkan) : m_output(output)
+    ProgramWindow(WindowOutput *output, QVulkanInstance *vulkan, bool metal) : m_output(output)
     {
+        if (metal) {
+            setSurfaceType(QSurface::MetalSurface);
+        } else
 #if QT_CONFIG(vulkan)
         if (vulkan) {
             setSurfaceType(QSurface::VulkanSurface);
@@ -176,7 +181,7 @@ bool WindowOutput::open(const program::VideoFormat &format, QString *error)
             *error = m_status.reason;
         return false;
     }
-    m_window = std::make_unique<ProgramWindow>(this, m_channel ? m_channel->vulkanInstance() : nullptr);
+    m_window = std::make_unique<ProgramWindow>(this, m_channel ? m_channel->vulkanInstance() : nullptr, m_channel && m_channel->isMetal());
     m_window->setTitle(m_config.title);
     m_window->setScreen(screen);
     m_refreshHz = screen->refreshRate();

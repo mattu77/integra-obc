@@ -1691,12 +1691,17 @@ int main(int argc, char **argv)
         }
         const int rc = cmdServe(app, p, dataDir);
 #endif
-#ifdef Q_OS_LINUX
+#ifdef Q_OS_UNIX
         if (g_restart && rc == 0) {
             // D§1 restart: a fresh process image with the same arguments and pid
-            // (systemd keeps the service; the new image sends READY=1 again).
+            // (systemd or launchd keeps the service; the new image sends READY=1 again).
             fflush(nullptr);
+#ifdef Q_OS_LINUX
             ::execv("/proc/self/exe", argv);
+#else
+            const QByteArray self = QFile::encodeName(QCoreApplication::applicationFilePath());
+            ::execv(self.constData(), argv);
+#endif
             fprintf(stderr, "obc-db: restart failed: %s\n", strerror(errno));
             return 1;
         }

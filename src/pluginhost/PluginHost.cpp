@@ -3,6 +3,7 @@
 #include "FaultGuard.h"
 #include "InstanceRecord.h"
 #include "Scratch.h"
+#include "platform/XdgDirs.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -342,6 +343,8 @@ QString PluginHost::stateDir()
 #if defined(_WIN32)
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Integra/OBC");
 #elif defined(__APPLE__)
+    if (const QString xdg = obc::platform::xdgOverride("XDG_STATE_HOME"); !xdg.isEmpty())
+        return xdg + QStringLiteral("/Integra/OBC");
     return QDir::homePath() + QStringLiteral("/Library/Application Support/Integra/OBC/state");
 #else
     const QString xdg = qEnvironmentVariable("XDG_STATE_HOME");
@@ -366,7 +369,8 @@ QStringList PluginHost::defaultSearchPath()
 #if defined(_WIN32)
     dirs << qEnvironmentVariable("LOCALAPPDATA") + QStringLiteral("/Integra/OBC/plugins");
 #elif defined(__APPLE__)
-    dirs << QDir::homePath() + QStringLiteral("/Library/Application Support/Integra/OBC/plugins");
+    const QString data = obc::platform::xdgOverride("XDG_DATA_HOME");
+    dirs << (data.isEmpty() ? QDir::homePath() + QStringLiteral("/Library/Application Support") : data) + QStringLiteral("/Integra/OBC/plugins");
 #else
     const QString data = qEnvironmentVariable("XDG_DATA_HOME");
     dirs << (data.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : data) + QStringLiteral("/Integra/OBC/plugins");
@@ -381,7 +385,9 @@ QStringList PluginHost::defaultSearchPath()
 #if defined(_WIN32)
         dirs << exeDir + QStringLiteral("/plugins");
 #elif defined(__APPLE__)
-        dirs << exeDir + QStringLiteral("/../PlugIns");
+        // Contents/Resources, not Contents/PlugIns: codesign takes every
+        // directory there with an extension for a bundle and refuses ours.
+        dirs << exeDir + QStringLiteral("/../Resources/plugins");
 #endif
         dirs << exeDir + QStringLiteral("/../lib/obc/plugins");
     }

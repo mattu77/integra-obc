@@ -6,6 +6,8 @@
 #include "TFXPlusPlusParams.h"
 #include "TextFxKit.h"
 
+#include <obc/charconv.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -54,8 +56,13 @@ public:
                 size_t e = k;
                 while (e < s.size() && s[e] != ' ')
                     ++e;
-                if (e > k)
-                    v.push_back(std::strtod(std::string(s.substr(k, e - k)).c_str(), nullptr));
+                if (e > k) {
+                    // Not strtod: it reads the process locale's decimal point.
+                    const size_t b = s[k] == '+' ? k + 1 : k;
+                    double x = 0;
+                    obc::from_chars(s.data() + b, s.data() + e, x);
+                    v.push_back(x);
+                }
                 k = e;
             }
             if (v.size() < 2)

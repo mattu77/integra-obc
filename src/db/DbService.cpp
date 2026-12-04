@@ -23,7 +23,7 @@ int winServiceUninstall(const ServiceOptions &o, QStringList *log);
 
 bool sdNotify(const QByteArray &message)
 {
-#ifdef Q_OS_UNIX
+#ifdef Q_OS_LINUX
     const QByteArray path = qgetenv("NOTIFY_SOCKET");
     if (path.isEmpty() || (path[0] != '/' && path[0] != '@'))
         return false;
