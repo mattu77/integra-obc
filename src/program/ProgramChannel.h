@@ -133,6 +133,11 @@ public:
     // RENDERER*UPDATE (PO-48), layer visibility (PO-44).
     void setUpdateEnabled(bool on) { m_update = on; }
     bool updateEnabled() const { return m_update; }
+    // On demand (an editor's renderer off air): the layers are drawn only while an output
+    // takes the frames (a window, a stream, the capture of a program monitor or SNAPSHOT);
+    // the clock, the frame count and the layers' scenes keep running. Unwatched frames would
+    // only load the GPU the editor's views draw with.
+    void setRenderOnDemand(bool on) { m_onDemand = on; }
     void setLayerActive(LayerId layer, bool on) { m_layerActive[size_t(layer)] = on; }
     bool layerActive(LayerId layer) const { return m_layerActive[size_t(layer)]; }
 
@@ -174,6 +179,7 @@ private:
     std::atomic<bool> m_logicActive{false};
     std::atomic<qint64> m_logicDone{-1};
     std::atomic<bool> m_update{true};
+    std::atomic<bool> m_onDemand{false};
     std::array<std::atomic<bool>, kLayers> m_layerActive{true, true, true};
     std::atomic<qint64> m_lastFrame{-1};
     std::atomic<quint64> m_dropped{0};
@@ -206,7 +212,9 @@ public:
 
     // Any thread. Read-backs run only while enabled (they cost a copy per frame).
     void setEnabled(bool on, int keep = 1);
-    bool isEnabled() const { return m_enabled.load(); }
+    // The program monitor's hold (SV§6.2), apart from setEnabled's (tests, SNAPSHOT).
+    void setMonitorWanted(bool on);
+    bool isEnabled() const { return m_enabled.load() || m_monitor.load(); }
     // The latest captured frame (RGBA8888, top-down) and its number; null if none.
     QImage latest(qint64 *frame = nullptr) const;
     // A kept frame by number (null if not kept).
@@ -224,6 +232,7 @@ private:
     mutable QMutex m_mutex;
     mutable QWaitCondition m_cond;
     std::atomic<bool> m_enabled{false};
+    std::atomic<bool> m_monitor{false};
     int m_keep = 1;
     QList<std::shared_ptr<const OutputFrame>> m_frames;
     quint64 m_delivered = 0;

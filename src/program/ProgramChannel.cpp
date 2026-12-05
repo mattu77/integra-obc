@@ -9,6 +9,7 @@
 
 #include "native/ViewFeed.h"
 
+#include <algorithm>
 #include <QElapsedTimer>
 
 #include <optional>
@@ -880,8 +881,9 @@ void ProgramChannel::RenderThread::run()
         // The clip players step their transport once per program tick (clip-channels.md CL§5.1).
         render::live::programTick(k, rec.tickNs, fmt.clockRate.toDouble());
 
-        // Layers.
-        const bool update = ch->m_update;
+        // Layers. On demand, only while an output takes the frames (setRenderOnDemand).
+        const bool watched = !ch->m_onDemand || std::any_of(m_outputs.cbegin(), m_outputs.cend(), [](const OutputState &st) { return st.out->active(); });
+        const bool update = ch->m_update && watched;
         for (int i = 0; i < kLayers; ++i) {
             auto &layer = m_layers[size_t(i)];
             if (!layer && !deltas[size_t(i)].isEmpty()) {
@@ -1345,10 +1347,18 @@ void CaptureOutput::setEnabled(bool on, int keep)
     QMutexLocker lock(&m_mutex);
     m_keep = std::max(1, keep);
     m_enabled = on;
-    if (!on)
+    if (!isEnabled())
         m_frames.clear();
     while (m_frames.size() > m_keep)
         m_frames.removeFirst();
+}
+
+void CaptureOutput::setMonitorWanted(bool on)
+{
+    QMutexLocker lock(&m_mutex);
+    m_monitor = on;
+    if (!isEnabled())
+        m_frames.clear();
 }
 
 void CaptureOutput::deliver(std::shared_ptr<const OutputFrame> frame)
@@ -1356,7 +1366,7 @@ void CaptureOutput::deliver(std::shared_ptr<const OutputFrame> frame)
     std::function<void()> listener;
     {
         QMutexLocker lock(&m_mutex);
-        if (!m_enabled)
+        if (!isEnabled())
             return;
         m_frames.append(std::move(frame));
         while (m_frames.size() > m_keep)
@@ -1379,7 +1389,7 @@ OutputStatus CaptureOutput::status() const
 {
     OutputStatus s;
     QMutexLocker lock(&m_mutex);
-    s.state = m_enabled ? OutputStatus::State::Running : OutputStatus::State::Off;
+    s.state = isEnabled() ? OutputStatus::State::Running : OutputStatus::State::Off;
     s.framesDelivered = m_delivered;
     return s;
 }

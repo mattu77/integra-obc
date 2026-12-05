@@ -37,7 +37,7 @@
 //       the frames after their cases.
 //   obcrender bench <scene.vdb|.via|DIR>… [--size WxH] [--frames N] [--warmup N] [--fps F]
 //                   [--plugins off|animated|live] [--assets DIR]… [--readback] [--replicate N] [--ssao] [--ssr]
-//                   [--bloom] [--glares] [--ca]
+//                   [--bloom] [--glares] [--ca] [--item NAME] [--samples N] [--off ssao,ssr,bloom,glares,ca,fog]
 //       renders each scene continuously offscreen (stage time advancing at F fps,
 //       default 60; the plugin host persistent, one function pass per frame) and prints
 //       frame-time statistics: evaluate (CPU: animation, plugins, draw list), record
@@ -572,6 +572,10 @@ int cmdBench(QStringList args)
     const bool bloom = optionFlag(args, QStringLiteral("--bloom")); // R4P§3–5 switches on V4 scenes (as render)
     const bool glares = optionFlag(args, QStringLiteral("--glares"));
     const bool ca = optionFlag(args, QStringLiteral("--ca"));
+    const QString item = optionValue(args, QStringLiteral("--item"));
+    const int samples = optionValue(args, QStringLiteral("--samples"), QStringLiteral("-1")).toInt();
+    // --off ssao,ssr,bloom,glares,ca,fog: switch V4 effects of the scene off (which one costs the time)
+    const QStringList off = optionValue(args, QStringLiteral("--off")).split(u',', Qt::SkipEmptyParts);
     const QStringList wh = sizeText.split(u'x');
     if (args.isEmpty() || !mode || wh.size() != 2 || frames < 1 || fps <= 0)
         return usage();
@@ -613,7 +617,7 @@ int cmdBench(QStringList args)
             library.addPath(a);
         library.addPath(QFileInfo(f).absolutePath());
         QString e;
-        auto scene = AssetLibrary::loadScene(f, {}, &library, &e);
+        auto scene = AssetLibrary::loadScene(f, item, &library, &e);
         if (!scene) {
             err() << e << "\n";
             continue;
@@ -636,6 +640,7 @@ int cmdBench(QStringList args)
         RenderOptions ro;
         ro.size = QSize(wh[0].toInt(), wh[1].toInt());
         ro.readback = readback;
+        ro.samples = samples;
         QList<double> eval, record, frame, gpu;
         int items = 0, vertices = 0;
         for (int i = -warmup; i < frames; ++i) {
@@ -646,14 +651,20 @@ int cmdBench(QStringList args)
             EvalOptions eo;
             eo.animate = true;
             eo.time = time;
-            if (ssao || ssr || bloom || glares || ca) {
+            if (ssao || ssr || bloom || glares || ca || !off.isEmpty()) {
                 V4Settings v4 = v4SettingsFrom(scene->document->globals);
-                v4.ssao = v4.ssao || ssao;
-                v4.ssr = v4.ssr || ssr;
-                v4.bloom = v4.bloom || bloom;
-                v4.glares = v4.glares || glares;
-                v4.chromaticAberration = v4.chromaticAberration || ca;
+                v4.ssao = (v4.ssao || ssao) && !off.contains(QStringLiteral("ssao"));
+                v4.ssr = (v4.ssr || ssr) && !off.contains(QStringLiteral("ssr"));
+                v4.bloom = (v4.bloom || bloom) && !off.contains(QStringLiteral("bloom"));
+                v4.glares = (v4.glares || glares) && !off.contains(QStringLiteral("glares"));
+                v4.chromaticAberration = (v4.chromaticAberration || ca) && !off.contains(QStringLiteral("ca"));
+                v4.fog = v4.fog && !off.contains(QStringLiteral("fog"));
                 eo.v4 = v4;
+            }
+            if (i == -warmup && eo.v4) {
+                const V4Settings &v = *eo.v4;
+                out() << QStringLiteral("  effects: ssao %1 ssr %2 bloom %3 glares %4 ca %5 fog %6\n")
+                             .arg(v.ssao).arg(v.ssr).arg(v.bloom).arg(v.glares).arg(v.chromaticAberration).arg(v.fog);
             }
             const EvaluatedScene ev = SceneEvaluator::evaluate(live, eo);
             const double evalMs = t.nsecsElapsed() / 1e6;

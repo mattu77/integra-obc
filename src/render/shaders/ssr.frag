@@ -107,6 +107,7 @@ int trace(vec3 P, vec3 R, float depth0, float rr, float wRough, bool ortho, vec2
     float t0 = min(1.5 / length(dS), dt); // off the start texel
     float thickness = s.params.z * ThicknessScale;
     float prevT = 0.0, prevFree = 0.0, hitT = -1.0;
+    bool prevBehind = false;
     for (int i = 0; i < steps; ++i) {
         float t = t0 + float(i) * dt;
         if (t > tEnd)
@@ -114,13 +115,15 @@ int trace(vec3 P, vec3 R, float depth0, float rr, float wRough, bool ortho, vec2
         vec2 sp = mix(s0, s1, t);
         float rayDepth = mix(-P.z * k0, -E.z * k1, t) / mix(k0, k1, t);
         float sceneDepth = texelFetch(depthTex, ivec2(sp), 0).r;
-        if (sceneDepth > 0.0 && rayDepth > sceneDepth) {
+        bool behind = sceneDepth > 0.0 && rayDepth > sceneDepth;
+        if (behind && !prevBehind) {
             // Behind a surface: the entry point between the last free step and
             // this one (binary refinement). A hit when the ray lies behind the
             // surface there by less than MAX_THICKNESS and, just before, in
             // front of the same surface by as little: a ray that passed under
             // an object and enters its silhouette from behind (the free side
-            // a farther surface or the background) is no hit.
+            // a farther surface or the background) is no hit. A ray still
+            // behind a surface from the step before is not refined again [I].
             float lo = prevT, hi = t, gap = rayDepth - sceneDepth;
             float freeGap = prevFree;
             for (int j = 0; j < 7; ++j) {
@@ -142,7 +145,8 @@ int trace(vec3 P, vec3 R, float depth0, float rr, float wRough, bool ortho, vec2
             }
         }
         // in front of the surface here by prevFree; behind one or over the background: no entry from here
-        prevFree = sceneDepth > 0.0 && rayDepth <= sceneDepth ? sceneDepth - rayDepth : 1e30;
+        prevFree = sceneDepth > 0.0 && !behind ? sceneDepth - rayDepth : 1e30;
+        prevBehind = behind;
         prevT = t;
     }
     if (hitT < 0.0)
@@ -186,9 +190,10 @@ int trace(vec3 P, vec3 R, float depth0, float rr, float wRough, bool ortho, vec2
     return 2;
 }
 
-// The rays of a rough pixel in one frame: more than this costs more than the
-// accumulation over the frames gains [I].
-const int RayCap = 8;
+// The rays of a rough pixel: more than this costs more than the accumulation
+// over the frames gains [I]. At most FrameRays of them are traced in one frame,
+// the rest in the following frames (the accumulation averages them).
+const int RayCap = 8, FrameRays = 2;
 
 void main()
 {
@@ -213,28 +218,39 @@ void main()
     vec3 V = ortho ? vec3(0.0, 0.0, 1.0) : normalize(-P);
     vec3 mirror = reflect(-V, N);
     float alpha = rr * rr;
+    uvec2 px = uvec2(gl_FragCoord.xy);
     // A mirror: one ray. A rough surface: MIN_RAYS … MAX_RAYS by the roughness
-    // (R4P§2), each about a half vector drawn from the GGX lobe (α = rr²) by a
-    // white noise reseeded every frame (params3.w), the lobe's tail cut by
-    // BRDF_BIAS; the accumulation (ssrtemporal.frag) and the denoise
-    // (ssrblur.frag) average what is left of the noise.
-    int rays = 1;
+    // (R4P§2), each about a half vector drawn from the GGX lobe (α = rr²), the
+    // lobe's tail cut by BRDF_BIAS. The rays are the points of a lattice in the
+    // lobe's square, shifted by a white noise per pixel reseeded every cycle of
+    // frames (params3.w); one frame traces every cycle-th of them, so a cycle
+    // covers the whole set. The accumulation (ssrtemporal.frag) and the
+    // denoise (ssrblur.frag) average what is left of the noise.
+    int count = 1, cycle = 1;
     if (alpha > 1e-4)
-        rays = clamp(int(round(mix(s.params4.x, s.params4.y, clamp(rr / s.params2.y, 0.0, 1.0)))), 1, RayCap);
+        count = clamp(int(round(mix(s.params4.x, s.params4.y, clamp(rr / s.params2.y, 0.0, 1.0)))), 1, RayCap);
+    cycle = (count + FrameRays - 1) / FrameRays;
+    uint frame = uint(s.params3.w);
+    int phase = int(frame % uint(cycle));
+    int rays = (count - phase + cycle - 1) / cycle; // this frame's: phase, phase + cycle, …
+    vec2 shift = vec2(0.0);
+    if (alpha > 1e-4) {
+        uint h = px.x * 1973u + px.y * 9277u + (frame / uint(cycle)) * 26699u;
+        h = (h ^ 61u) ^ (h >> 16); h *= 9u; h ^= h >> 4; h *= 0x27d4eb2du; h ^= h >> 15;
+        uint h2 = h * 747796405u + 2891336453u;
+        h2 = ((h2 >> ((h2 >> 28) + 4u)) ^ h2) * 277803737u; h2 ^= h2 >> 22;
+        shift = vec2(float(h >> 8), float(h2 >> 8)) * (1.0 / 16777216.0);
+    }
     vec3 helper = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
     vec3 T = normalize(cross(helper, N)), B = cross(N, T);
-    uvec2 px = uvec2(gl_FragCoord.xy);
     vec3 sum = vec3(0.0);
     float coverSum = 0.0, distSum = 0.0, cone = 0.0;
     int hits = 0, marched = 0;
     for (int r = 0; r < rays; ++r) {
         vec3 R = mirror;
         if (alpha > 1e-4) {
-            uint h = px.x * 1973u + px.y * 9277u + uint(s.params3.w) * 26699u + uint(r) * 104729u;
-            h = (h ^ 61u) ^ (h >> 16); h *= 9u; h ^= h >> 4; h *= 0x27d4eb2du; h ^= h >> 15;
-            uint h2 = h * 747796405u + 2891336453u;
-            h2 = ((h2 >> ((h2 >> 28) + 4u)) ^ h2) * 277803737u; h2 ^= h2 >> 22;
-            vec2 u = vec2(float(h >> 8), float(h2 >> 8)) * (1.0 / 16777216.0);
+            float k = float(phase + r * cycle);
+            vec2 u = fract(vec2((k + 0.5) / float(count), k * 0.618034) + shift);
             u.y *= 1.0 - clamp(s.params3.y, 0.0, 0.99);
             float phi = 6.2831853 * u.x;
             float cosT = sqrt((1.0 - u.y) / (1.0 + (alpha * alpha - 1.0) * u.y));

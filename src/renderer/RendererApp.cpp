@@ -657,6 +657,7 @@ int RendererApp::startCore()
         m_channel->capture().setEnabled(true, m_options.captureFrames);
 
     m_editMode = m_config.value(QStringLiteral("process.mode")) == QLatin1String("edit");
+    m_channel->setRenderOnDemand(m_editMode);
     program::ControllerSettings cs;
     cs.onAir = !m_editMode;
     cs.versionReply = m_config.value(QStringLiteral("communication.versionReply"));
@@ -1255,10 +1256,7 @@ void RendererApp::startViews()
                 link->service->programFrameArrived();
         });
         service->setProgramSource([capture](qint64 *frame) { return capture->latest(frame); },
-                                  [capture](bool on) {
-                                      if (on)
-                                          capture->setEnabled(true);
-                                  });
+                                  [capture](bool on) { capture->setMonitorWanted(on); });
     }
     if (m_controller) {
         program::ProgramController *pc = m_controller.get();
@@ -1485,6 +1483,7 @@ void RendererApp::setOnAirCore(bool on)
         return;
     m_editMode = !on;
     m_controller->setOnAir(on);
+    m_channel->setRenderOnDemand(!on);
     if (on) {
         openOutputs(enabledOutputs());
     } else {

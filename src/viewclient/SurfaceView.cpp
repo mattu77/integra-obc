@@ -503,6 +503,8 @@ void PresentLoop::run()
     QList<Release> releases;
     quint64 frameCounter = 0;
     bool redraw = true;
+    bool wasDrawable = true; // the requests below are for a window that can show them
+    bool backoff = false;    // a swapchain could not be made: wait a little before the next try
     topUpRequests(vc::monotonicNs());
     while (true) {
         bool exposed;
@@ -516,9 +518,13 @@ void PresentLoop::run()
             QMutexLocker lock(&m_state->mutex);
             if (m_state->stop)
                 break;
+            // A hidden or empty window draws nothing: `redraw` waits for the next expose,
+            // or the loop spun a core while the editor's views were hidden (On Air).
+            const bool drawable = m_state->exposed && !m_state->surfaceSize.isEmpty();
             const bool pending = m_state->newBuffers || !m_state->ready.isEmpty();
-            if (!m_state->wake && !pending && !redraw)
-                m_state->cond.wait(&m_state->mutex, QDeadlineTimer(100));
+            if (!m_state->wake && !pending && (!redraw || !drawable || backoff))
+                m_state->cond.wait(&m_state->mutex, QDeadlineTimer(backoff ? 20 : 100));
+            backoff = false;
             if (m_state->stop)
                 break;
             m_state->wake = false;
@@ -545,12 +551,12 @@ void PresentLoop::run()
                 m_state->bufferFds.clear();
                 m_state->newBuffers = false;
             }
-            if (exposed) {
-                ready = m_state->ready;
-                m_state->ready.clear();
-                if (m_state->encoded && !ready.isEmpty())
-                    decoded = std::move(m_state->decoded);
-            }
+            // Taken also while hidden: released below at once, so the renderer
+            // gets its buffers back (left here they kept `pending` set: a spin).
+            ready = m_state->ready;
+            m_state->ready.clear();
+            if (exposed && m_state->encoded && !ready.isEmpty())
+                decoded = std::move(m_state->decoded);
         }
         const qint64 cpu0 = threadCpuNs(); // CPU time of this thread (blocking in the driver is not work)
         if (haveBuffers) {
@@ -584,15 +590,23 @@ void PresentLoop::run()
         bool newFrame = pick >= 0;
         // A frame that arrived but is not presented (an older generation, an unexposed or
         // out-of-date window) still used up its request: ask again, or the view stalls.
+        // Hidden: no new requests (the renderer renders nothing for it); asked again on the next expose.
+        const bool drawable = exposed && !size.isEmpty();
         auto dropped = [&] {
             if (newFrame)
                 sendRelease(ready[pick].generation, ready[pick].buffer);
-            if (!ready.isEmpty())
+            if (!ready.isEmpty() && drawable)
                 topUpRequests(vc::monotonicNs());
         };
-        if (!exposed || size.isEmpty()) {
+        if (!drawable) {
             dropped();
+            wasDrawable = false;
             continue;
+        }
+        if (!wasDrawable) {
+            wasDrawable = true;
+            redraw = true;
+            topUpRequests(vc::monotonicNs());
         }
         if (!newFrame && !ready.isEmpty())
             topUpRequests(vc::monotonicNs());
@@ -601,6 +615,7 @@ void PresentLoop::run()
             redraw = true;
             if (!scReady) {
                 dropped();
+                backoff = true;
                 continue;
             }
         }
@@ -923,6 +938,9 @@ protected:
                 while (m_view->m_state->dropSwapChain && !until.hasExpired())
                     m_view->m_state->cond.wait(&m_view->m_state->mutex, until);
             }
+            // macOS sends no expose event for a window hidden with its widget: the renderer
+            // learns it here (it stops rendering for a view nobody sees).
+            m_view->sendVisible();
             break;
         case QEvent::Enter: {
             vc::Input in;
@@ -1314,7 +1332,7 @@ void SurfaceView::setMonitorMode(int signal, bool unshaped)
 
 void SurfaceView::sendVisible()
 {
-    const bool visible = isVisible() && (m_offscreen || (m_window && m_window->isExposed()));
+    const bool visible = isVisible() && (m_offscreen || (m_window && m_window->isVisible() && m_window->isExposed()));
     if (visible == m_sentVisible || !m_client)
         return;
     m_sentVisible = visible;
