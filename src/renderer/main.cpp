@@ -27,6 +27,12 @@
 #include <timeapi.h>
 #endif
 
+#ifdef Q_OS_MACOS
+#include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -167,8 +173,30 @@ static int inheritedDescriptor(const QString &value, bool read)
 #endif
 }
 
+#ifdef Q_OS_MACOS
+// macOS naps a process with no visible window (App Nap): its timers and its GPU work are
+// held back until a frame takes a second. The renderer draws for outputs and for an
+// editor in another process, so it says so for as long as it runs. The system may still
+// go to sleep when idle (NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical).
+static void keepOutOfAppNap()
+{
+    using Send0 = id (*)(id, SEL);
+    using SendActivity = id (*)(id, SEL, uint64_t, CFStringRef);
+    const id info = reinterpret_cast<Send0>(objc_msgSend)(reinterpret_cast<id>(objc_getClass("NSProcessInfo")), sel_registerName("processInfo"));
+    if (!info)
+        return;
+    const id activity = reinterpret_cast<SendActivity>(objc_msgSend)(info, sel_registerName("beginActivityWithOptions:reason:"),
+                                                                     0x00EFFFFFull | 0xFF00000000ull, CFSTR("rendering the program"));
+    if (activity)
+        reinterpret_cast<Send0>(objc_msgSend)(activity, sel_registerName("retain")); // held until the process ends
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_MACOS
+    keepOutOfAppNap();
+#endif
     // Before anything writes: a vanished reader of stderr (an editor's pipe) or
     // a client socket must never end the renderer (SL§3.3, SP§1.4).
 #ifndef Q_OS_WIN
