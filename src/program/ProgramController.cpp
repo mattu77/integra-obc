@@ -1602,7 +1602,8 @@ server::CommandExecutor::Outcome ProgramController::snapshot(Client &c, const Cm
         const bool was = cap->isEnabled();
         if (!was)
             cap->setEnabled(true, 1);
-        const qint64 want = self->m_channel.lastFrame() + 1;
+        // Drawn on demand (off air), the frames start with this capture: a few pass first.
+        const qint64 want = self->m_channel.lastFrame() + 1 + (!was && self->m_channel.renderOnDemand() ? ProgramChannel::kOnDemandSettleFrames : 0);
         // The next program frame, read back by the capture consumer (no stall
         // of the render thread); the file is written here, off the render thread.
         pollUntil(self.data(), 2, 2000, [cap, want] {
@@ -1782,7 +1783,10 @@ server::CommandExecutor::Outcome ProgramController::peakGetIcon(Client &c, const
             if (was && !cap->latest(&have).isNull())
                 return done(rawAnswer(block(cap->latest())));
             cap->setEnabled(true, 1);
-            pollUntil(self.data(), 2, 2000, [cap] { return !cap->latest().isNull(); }, [cap, was, block, done](bool got) {
+            const qint64 want = self->m_channel.lastFrame() + 1 + (self->m_channel.renderOnDemand() ? ProgramChannel::kOnDemandSettleFrames : 0);
+            pollUntil(self.data(), 2, 2000, [cap, want] {
+                qint64 f = -1;
+                return !cap->latest(&f).isNull() && f >= want; }, [cap, was, block, done](bool got) {
                 const QImage img = got ? cap->latest() : QImage();
                 if (!was)
                     cap->setEnabled(false);

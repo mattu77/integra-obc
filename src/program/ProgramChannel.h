@@ -138,6 +138,10 @@ public:
     // the clock, the frame count and the layers' scenes keep running. Unwatched frames would
     // only load the GPU the editor's views draw with.
     void setRenderOnDemand(bool on) { m_onDemand = on; }
+    bool renderOnDemand() const { return m_onDemand; }
+    // Frames a consumer that just began to watch lets pass before it takes one: effects that
+    // read the frames before (SSR, its accumulation) have settled by then.
+    static constexpr int kOnDemandSettleFrames = 8;
     void setLayerActive(LayerId layer, bool on) { m_layerActive[size_t(layer)] = on; }
     bool layerActive(LayerId layer) const { return m_layerActive[size_t(layer)]; }
 
