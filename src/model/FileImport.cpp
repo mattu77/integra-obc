@@ -2,6 +2,7 @@
 
 #include "engine/CommandBackend.h"
 #include "engine/ReplyParser.h"
+#include "model/FontManagement.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -50,7 +51,8 @@ QString typeWordForPanel(const QString &t)
 
 bool supported(const QString &type)
 {
-    return type == QLatin1String("IMAGE") || type == QLatin1String("GEOM") || type == QLatin1String("SCENE");
+    return type == QLatin1String("IMAGE") || type == QLatin1String("GEOM") || type == QLatin1String("SCENE")
+        || type == QLatin1String("FONT");
 }
 
 bool supportedFile(const QString &type, const QString &fileName)
@@ -374,7 +376,7 @@ bool parseIsImportable(const QString &payload, QString *type, QString *name)
 QList<ImportableFile> localImportable(const QString &dir, const QString &type)
 {
     // The rule of OBC's renderer (MAIN GET_IMPORTABLE_FILES, FI-01) applied to a directory
-    // of the editor's machine: .via archives, .obj geometry, images Qt can read.
+    // of the editor's machine: .via archives, .obj geometry, .fbx scenes, font files, images Qt can read.
     QList<ImportableFile> out;
     const QFileInfoList files = QDir(dir).entryInfoList(QDir::Files, QDir::Name);
     for (const QFileInfo &fi : files) {
@@ -385,6 +387,8 @@ QList<ImportableFile> localImportable(const QString &dir, const QString &type)
             kind = QStringLiteral("GEOM");
         else if (fi.suffix().compare(QLatin1String("fbx"), Qt::CaseInsensitive) == 0)
             kind = QStringLiteral("SCENE");
+        else if (fontmgmt::isFontFile(fi.fileName()))
+            kind = QStringLiteral("FONT");
         else if (!QImageReader::imageFormat(fi.absoluteFilePath()).isEmpty())
             kind = QStringLiteral("IMAGE");
         if (kind.isEmpty() || (type != QLatin1String("ALL") && !type.isEmpty() && type != kind))

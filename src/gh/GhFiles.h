@@ -105,6 +105,7 @@ struct GhNewFile {
     GhUuid id;           // null: a fresh random id (W§5.2 step 3)
     int rights = 0x0FFF;
     bool restored = false; // from an archive: the name as stored (a font file is `x[ttf]`), not an editor's name
+    bool engineName = false; // a name the renderer makes itself (an imported font file `x[ttf]`, AD§5.1): not checked either
 };
 
 // Overwrite hook (W§5.4): gets the stored VERSION unit's bytes (empty if the

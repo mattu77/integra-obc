@@ -46,6 +46,7 @@ class AnimSelfTest;
 class HistoryDock;
 class M6SelfTest;
 class SceneOverviewDock;
+class FontManagementDock;
 class ScriptEditorDock;
 class SubscenePage;
 class AssetViewDock;
@@ -258,6 +259,7 @@ private:
     HistoryDock *m_history = nullptr;
     ScriptEditorDock *m_scriptDock = nullptr;
     SceneOverviewDock *m_overview = nullptr;
+    FontManagementDock *m_fonts = nullptr;
     class MediaAssetsPanel *m_media = nullptr; // live-inputs.md LI§5
     SubscenePage *m_subscenePage = nullptr;
     QMenu *m_recentMenu = nullptr;

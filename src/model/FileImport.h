@@ -36,7 +36,7 @@ QList<ImportableFile> localImportable(const QString &dir, const QString &type);
 // The Import panel's type selector (UI §7.1) -> GET_IMPORTABLE_FILES type word.
 QStringList panelTypes();                    // Fonts, Images, Geometries, Scenes, Audio, Substances, Archives
 QString typeWordForPanel(const QString &panelType);
-// Kinds OBC imports (UI §7.2): images, geometry and FBX scenes (archives go through §5).
+// Kinds OBC imports (UI §7.2): images, geometry, FBX scenes and classic fonts (archives go through §5).
 bool supported(const QString &type);
 // The same for one file: of the scene files only .fbx is imported (FX§1).
 bool supportedFile(const QString &type, const QString &fileName);
@@ -76,7 +76,7 @@ QString snapshotCmd(const QString &destFolder, const QString &name, QSize size, 
 
 struct Job {
     QString file;        // local (Linux) path
-    QString type;        // IMAGE / GEOM
+    QString type;        // IMAGE / GEOM / SCENE / FONT
     QString destFolder;  // "/vizartist-qt-test"
     QString name;        // asset name
     QString compression = QStringLiteral("DXTSMART");

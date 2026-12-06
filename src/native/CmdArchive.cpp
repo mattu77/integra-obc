@@ -636,6 +636,13 @@ std::optional<codec::AssetItem> importImageItem(Runtime &rt, const QImage &image
 
 // --- NC§22 ---------------------------------------------------------------------------
 
+bool isFontFile(const QString &file)
+{
+    // TrueType / OpenType (also collections) and Type 1 binaries; FreeType reads them at import.
+    static const QStringList suffixes{QStringLiteral("ttf"), QStringLiteral("otf"), QStringLiteral("ttc"), QStringLiteral("pfb")};
+    return suffixes.contains(QFileInfo(file).suffix().toLower());
+}
+
 Reply Commands::importGroup(ParsedCommand &c, Interpreter::Outcome *)
 {
     const QString root = c.steps.value(0);
@@ -658,6 +665,8 @@ Reply Commands::importGroup(ParsedCommand &c, Interpreter::Outcome *)
                 kind = QStringLiteral("GEOM"); // the OBJ importer (R2i)
             else if (fi.suffix().compare(QLatin1String("fbx"), Qt::CaseInsensitive) == 0)
                 kind = QStringLiteral("SCENE"); // FX§1.1: by the extension, the file is not opened
+            else if (isFontFile(fi.fileName()))
+                kind = QStringLiteral("FONT"); // FONT IMPORT (AD§5.3): by the extension
             else if (imageReadable(fi.absoluteFilePath()))
                 kind = QStringLiteral("IMAGE");
             if (kind.isEmpty() || (type != QLatin1String("ALL") && type != kind))
@@ -679,6 +688,8 @@ Reply Commands::importGroup(ParsedCommand &c, Interpreter::Outcome *)
             return ok(QStringLiteral("IMAGE \"%1\"").arg(suggested(file)));
         if ((root == QLatin1String("MAIN") || root == QLatin1String("GEOM")) && QFileInfo(file).suffix().compare(QLatin1String("obj"), Qt::CaseInsensitive) == 0)
             return ok(QStringLiteral("GEOM \"%1\"").arg(suggested(file)));
+        if ((root == QLatin1String("MAIN") || root == QLatin1String("FONT")) && isFontFile(file))
+            return ok(QStringLiteral("FONT \"%1\"").arg(suggested(file)));
         return ok();
     }
     if (v == QLatin1String("IMPORT_GET_NAME"))
@@ -743,6 +754,8 @@ Reply Commands::importGroup(ParsedCommand &c, Interpreter::Outcome *)
             }
             return fbxImport(t, t.wireFile, true);
         }
+        if (root == QLatin1String("FONT"))
+            return fontImport(c); // FI-04: classic font (AD§5.3, §5.4)
         if (root != QLatin1String("IMAGE"))
             return fail(QStringLiteral("import of %1 is not available in OBC native backend").arg(root)); // FI-04 D
         // FI-03: IMAGE IMPORT "/<dest>" <name> "<file>" <compression>.

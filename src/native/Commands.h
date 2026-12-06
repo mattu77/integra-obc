@@ -127,6 +127,11 @@ inline const QString notAvailable() { return QStringLiteral("not available in OB
 inline const QString invalidLocation() { return QStringLiteral("invalid location"); }
 } // namespace why
 
+// A font file by its extension (.ttf .otf .ttc .pfb): FONT IMPORT, GET_IMPORTABLE_FILES FONT.
+bool isFontFile(const QString &file);
+// `CONFIGURATION*<key> GET` as the native backend answers it (CmdMain.cpp, CF-01).
+QString engineConfigValue(const QString &key);
+
 inline Reply fail(const QString &reason) { return Reply{{}, true, reason}; }
 inline Reply ok(const QString &payload = {}) { return Reply::ok(payload); }
 
@@ -206,6 +211,8 @@ private:
     Reply obcExport(ParsedCommand &c);                                 // CmdExport.cpp (obc-export.md OX§2)
     Reply importerGroup(ParsedCommand &c);                             // CmdFonts.cpp (AD§5.5)
     Reply importTaskObject(Handle h, ParsedCommand &c, int first);     // CmdFonts.cpp
+    Reply fontImport(ParsedCommand &c);                                // CmdFonts.cpp: FONT IMPORT (AD§5.3, §5.4)
+    Reply fontLibraryGroup(ParsedCommand &c);                          // CmdFonts.cpp: FONT_LIBRARY*FONT_FACE SEARCH (AD§5.2)
     Reply fbxTaskObject(Handle h, ParsedCommand &c, int first);        // CmdFbxImport.cpp (FX§1.2)
     Reply fbxImport(FbxImportTask task, const QString &wireFile, bool sceneImportRoute); // FX§1.2, §1.3
     Reply databaseGroup(ParsedCommand &c, Interpreter::Outcome *async);

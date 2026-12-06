@@ -227,6 +227,8 @@ Reply Commands::dispatch(ParsedCommand &c)
         return databaseGroup(c, m_async);
     if (root == QLatin1String("IMPORTER"))
         return importerGroup(c);
+    if (root == QLatin1String("FONT_LIBRARY"))
+        return fontLibraryGroup(c); // AD§5.2
     if ((root == QLatin1String("IMAGE") || root == QLatin1String("GEOM") || root == QLatin1String("FONT")
          || root == QLatin1String("AUDIO_CLIP") || root == QLatin1String("VIDEO_CLIP") || root == QLatin1String("SUBSTANCE"))
         && c.verb != QLatin1String("GET_BUILT_IN_GROUPS"))

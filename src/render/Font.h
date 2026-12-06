@@ -7,6 +7,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QPair>
 #include <QPainterPath>
 #include <QString>
 
@@ -61,6 +62,20 @@ public:
     // Printable ASCII (0x20–0x7E): the largest glyph yMax and the smallest xMin.
     int asciiYMax() const { return m_asciiYMax; }
     int asciiXMin() const { return m_asciiXMin; }
+
+    // The header values a classic font import stores (asset-data.md AD§5.3), font units.
+    struct Header {
+        int glyphCount = 0;
+        int xMin = 0, yMin = 0, xMax = 0, yMax = 0;         // `head` bounding box
+        int underlinePosition = 0, underlineThickness = 0; // FreeType's: the centre of the stem
+        int maxAdvance = 0;                                 // `hhea` advanceWidthMax
+        QString typographicFamily;                          // name 16, else the family
+    };
+    Header header() const;
+    // The Unicode code points of the BMP the font maps, ascending, with their glyph index.
+    QList<QPair<quint16, quint16>> characterMap() const;
+    // The glyph's PostScript name; empty when the font has none.
+    QString glyphName(quint32 index) const;
 
     // 0: the font has no glyph for the character (.notdef).
     quint32 glyphIndex(char32_t c) const;

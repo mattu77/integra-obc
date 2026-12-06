@@ -9,6 +9,8 @@
 #include <QDateTime>
 #include <QPointer>
 
+#include <algorithm>
+
 namespace obc::native {
 
 namespace {
@@ -154,6 +156,57 @@ public:
         m_client->resolveFolderPath(folderPath, nullptr, [cb](const gh::GhError &e, const gh::GhUuid &id) { cb(!e && !id.isNull()); });
     }
 
+    void listType(int type, std::function<void(QList<AssetInfo>)> cb) override
+    {
+        if (!isOnline())
+            return cb({});
+        // The whole tree, folder by folder (the hub has no listing by type).
+        struct Walk {
+            QList<AssetInfo> out;
+            int pending = 0;
+            std::function<void(QList<AssetInfo>)> cb;
+        };
+        auto w = std::make_shared<Walk>();
+        w->cb = std::move(cb);
+        gh::AssetServerClient *client = m_client;
+        auto visit = std::make_shared<std::function<void(gh::GhUuid, QString)>>();
+        std::weak_ptr<std::function<void(gh::GhUuid, QString)>> weak = visit;
+        *visit = [client, type, w, weak](const gh::GhUuid &folder, const QString &path) {
+            auto self = weak.lock();
+            w->pending += 2;
+            auto finish = [w] {
+                if (--w->pending == 0) {
+                    std::sort(w->out.begin(), w->out.end(), [](const AssetInfo &a, const AssetInfo &b) { return a.path() < b.path(); });
+                    w->cb(w->out);
+                }
+            };
+            client->listFiles(
+                folder, nullptr,
+                [w, path, type, finish](const gh::GhError &e, const QList<gh::FileRecord> &files) {
+                    if (!e)
+                        for (const gh::FileRecord &f : files) {
+                            if (f.type != type)
+                                continue;
+                            AssetInfo i;
+                            i.id = gh::toAssetId(f.id);
+                            i.name = f.name;
+                            i.folderPath = path;
+                            i.type = f.type;
+                            w->out.append(i);
+                        }
+                    finish();
+                },
+                type);
+            client->listChildren(folder, nullptr, [self, path, finish](const gh::GhError &e, const QList<gh::FolderRecord> &kids) {
+                if (!e && self)
+                    for (const gh::FolderRecord &k : kids)
+                        (*self)(k.id, (path == QLatin1String("/") ? QString() : path) + u'/' + k.name);
+                finish();
+            });
+        };
+        (*visit)(client->rootId(), QStringLiteral("/"));
+    }
+
     void ensureFolder(const QString &folderPath, Done cb) override
     {
         if (!isOnline())
@@ -207,6 +260,8 @@ public:
             f.name = name;
             f.type = item.type;
             f.content = gh::fileWriteFromItem(item);
+            // FONT_FILE names are the import's `<stem>[ext]` (AD§5.1).
+            f.engineName = item.type == 319;
             if (!id.isNull())
                 f.id = gh::toGhUuid(id);
             client->createFile(f, nullptr, [cb](const gh::GhError &e2, const gh::GhUuid &nid) {

@@ -16,6 +16,8 @@
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
 #include FT_BBOX_H
+#include FT_SFNT_NAMES_H
+#include FT_TRUETYPE_IDS_H
 #else
 #include <QFont>
 #include <QRawFont>
@@ -401,6 +403,88 @@ quint32 Font::glyphIndex(char32_t c) const
 #else
     const QList<quint32> g = d->raw.glyphIndexesForString(QString::fromUcs4(&c, 1));
     return g.isEmpty() ? 0 : g[0];
+#endif
+}
+
+Font::Header Font::header() const
+{
+    Header h;
+    h.typographicFamily = m_family;
+#if OBC_HAVE_FREETYPE
+    QMutexLocker lock(&d->mutex);
+    const FT_Face f = d->face;
+    h.glyphCount = int(f->num_glyphs);
+    h.xMin = int(f->bbox.xMin);
+    h.yMin = int(f->bbox.yMin);
+    h.xMax = int(f->bbox.xMax);
+    h.yMax = int(f->bbox.yMax);
+    h.underlinePosition = f->underline_position;
+    h.underlineThickness = f->underline_thickness;
+    h.maxAdvance = f->max_advance_width;
+    // Name 16 (typographic family): Windows Unicode first, then Macintosh Roman.
+    QString mac;
+    const FT_UInt n = FT_Get_Sfnt_Name_Count(f);
+    for (FT_UInt i = 0; i < n; ++i) {
+        FT_SfntName name;
+        if (FT_Get_Sfnt_Name(f, i, &name) != 0 || name.name_id != 16 || !name.string_len)
+            continue;
+        if (name.platform_id == TT_PLATFORM_MICROSOFT) {
+            QString s;
+            for (FT_UInt k = 0; k + 1 < name.string_len; k += 2)
+                s.append(QChar(char16_t(name.string[k] << 8 | name.string[k + 1])));
+            if (!s.isEmpty()) {
+                h.typographicFamily = s;
+                return h;
+            }
+        } else if (name.platform_id == TT_PLATFORM_MACINTOSH && mac.isEmpty()) {
+            mac = QString::fromLatin1(reinterpret_cast<const char *>(name.string), int(name.string_len));
+        }
+    }
+    if (!mac.isEmpty())
+        h.typographicFamily = mac;
+#else
+    // QRawFont has no header access: approximations from the metrics.
+    h.xMin = 0;
+    h.yMin = m_descender;
+    h.xMax = m_upem;
+    h.yMax = m_ascender;
+    h.underlinePosition = int(-d->raw.underlinePosition());
+    h.underlineThickness = int(d->raw.lineThickness());
+    h.maxAdvance = int(std::lround(d->raw.maxCharWidth()));
+#endif
+    return h;
+}
+
+QList<QPair<quint16, quint16>> Font::characterMap() const
+{
+    QList<QPair<quint16, quint16>> out;
+#if OBC_HAVE_FREETYPE
+    QMutexLocker lock(&d->mutex);
+    FT_UInt g = 0;
+    for (FT_ULong c = FT_Get_First_Char(d->face, &g); g != 0 && c <= 0xFFFF; c = FT_Get_Next_Char(d->face, c, &g))
+        out.append({quint16(c), quint16(g)});
+#else
+    for (char32_t c = 0x20; c <= 0xFFFF; ++c)
+        if (c < 0xD800 || c > 0xDFFF)
+            if (const quint32 g = glyphIndex(c))
+                out.append({quint16(c), quint16(g)});
+#endif
+    return out;
+}
+
+QString Font::glyphName(quint32 index) const
+{
+#if OBC_HAVE_FREETYPE
+    QMutexLocker lock(&d->mutex);
+    if (!FT_HAS_GLYPH_NAMES(d->face))
+        return {};
+    char buf[128] = {};
+    if (FT_Get_Glyph_Name(d->face, index, buf, sizeof buf) != 0)
+        return {};
+    return QString::fromLatin1(buf);
+#else
+    Q_UNUSED(index);
+    return {};
 #endif
 }
 

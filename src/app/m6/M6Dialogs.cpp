@@ -544,7 +544,7 @@ void ImportDialog::startImport()
         jobs << j;
     }
     if (jobs.isEmpty()) {
-        m_progress->setText(tr("Select the files to import (images, geometry and FBX scenes)."));
+        m_progress->setText(tr("Select the files to import (fonts, images, geometry and FBX scenes)."));
         return;
     }
     // One options dialog for the FBX scenes of the batch (ui §7.2, FX§1.4).

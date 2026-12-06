@@ -54,6 +54,7 @@ add_library(obccore STATIC
     model/SubsceneSession.cpp model/SubsceneSession.h
     model/ArchiveSession.cpp  model/ArchiveSession.h
     model/FileImport.cpp      model/FileImport.h
+    model/FontManagement.cpp  model/FontManagement.h
     model/ImageExport.cpp     model/ImageExport.h
     model/AssetExport.cpp     model/AssetExport.h
     model/EngineConfig.cpp    model/EngineConfig.h

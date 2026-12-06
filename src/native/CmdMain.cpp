@@ -90,6 +90,11 @@ QString configValue(const QString &key)
 
 } // namespace
 
+QString engineConfigValue(const QString &key)
+{
+    return configValue(key);
+}
+
 Reply Commands::mainGroup(ParsedCommand &c)
 {
     const QString loc = c.location;

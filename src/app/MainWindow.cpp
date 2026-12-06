@@ -13,6 +13,7 @@
 #include "m6/HistoryDock.h"
 #include "m6/M6Dialogs.h"
 #include "m6/SceneOverviewDock.h"
+#include "m6/FontManagementDock.h"
 #include "m6/MediaAssetsPanel.h"
 #include "m6/ScriptEditorDock.h"
 #include "m6/SubscenePage.h"
@@ -321,6 +322,10 @@ void MainWindow::buildDocks()
     makeDock(QStringLiteral("ScriptEditor"), tr("Script Editor"), m_scriptDock);
     m_overview = new SceneOverviewDock(m_engine.link());
     makeDock(QStringLiteral("SceneOverview"), tr("Scene Overview"), m_overview);
+    // Viz Engine fonts (AD§5.5): import font files, browse the font faces on the server.
+    m_fonts = new FontManagementDock(m_engine.link());
+    makeDock(QStringLiteral("FontManagement"), tr("Font Management"), m_fonts);
+    connect(m_fonts, &FontManagementDock::fontsChanged, m_assetView, [this] { m_assetView->assetSaved(m_assetView->currentFolder()); });
     // The Subscene page is a Container panel page (ui/editor-m6.md §4.2); the
     // original has no Subscene dock.
     m_subscenePage = new SubscenePage(m_engine.link(), m_engine.session());
@@ -373,7 +378,8 @@ void MainWindow::buildDefaultLayout()
     m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("History")], m_bottomLeftArea);
     m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("SceneOverview")], m_treeArea);
     m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("ScriptEditor")], m_bottomMidArea);
-    for (const char *id : {"History", "SceneOverview", "ScriptEditor"})
+    m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("FontManagement")], m_bottomMidArea);
+    for (const char *id : {"History", "SceneOverview", "ScriptEditor", "FontManagement"})
         m_docks[QString::fromLatin1(id)]->toggleView(false);
     if (ads::CDockWidget *console = m_docks.value(QStringLiteral("RendererConsole"))) {
         m_dm->addDockWidgetTabToArea(console, m_bottomMidArea);
@@ -547,7 +553,7 @@ void MainWindow::buildWorkspaceMenu()
     QMenu *docks = menu->addMenu(tr("Docks"));
     for (const char *id : {"SceneTree", "SceneEditor", "Container", "Camera", "Light", "Media", "Scene", "Plugins",
                            "AssetView", "Stage", "History", "ScriptEditor",
-                           "SceneOverview", "Preview", "RendererConsole"})
+                           "SceneOverview", "FontManagement", "Preview", "RendererConsole"})
         if (ads::CDockWidget *d = m_docks.value(QString::fromLatin1(id)))
             docks->addAction(d->toggleViewAction());
     menu->addSeparator();

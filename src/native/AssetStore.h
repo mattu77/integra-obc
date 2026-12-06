@@ -55,6 +55,9 @@ public:
     // "/folder/name" → the file of that name in the folder (any type when type = 0).
     virtual void findFile(const QString &path, int type, std::function<void(std::optional<codec::AssetId>)> cb) = 0;
     virtual void folderExists(const QString &folderPath, std::function<void(bool)> cb) = 0;
+    // Every file of `type` in the store, in any folder (FONT_LIBRARY, the font import's
+    // duplicate check); empty when offline.
+    virtual void listType(int type, std::function<void(QList<AssetInfo>)> cb) = 0;
     // Creates missing folders on the way (archive import, NP§5.3 rule 3).
     virtual void ensureFolder(const QString &folderPath, Done cb) = 0;
     virtual void isWritable(const QString &folderPath, std::function<void(bool)> cb) = 0;
@@ -125,6 +128,7 @@ public:
     void info(const codec::AssetId &id, std::function<void(std::optional<AssetInfo>)> cb) override;
     void findFile(const QString &path, int type, std::function<void(std::optional<codec::AssetId>)> cb) override;
     void folderExists(const QString &folderPath, std::function<void(bool)> cb) override;
+    void listType(int type, std::function<void(QList<AssetInfo>)> cb) override;
     void ensureFolder(const QString &folderPath, Done cb) override;
     void isWritable(const QString &folderPath, std::function<void(bool)> cb) override;
     void create(const QString &folderPath, const QString &name, const codec::AssetItem &item, const codec::AssetId &id,

@@ -54,6 +54,7 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     m6/HistoryDock.cpp m6/HistoryDock.h
     m6/ScriptEditorDock.cpp m6/ScriptEditorDock.h
     m6/SceneOverviewDock.cpp m6/SceneOverviewDock.h
+    m6/FontManagementDock.cpp m6/FontManagementDock.h
     m6/MediaAssetsPanel.cpp m6/MediaAssetsPanel.h
     m6/CommunicationPage.cpp m6/CommunicationPage.h
     m6/LiveInputsPage.cpp m6/VideoOutputPage.cpp m6/VideoOutputPage.h m6/ClipControls.cpp m6/ClipPlayersPage.cpp m6/LiveInputsPage.h

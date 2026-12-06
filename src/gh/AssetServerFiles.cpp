@@ -608,7 +608,7 @@ void AssetServerClient::doCreateFile(const GhNewFile &fileIn, Callback<GhUuid> c
     GhError bad;
     if (fileIn.folder.isNull())
         bad = GhError::refused(QStringLiteral("no folder"));
-    else if (!fileIn.restored && !isValidName(fileIn.name, &why))
+    else if (!fileIn.restored && !fileIn.engineName && !isValidName(fileIn.name, &why))
         bad = GhError::refused(why);
     else if (fileIn.type <= 0)
         bad = GhError::refused(QStringLiteral("no object type"));

@@ -176,6 +176,8 @@ if(TARGET Qt6::WebEngineWidgets)
     set_tests_properties(tst_db_webui PROPERTIES TIMEOUT 240
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu")
 endif()
+# Font import through the hub store (QUESTIONS "font import") against an in-process obc-db.
+obc_add_test(tst_font_import_hub obcdb obcnative)
 # DB4 (specs/db README §5 DB4): import-hub (read-only, GIOP trace), .via round
 # trip, backup under load + restore + check, trash, web routes, command line.
 obc_add_test(tst_db_maint obcdb)
@@ -660,6 +662,9 @@ set_tests_properties(tst_s6_remote_wayland PROPERTIES TIMEOUT 300 RUN_SERIAL ON 
     ENVIRONMENT "OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
 endif()
 obc_add_render_test(tst_r2k obcnative)
+# Font import (QUESTIONS "font import"): classic FONT IMPORT, the import task duplicate status,
+# the font library, the Import panel FONT jobs and the Font Management model (native backend).
+obc_add_render_test(tst_font_import obcnative obcnativetesting obccore)
 # Text fixes (specs/render/text-fix.md): V4 alignment / colour keys, classic 0557 and font slot.
 obc_add_render_test(tst_text_fix obcnative)
 obc_add_render_test(tst_screen_transform obcnative)

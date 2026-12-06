@@ -12,6 +12,8 @@
 #include <QFileInfo>
 #include <QSaveFile>
 
+#include <algorithm>
+
 namespace obc::native {
 
 void AssetStore::typeIdOf(const QString &typeName, std::function<void(int)> cb)
@@ -247,6 +249,28 @@ void MemoryAssetStore::folderExists(const QString &folderPath, std::function<voi
 {
     rescan();
     cb(m_folders.contains(normFolder(folderPath)));
+}
+
+void MemoryAssetStore::listType(int type, std::function<void(QList<AssetInfo>)> cb)
+{
+    QList<AssetInfo> out;
+    if (!m_online)
+        return cb(out);
+    rescan();
+    for (auto it = m_files.cbegin(); it != m_files.cend(); ++it) {
+        if (it->item.type != type)
+            continue;
+        AssetInfo i;
+        i.id = it.key();
+        i.name = QString::fromUtf8(it->item.name);
+        i.folderPath = it->folderPath;
+        i.type = type;
+        i.lockingUser = it->lockingUser;
+        i.lockedByUs = it->lockingUser == m_user;
+        out.append(i);
+    }
+    std::sort(out.begin(), out.end(), [](const AssetInfo &a, const AssetInfo &b) { return a.path() < b.path(); });
+    cb(out);
 }
 
 void MemoryAssetStore::ensureFolder(const QString &folderPath, Done cb)
