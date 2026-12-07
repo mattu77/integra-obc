@@ -4,7 +4,7 @@
 # packaging/build-arch.sh builds it in a container for the release.
 pkgbase=integra-obc
 pkgname=(integra-obc integra-obc-sdk)
-pkgver=0.1.13
+pkgver=0.1.14
 pkgrel=1
 pkgdesc='OBC Editor, OBC Renderer and OBC Database: scene editor, renderer and asset database for broadcast graphics'
 arch=(x86_64)

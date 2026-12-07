@@ -938,6 +938,7 @@ void MainWindow::wireEngine()
     connect(&m_gh, &gh::AssetServerClient::stateChanged, this, &MainWindow::updateAssetServerStatus);
     connect(&m_gh, &gh::AssetServerClient::loggedIn, this, [this] {
         updateAssetServerStatus();
+        shareHubLogin(); // auto-login and reconnects (the dialog's login: credentialsUsed)
         if (m_auto.active() && !m_autoStarted)
             runAutomation();
         // Test hook: close the window this long after the login, as the user
@@ -1703,6 +1704,21 @@ void MainWindow::reconnectAssetServer()
     startAssetServer(nullptr);
 }
 
+void MainWindow::shareHubLogin()
+{
+    if (m_closing || !m_gh.isLoggedIn() || m_sessionUser.isEmpty() || m_sessionPassword.isEmpty())
+        return;
+    EngineBackend::HubLogin hub;
+    hub.user = m_sessionUser;
+    hub.password = m_sessionPassword;
+    hub.host = m_gh.config().namingHost;
+    hub.port = m_gh.config().namingPort;
+    hub.server = m_gh.config().serverName;
+    // Memory only: the settings keep the password only with "Remember password" (as before).
+    if (EngineBackend::setHubLogin(hub))
+        m_engine.refreshAssetServerStatus(); // "asset server CONNECTED …" once the renderer has it
+}
+
 void MainWindow::showLoginDialog(const QString &error)
 {
     if (m_loginDialogOpen || m_closing)
@@ -1721,6 +1737,7 @@ void MainWindow::showLoginDialog(const QString &error)
     connect(dlg, &LoginDialog::credentialsUsed, this, [this](const QString &user, const QString &pw) {
         m_sessionUser = user;
         m_sessionPassword = pw;
+        shareHubLogin();
     });
     dlg->open();
 }

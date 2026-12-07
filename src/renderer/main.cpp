@@ -80,7 +80,11 @@ GUI channel and lifecycle (specs/native/split/):
   --gui-listen <addr>        GUI listen address (default 127.0.0.1)
   --ready-fd <fd>            write "READY gui=<port> binary=<port> view=<…> pid=<pid>" to this fd (else stdout)
   --owner-pid <pid>          the editor process that may claim ownership (MAIN*GUI*PID SET)
-  --hub-password-fd <fd>     read the hub password from this inherited descriptor
+  --hub-password-fd <fd>     read the hub password (the first line) from this inherited descriptor
+  --hub-login-fd <fd>        an inherited pipe kept open by the editor that spawned us: each line
+                             "LOGIN<TAB>user<TAB>host<TAB>port<TAB>server<TAB>password" logs in to
+                             that asset server (or replaces the session); with --offline too. It may
+                             be the --hub-password-fd descriptor (its later lines). EOF: no more logins
   --console, --no-console, -C   show / do not show the console window (default: when a display exists)
   --console-stdin, --no-console-stdin   read console commands from stdin (default: when stdin is a terminal)
   --reload <pid>             Windows: the running renderer <pid> re-reads its configuration, as SIGHUP does
@@ -222,6 +226,7 @@ int main(int argc, char **argv)
     int instance = 1;
     bool listEncoders = false;
     bool headless = false, printConfig = false, listMonitors = false, noOutputs = false, hubGiven = false;
+    QString hubPasswordArg, hubLoginArg;
     QList<QPair<QString, QString>> sets; // in order
     LaunchOptions launch;
     launch.withEditor = QStringLiteral("-");
@@ -266,8 +271,15 @@ int main(int argc, char **argv)
             launch.readyFd = inheritedDescriptor(v, false);
         else if (a.option(QStringLiteral("--owner-pid"), &v))
             launch.ownerPid = v.toLongLong();
-        else if (a.option(QStringLiteral("--hub-password-fd"), &v))
-            launch.hubPasswordFd = inheritedDescriptor(v, true);
+        else if (a.option(QStringLiteral("--hub-password-fd"), &v)) {
+            hubPasswordArg = v;
+            launch.hubPasswordFd = v == hubLoginArg && launch.hubLoginFd >= 0 ? launch.hubLoginFd : inheritedDescriptor(v, true);
+        } else if (a.option(QStringLiteral("--hub-login-fd"), &v)) {
+            // The same pipe as --hub-password-fd: one descriptor (on Windows one CRT
+            // descriptor per handle, or closing one would close the other's handle).
+            hubLoginArg = v;
+            launch.hubLoginFd = v == hubPasswordArg && launch.hubPasswordFd >= 0 ? launch.hubPasswordFd : inheritedDescriptor(v, true);
+        }
         else if (arg == QLatin1String("--console"))
             launch.console = true;
         else if (arg == QLatin1String("--no-console") || arg == QLatin1String("-C"))

@@ -415,6 +415,26 @@ void EngineLink::log(QChar dir, const QString &line)
 // ---------------------------------------------------------------------------
 // Startup handshake
 
+void EngineLink::refreshDatabaseStatus(QObject *context, std::function<void(const QString &)> done)
+{
+    send(QStringLiteral("DATABASE STATUS"), context, [this, done](const EngineReply &r) {
+        if (!r.ok()) {
+            if (done)
+                done(QString());
+            return;
+        }
+        const QStringList w = ReplyParser::words(r.payload);
+        m_info.dbState = w.value(0);
+        m_info.dbUser = w.value(1);
+        m_info.dbServer = w.value(2);
+        m_info.dbNamingHost = w.value(3);
+        m_info.dbNamingPort = w.value(4).toInt();
+        m_info.dbTimeout = w.value(5).toInt();
+        if (done)
+            done(m_info.dbState);
+    });
+}
+
 void EngineLink::startHandshake(qint64 guiPid)
 {
     if (guiPid < 0)

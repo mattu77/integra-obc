@@ -2,7 +2,8 @@
 // SL§3.3, SL§5.1, SL§6.1): the binary next to the editor's executable or in
 // PATH (`engine/renderer`, OBC_RENDERER), `--mode edit --instance <n>
 // --owner-pid <our pid> --ready-fd 3 [--hub … --hub-password-fd 4 | --offline]
-// <engine/args>`, a child-process modifier with setsid() (the renderer must
+// --hub-login-fd 4 <engine/args>` (fd 4 stays open for later logins,
+// sendHubLogin()), a child-process modifier with setsid() (the renderer must
 // survive the editor's terminal and an editor crash), stdin from /dev/null,
 // stdout and stderr not connected to the editor, the READY line read from an
 // anonymous pipe without blocking the GUI thread, the exit status watched for
@@ -54,6 +55,11 @@ public:
     // Spawns and waits for READY (pumping events); false with `error`.
     bool startBlocking(const Spawn &spawn, QString *error = nullptr);
     const Spawn &lastSpawn() const { return m_spawn; }
+    // SL§8: the user logged in after the spawn: the login goes to the running renderer
+    // through the pipe (`LOGIN\t<user>\t<host>\t<port>\t<server>\t<password>\n`; no
+    // field may hold a tab or line break). True when sent, or when this renderer has
+    // that login already (from its spawn or an earlier call).
+    bool sendHubLogin(const Hub &hub, QString *error = nullptr);
 
     quint16 guiPort() const { return m_guiPort; }
     quint16 binaryPort() const { return m_binaryPort; }
@@ -79,6 +85,11 @@ signals:
 
 private:
     void closeReadyPipe();
+    void closeLoginPipe();
+    bool loginPipeOpen() const;
+    bool writeLoginPipe(QByteArray bytes);
+    static bool validLoginFields(const Hub &hub);
+    static QByteArray loginKey(const Hub &hub);
     void onReadyReadable();
     void onFinished(int code, QProcess::ExitStatus status);
     bool parseReady();
@@ -92,6 +103,9 @@ private:
     QSocketNotifier *m_readyNotifier = nullptr;
     QTimer *m_readyTimer = nullptr;
     QByteArray m_readyLine;
+    int m_loginFd = -1;             // our write end of the password / login pipe
+    void *m_loginHandle = nullptr;  // Windows: the same
+    QByteArray m_loginKey;          // the login the renderer has (loginKey()); "" = none
     bool m_ready = false;
     bool m_finishing = false;
     bool m_detached = false;

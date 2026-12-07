@@ -515,18 +515,15 @@ int RendererApp::connectAssets()
     QString password = qEnvironmentVariable("OBC_GH_PASSWORD");
     if (m_options.hubPasswordFd >= 0) {
         // SL§8: the password from an inherited pipe (never on the command line or in a file).
+        // One byte at a time: the same pipe may carry the editor's later LOGIN lines
+        // (--hub-login-fd), which stay for the login reader.
         QByteArray bytes;
-        char buf[256];
-        for (;;) {
-            const ssize_t n = ::read(m_options.hubPasswordFd, buf, sizeof buf);
-            if (n <= 0)
-                break;
-            bytes.append(buf, n);
-            if (bytes.contains('\n'))
-                break;
-        }
-        ::close(m_options.hubPasswordFd);
-        password = QString::fromUtf8(bytes.left(bytes.indexOf('\n') < 0 ? bytes.size() : bytes.indexOf('\n')));
+        char c = 0;
+        while (bytes.size() < 4096 && ::read(m_options.hubPasswordFd, &c, 1) == 1 && c != '\n')
+            bytes.append(c);
+        if (m_options.hubPasswordFd != m_options.hubLoginFd)
+            ::close(m_options.hubPasswordFd);
+        password = QString::fromUtf8(bytes);
         con::info(con::Kind::Hub, QStringLiteral("hub password read from the inherited descriptor"));
     }
     if (const QString pf = m_config.value(QStringLiteral("hub.passwordFile")); password.isEmpty() && !pf.isEmpty()) {
@@ -600,6 +597,130 @@ int RendererApp::connectAssets()
     }
     con::error(con::Kind::Hub, QStringLiteral("hub login failed for 30 s and hub.offline is false"));
     return 5;
+}
+
+void RendererApp::startHubLoginPipe()
+{
+    // SL§8: an editor that spawned us without a login (it was not logged in yet) keeps the
+    // write end of this pipe and sends `LOGIN\t<user>\t<host>\t<port>\t<server>\t<password>\n`
+    // once its user logs in. A blocking reader thread; EOF (the editor ended or detached us)
+    // ends it. The descriptor is never closed by us while the thread may read it.
+    const int fd = m_options.hubLoginFd;
+    if (fd < 0 || m_loginPipe)
+        return;
+    m_loginPipe = std::make_shared<LoginPipe>();
+    m_loginPipe->app = this;
+    std::thread([fd, pipe = m_loginPipe] {
+        QByteArray buf;
+        char chunk[512];
+        for (;;) {
+            const auto n = ::read(fd, chunk, sizeof chunk);
+            if (n <= 0)
+                break;
+            buf.append(chunk, qsizetype(n));
+            for (qsizetype nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+                QByteArray line = buf.left(nl);
+                buf.remove(0, nl + 1);
+                if (line.endsWith('\r'))
+                    line.chop(1);
+                QMutexLocker lock(&pipe->mutex);
+                if (!pipe->app)
+                    return;
+                RendererApp *app = pipe->app;
+                // Posted to the interpreter thread (where the hub client and the store live);
+                // Qt drops the event if the app is gone before it runs.
+                QMetaObject::invokeMethod(app, [app, line] { app->onHubLoginLine(line); }, Qt::QueuedConnection);
+            }
+            if (buf.size() > 8192)
+                buf.clear(); // no line that long is ours
+        }
+        buf.fill('\0');
+        ::close(fd);
+    }).detach();
+    con::info(con::Kind::Hub, QStringLiteral("waiting for the editor's asset-server login on the inherited descriptor"));
+}
+
+void RendererApp::onHubLoginLine(const QByteArray &line)
+{
+    // Interpreter thread.
+    const QList<QByteArray> f = line.split('\t');
+    if (f.size() != 6 || f[0] != "LOGIN") {
+        con::warning(con::Kind::Hub, QStringLiteral("hub login pipe: a line that is not LOGIN was ignored"));
+        return;
+    }
+    if (m_stopRequested)
+        return;
+    if (!m_config.value(QStringLiteral("assets.dir")).isEmpty()) {
+        con::info(con::Kind::Hub, QStringLiteral("hub login from the editor ignored: assets come from assets.dir"));
+        return;
+    }
+    gh::GhServerConfig cfg;
+    cfg.namingHost = QString::fromUtf8(f[2]);
+    if (const uint port = f[3].toUInt(); port > 0 && port < 65536)
+        cfg.namingPort = quint16(port);
+    cfg.serverName = QString::fromUtf8(f[4]);
+    if (cfg.serverName.isEmpty())
+        cfg.serverName = m_config.value(QStringLiteral("hub.server")); // the configured / default name
+    const QString user = QString::fromUtf8(f[1]);
+    const QString password = QString::fromUtf8(f[5]);
+    if (user.isEmpty() || cfg.namingHost.isEmpty()) {
+        con::warning(con::Kind::Hub, QStringLiteral("hub login pipe: LOGIN without a user or host ignored"));
+        return;
+    }
+    if (m_hubPending) {
+        // A newer login replaces the one still in progress.
+        m_hubPending->disconnect(this);
+        m_hubPending->disconnectFromServer();
+        m_hubPending.release()->deleteLater();
+    }
+    con::info(con::Kind::Hub, QStringLiteral("logging in to %1@%2 as %3 (login from the editor)").arg(cfg.serverName, cfg.namingHost, user));
+    m_hubPending = std::make_unique<gh::AssetServerClient>();
+    gh::AssetServerClient *client = m_hubPending.get();
+    const quint64 seq = ++m_hubLoginSeq;
+    connect(client, &gh::AssetServerClient::loggedIn, this, [this, seq, user] { finishHubLogin(seq, true, {}, user); });
+    connect(client, &gh::AssetServerClient::loginFailed, this, [this, seq, user](const QString &e) { finishHubLogin(seq, false, e, user); });
+    connect(client, &gh::AssetServerClient::connectionFailed, this, [this, seq, user](const QString &e) { finishHubLogin(seq, false, e, user); });
+    // One attempt (the editor's own login just succeeded with these credentials).
+    QTimer::singleShot(15000, this, [this, seq, user] { finishHubLogin(seq, false, QStringLiteral("timeout"), user); });
+    client->connectToServer(cfg);
+    client->login(user, password);
+}
+
+void RendererApp::finishHubLogin(quint64 seq, bool ok, const QString &why, const QString &user)
+{
+    // Interpreter thread; called from a signal of m_hubPending (deleted later, never here).
+    // `seq` names the attempt: a late timeout of an earlier one finds another attempt.
+    if (!m_hubPending || seq != m_hubLoginSeq)
+        return;
+    std::unique_ptr<gh::AssetServerClient> client = std::move(m_hubPending);
+    client->disconnect(this);
+    if (!ok || m_stopRequested) {
+        con::warning(con::Kind::Hub, QStringLiteral("hub login from the editor failed: %1").arg(why.isEmpty() ? QStringLiteral("unknown error") : why));
+        client->disconnectFromServer();
+        client.release()->deleteLater();
+        return;
+    }
+    const gh::GhServerConfig cfg = client->config();
+    con::info(con::Kind::Hub, QStringLiteral("logged in to %1@%2 as %3 (hub version %4)").arg(cfg.serverName, cfg.namingHost, user, client->serverVersion()));
+    // The new session replaces the old one: the store first (commands from now on use it),
+    // then the old session logs off without blocking this thread.
+    std::unique_ptr<gh::AssetServerClient> old = std::move(m_hub);
+    m_hub = std::move(client);
+    m_store = native::AssetStore::forHub(m_hub.get());
+    if (m_interpreter)
+        m_interpreter->setAssetStore(m_store);
+    if (m_controller)
+        m_controller->setHubInfo(cfg.serverName + u'@' + cfg.namingHost, m_hub->serverVersion());
+    if (old) {
+        gh::AssetServerClient *o = old.release();
+        con::info(con::Kind::Hub, QStringLiteral("previous hub session of %1 logs off").arg(o->userName()));
+        o->logoff([o](const gh::GhError &) {
+            o->disconnectFromServer();
+            o->deleteLater();
+        });
+        QTimer::singleShot(3000, o, [o] { o->deleteLater(); }); // a logoff that never answers
+    }
+    publishState();
 }
 
 int RendererApp::startCore()
@@ -744,6 +865,7 @@ int RendererApp::startCore()
     logBanner();
     announceReady();
     publishState();
+    startHubLoginPipe();
     if (m_options.bench)
         QTimer::singleShot(0, this, [this] { runBench(); });
     return 0;
@@ -2299,6 +2421,17 @@ void RendererApp::applyClipPlayers(const RendererConfig &config)
 void RendererApp::shutdownCore()
 {
     con::info(con::Kind::System, QStringLiteral("shutdown: stop accepting"));
+    if (m_loginPipe) {
+        // The reader thread stays blocked in read() until the editor closes the pipe
+        // (or this process ends); it posts no more lines.
+        QMutexLocker lock(&m_loginPipe->mutex);
+        m_loginPipe->app = nullptr;
+    }
+    if (m_hubPending) {
+        m_hubPending->disconnect(this);
+        m_hubPending->disconnectFromServer();
+        m_hubPending.reset();
+    }
     if (m_statsThread) {
         m_statsThread->quit();
         m_statsThread->wait();

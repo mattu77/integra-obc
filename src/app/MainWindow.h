@@ -150,6 +150,9 @@ private:
     void startAssetServer(const EngineInfo *info);
     void showLoginDialog(const QString &error = {});
     void reconnectAssetServer();
+    // SL§8: the session's login (in memory) for spawned renderers; a running one that
+    // lacks it gets it through its pipe at once.
+    void shareHubLogin();
     void updateAssetServerStatus();
     void saveScene();
     void saveSceneAs();

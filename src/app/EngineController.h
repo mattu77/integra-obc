@@ -72,6 +72,10 @@ public:
     // The stage's field rate from the output format (A§1.2); USER_DEFINED and
     // FULLSCREEN take the rate of CONFIGURATION*VIDEO*USER_DEFINED.
     void readOutputFormat();
+    // The renderer was handed a hub login after the handshake (SL§8): DATABASE STATUS is
+    // read again (each second, up to `attempts` times, until CONNECTED) and the
+    // connection details ("asset server CONNECTED …") follow.
+    void refreshAssetServerStatus(int attempts = 20);
     // Another client (e.g. the original GUI) has scene editors with windows:
     // we then never push/pop undo instances (scene-tree-commands.md §3.3).
     bool foreignGuiPresent() const { return m_backend->foreignClientsPresent(); }
@@ -218,6 +222,7 @@ private:
     static std::unique_ptr<CommandBackend> makeBackend();
     void onConnected();
     void onHandshake(const EngineInfo &info);
+    QString connectionDetails(const EngineInfo &info) const;
     void onViewReady(const QString &editor);
     // Shows `handle` on our editor; closes `closeAfter` (one of ours) once the
     // editor no longer shows it.

@@ -71,6 +71,9 @@ public:
     // Runs the startup handshake (spec: "Startup handshake").
     // Emits handshakeFinished() or handshakeFailed().
     void startHandshake(qint64 guiPid = -1);
+    // DATABASE STATUS again (the renderer logged in after the handshake, SL§8): engineInfo()'s
+    // db fields follow; `done` runs after the reply (with its first word, "" on an error).
+    void refreshDatabaseStatus(QObject *context, std::function<void(const QString &state)> done);
 
 signals:
     // An OBC renderer's pushed state (`0 OBC_STATE …`, SG§4; `0 OBC_CONSOLE …`, the

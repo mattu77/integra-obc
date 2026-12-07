@@ -59,12 +59,15 @@ public:
     static void setSelection(const EngineSelection &selection);
     static const EngineSelection &selection();
     // SL§8: the editor's hub login handed to spawned renderers through a pipe
-    // (set by main() from the asset-server settings / OBC_GH_PASSWORD; in memory only).
+    // (set by main() from the asset-server settings / OBC_GH_PASSWORD, and by the
+    // main window after a login; in memory only). A complete login also goes at once
+    // to the running renderers this process spawned (ProcessLauncher::sendHubLogin);
+    // true when at least one has it now.
     struct HubLogin {
         QString user, host, server, password;
         quint16 port = 0;
     };
-    static void setHubLogin(const HubLogin &login);
+    static bool setHubLogin(const HubLogin &login);
     static void setEndpoint(const QString &host, quint16 port, quint16 binaryPort = 0);
     static QString endpointHost();
     static quint16 endpointPort();

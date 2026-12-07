@@ -1,6 +1,7 @@
 #include "ProcessLauncher.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -20,6 +21,8 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <fcntl.h>
 #endif
 
 namespace obc {
@@ -47,6 +50,7 @@ ProcessLauncher::ProcessLauncher(QObject *parent) : QObject(parent) {}
 ProcessLauncher::~ProcessLauncher()
 {
     closeReadyPipe();
+    closeLoginPipe();
     if (m_detached) {
         if (m_process) {
             // Not ours to end: forget the QProcess without touching the child.
@@ -130,6 +134,95 @@ void ProcessLauncher::closeReadyPipe()
 #endif
 }
 
+bool ProcessLauncher::validLoginFields(const Hub &hub)
+{
+    // One line of tab-separated fields: no field may hold a tab or a line break.
+    for (const QString *f : {&hub.user, &hub.host, &hub.server, &hub.password})
+        if (f->contains(u'\t') || f->contains(u'\n') || f->contains(u'\r'))
+            return false;
+    return true;
+}
+
+QByteArray ProcessLauncher::loginKey(const Hub &hub)
+{
+    // Who is logged in where; the password only as a hash (a changed password is a new login).
+    return (hub.user + u'\t' + hub.host + u'\t' + QString::number(hub.port) + u'\t' + hub.server).toUtf8() + '\t'
+         + QCryptographicHash::hash(hub.password.toUtf8(), QCryptographicHash::Sha256).toHex();
+}
+
+void ProcessLauncher::closeLoginPipe()
+{
+#ifdef Q_OS_WIN
+    if (m_loginHandle) {
+        ::CloseHandle(m_loginHandle);
+        m_loginHandle = nullptr;
+    }
+#else
+    if (m_loginFd >= 0) {
+        ::close(m_loginFd);
+        m_loginFd = -1;
+    }
+#endif
+    m_loginKey.clear();
+}
+
+bool ProcessLauncher::loginPipeOpen() const
+{
+#ifdef Q_OS_WIN
+    return m_loginHandle != nullptr;
+#else
+    return m_loginFd >= 0;
+#endif
+}
+
+bool ProcessLauncher::writeLoginPipe(QByteArray bytes)
+{
+    bool ok = true;
+#ifdef Q_OS_WIN
+    DWORD written = 0;
+    ok = m_loginHandle && ::WriteFile(m_loginHandle, bytes.constData(), DWORD(bytes.size()), &written, nullptr) && written == DWORD(bytes.size());
+#else
+    // A renderer that ended makes the write fail with EPIPE: no SIGPIPE for the editor.
+    void (*previous)(int) = std::signal(SIGPIPE, SIG_IGN);
+    qsizetype off = 0;
+    while (m_loginFd >= 0 && off < bytes.size()) {
+        const ssize_t n = ::write(m_loginFd, bytes.constData() + off, size_t(bytes.size() - off));
+        if (n <= 0)
+            break; // EPIPE, or a full pipe (non-blocking): the renderer does not read
+        off += n;
+    }
+    std::signal(SIGPIPE, previous == SIG_ERR ? SIG_DFL : previous);
+    ok = m_loginFd >= 0 && off == bytes.size();
+#endif
+    bytes.fill('\0'); // the password does not stay in this buffer
+    return ok;
+}
+
+bool ProcessLauncher::sendHubLogin(const Hub &hub, QString *error)
+{
+    auto fail = [error](const QString &e) {
+        if (error)
+            *error = e;
+        return false;
+    };
+    if (hub.user.isEmpty() || hub.host.isEmpty() || hub.password.isEmpty())
+        return fail(QStringLiteral("incomplete login"));
+    if (!validLoginFields(hub))
+        return fail(QStringLiteral("a login field holds a tab or a line break"));
+    if (!running() || !loginPipeOpen())
+        return fail(QStringLiteral("no spawned renderer to log in"));
+    const QByteArray key = loginKey(hub);
+    if (key == m_loginKey)
+        return true; // that renderer has this login already
+    QByteArray line = "LOGIN\t" + hub.user.toUtf8() + '\t' + hub.host.toUtf8() + '\t' + QByteArray::number(hub.port) + '\t' + hub.server.toUtf8() + '\t'
+                    + hub.password.toUtf8() + '\n';
+    if (!writeLoginPipe(std::move(line)))
+        return fail(QStringLiteral("cannot write to the renderer's login pipe"));
+    m_loginKey = key;
+    qCInfo(lcLaunch).noquote() << "hub login of" << hub.user << "sent to renderer pid" << m_pid;
+    return true;
+}
+
 bool ProcessLauncher::start(const Spawn &spawn, QString *error)
 {
     if (m_process) {
@@ -149,8 +242,9 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
             *error = QStringLiteral("obc-renderer not found (next to the editor, in PATH, or OBC_RENDERER)");
         return false;
     }
+    closeLoginPipe();
     const Hub &hub = spawn.hub;
-    const bool withHub = !hub.user.isEmpty() && !hub.host.isEmpty() && !hub.password.isEmpty();
+    const bool withHub = !hub.user.isEmpty() && !hub.host.isEmpty() && !hub.password.isEmpty() && validLoginFields(hub);
 #ifdef Q_OS_WIN
     // Windows has no fd 3 and 4 to arrange in the child: both pipes are anonymous,
     // only the child's ends are inheritable, and their handle values go on the
@@ -163,16 +257,15 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
         return false;
     }
     ::SetHandleInformation(readyRead, HANDLE_FLAG_INHERIT, 0);
-    if (withHub) {
-        if (!::CreatePipe(&pwRead, &pwWrite, &inherit, 0)) {
-            ::CloseHandle(readyRead);
-            ::CloseHandle(readyWrite);
-            if (error)
-                *error = QStringLiteral("cannot create the password pipe");
-            return false;
-        }
-        ::SetHandleInformation(pwWrite, HANDLE_FLAG_INHERIT, 0);
+    // The password / login pipe always exists: the editor keeps its write end for a later login.
+    if (!::CreatePipe(&pwRead, &pwWrite, &inherit, 0)) {
+        ::CloseHandle(readyRead);
+        ::CloseHandle(readyWrite);
+        if (error)
+            *error = QStringLiteral("cannot create the password pipe");
+        return false;
     }
+    ::SetHandleInformation(pwWrite, HANDLE_FLAG_INHERIT, 0);
     const QString readyArg = QString::number(quintptr(readyWrite)), pwArg = QString::number(quintptr(pwRead));
 #else
     int ready[2] = {-1, -1}, pw[2] = {-1, -1};
@@ -181,13 +274,19 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
             *error = QStringLiteral("cannot create the READY pipe");
         return false;
     }
-    if (withHub && ::pipe(pw) != 0) {
+    // The password / login pipe always exists: the editor keeps its write end for a later login.
+    if (::pipe(pw) != 0) {
         ::close(ready[0]);
         ::close(ready[1]);
         if (error)
             *error = QStringLiteral("cannot create the password pipe");
         return false;
     }
+    // Our ends stay out of every child (this renderer and the ones spawned later): a
+    // renderer holding a write end would never see EOF.
+    ::fcntl(ready[0], F_SETFD, FD_CLOEXEC);
+    ::fcntl(pw[1], F_SETFD, FD_CLOEXEC);
+    ::fcntl(pw[1], F_SETFL, ::fcntl(pw[1], F_GETFL) | O_NONBLOCK);
     const QString readyArg = QStringLiteral("3"), pwArg = QStringLiteral("4");
 #endif
     // SL§3.3: the argument list; the hub password only through the pipe.
@@ -208,6 +307,8 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
     } else {
         args << QStringLiteral("--offline");
     }
+    // SL§8: later logins (sendHubLogin) on the same pipe, after the password line if any.
+    args << QStringLiteral("--hub-login-fd") << pwArg;
     args << spawn.extraArgs;
     m_process = new QProcess(this);
 #ifdef Q_OS_WIN
@@ -218,14 +319,14 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
     });
 #else
     const int readyWrite = ready[1], pwRead = pw[0];
-    m_process->setChildProcessModifier([readyWrite, pwRead, withHub] {
+    m_process->setChildProcessModifier([readyWrite, pwRead] {
         // SL§3.3: the child must not die with the editor's terminal or group; no PR_SET_PDEATHSIG.
         ::setsid();
         if (readyWrite != 3) {
             ::dup2(readyWrite, 3);
             ::close(readyWrite);
         }
-        if (withHub && pwRead != 4) {
+        if (pwRead != 4) {
             ::dup2(pwRead, 4);
             ::close(pwRead);
         }
@@ -247,12 +348,10 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
     m_process->start(exe, args);
 #ifdef Q_OS_WIN
     ::CloseHandle(readyWrite);
-    if (withHub)
-        ::CloseHandle(pwRead);
+    ::CloseHandle(pwRead);
     if (!m_process->waitForStarted(5000)) {
         ::CloseHandle(readyRead);
-        if (withHub)
-            ::CloseHandle(pwWrite);
+        ::CloseHandle(pwWrite);
         if (error)
             *error = QStringLiteral("cannot start %1: %2").arg(exe, m_process->errorString());
         m_process->deleteLater();
@@ -260,12 +359,12 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
         return false;
     }
     m_pid = m_process->processId();
+    m_loginHandle = pwWrite;
     if (withHub) {
-        const QByteArray secret = hub.password.toUtf8() + '\n';
-        DWORD written = 0;
-        ::WriteFile(pwWrite, secret.constData(), DWORD(secret.size()), &written, nullptr);
-        ::CloseHandle(pwWrite);
+        writeLoginPipe(hub.password.toUtf8() + '\n');
+        m_loginKey = loginKey(hub);
     }
+    m_spawn.hub.password.clear(); // written into the pipe, then forgotten (a restart takes the current login)
     // An anonymous pipe cannot be waited on by the event loop: looked at every 50 ms.
     m_readyHandle = readyRead;
     m_readyFd = 0; // "the pipe is open", as on Unix
@@ -273,14 +372,11 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
     connect(m_readyPoll, &QTimer::timeout, this, [this] { onReadyReadable(); });
     m_readyPoll->start(50);
 #else
-    m_process->start(exe, args);
     ::close(ready[1]);
-    if (withHub)
-        ::close(pw[0]);
+    ::close(pw[0]);
     if (!m_process->waitForStarted(5000)) {
         ::close(ready[0]);
-        if (withHub)
-            ::close(pw[1]);
+        ::close(pw[1]);
         if (error)
             *error = QStringLiteral("cannot start %1: %2").arg(exe, m_process->errorString());
         m_process->deleteLater();
@@ -288,17 +384,12 @@ bool ProcessLauncher::start(const Spawn &spawn, QString *error)
         return false;
     }
     m_pid = m_process->processId();
+    m_loginFd = pw[1];
     if (withHub) {
-        const QByteArray secret = hub.password.toUtf8() + '\n';
-        qsizetype off = 0;
-        while (off < secret.size()) {
-            const ssize_t n = ::write(pw[1], secret.constData() + off, size_t(secret.size() - off));
-            if (n <= 0)
-                break;
-            off += n;
-        }
-        ::close(pw[1]);
+        writeLoginPipe(hub.password.toUtf8() + '\n');
+        m_loginKey = loginKey(hub);
     }
+    m_spawn.hub.password.clear(); // written into the pipe, then forgotten (a restart takes the current login)
     m_readyFd = ready[0];
     m_readyNotifier = new QSocketNotifier(m_readyFd, QSocketNotifier::Read, this);
     connect(m_readyNotifier, &QSocketNotifier::activated, this, [this] { onReadyReadable(); });
@@ -425,6 +516,7 @@ void ProcessLauncher::finish(int waitMs)
         return;
     m_finishing = true;
     closeReadyPipe();
+    closeLoginPipe();
     if (running() && !m_process->waitForFinished(waitMs)) {
         qCWarning(lcLaunch) << "obc-renderer did not exit after MAIN EXIT: SIGTERM";
         m_process->terminate();
@@ -451,6 +543,7 @@ void ProcessLauncher::detach()
 {
     m_detached = true;
     closeReadyPipe();
+    closeLoginPipe(); // the renderer reads EOF: no more logins from us
 }
 
 QString ProcessLauncher::lastOutput() const

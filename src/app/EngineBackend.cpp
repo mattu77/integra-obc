@@ -118,6 +118,13 @@ EngineBackend::HubLogin &hubLoginRef()
     return h;
 }
 
+// Every backend (the private renderers' launchers get later logins too).
+QList<EngineBackend *> &backendsRef()
+{
+    static QList<EngineBackend *> l;
+    return l;
+}
+
 QString runtimeDir()
 {
     QString d = qEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -139,9 +146,34 @@ const EngineSelection &EngineBackend::selection()
     return selectionRef();
 }
 
-void EngineBackend::setHubLogin(const HubLogin &login)
+bool EngineBackend::setHubLogin(const HubLogin &login)
 {
     hubLoginRef() = login;
+    if (login.user.isEmpty() || login.host.isEmpty() || login.password.isEmpty())
+        return false;
+    // SL§8: renderers this process spawned without a login (or with another one) get it
+    // through their pipe now; ones spawned later get it at the spawn.
+    ProcessLauncher::Hub hub;
+    hub.user = login.user;
+    hub.host = login.host;
+    hub.port = login.port;
+    hub.server = login.server;
+    hub.password = login.password;
+    bool sent = false;
+    auto push = [&](ProcessLauncher *l) {
+        if (!l || !l->running())
+            return;
+        QString error;
+        if (l->sendHubLogin(hub, &error))
+            sent = true;
+        else
+            qCWarning(lcViz).noquote() << "hub login not handed to renderer pid" << l->pid() << ":" << error;
+    };
+    push(ownedLauncher().get());
+    for (EngineBackend *b : std::as_const(backendsRef()))
+        push(b->m_privLauncher.get());
+    hub.password.fill(u'\0');
+    return sent;
 }
 
 QString EngineBackend::sessionFile(int instance)
@@ -276,6 +308,7 @@ EngineBackend::EngineBackend(QObject *parent)
     // The third argument of EDITOR CREATE is a *unique editor id*: creating
     // "SCENE_EDITOR_0" again returns the original GUI's editor. Use our own.
     m_editorName = qEnvironmentVariable("OBC_EDITOR_ID", QStringLiteral("OBC_SCENE_EDITOR_0"));
+    backendsRef().append(this);
     connect(this, &EngineLink::connected, this, [this] {
         m_backoffS = 1;
         if (m_backoff)
@@ -491,7 +524,10 @@ void EngineBackend::refreshSessionToken(const BackendCapabilities &caps)
     });
 }
 
-EngineBackend::~EngineBackend() = default;
+EngineBackend::~EngineBackend()
+{
+    backendsRef().removeAll(this);
+}
 
 void EngineBackend::setEngineHost(EngineHost *host)
 {

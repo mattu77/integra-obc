@@ -78,6 +78,7 @@ struct LaunchOptions {
     // The split (specs/native/split/lifecycle.md SL§2.2).
     int readyFd = -1;        // --ready-fd: where the READY line goes (-1: stdout)
     int hubPasswordFd = -1;  // --hub-password-fd
+    int hubLoginFd = -1;     // --hub-login-fd: later LOGIN lines from the editor (may equal hubPasswordFd)
     qint64 ownerPid = 0;     // --owner-pid
     bool console = true;     // --console / --no-console: the console window (SC§2.1)
     bool consoleStdin = true; // --console-stdin / --no-console-stdin (SC§7; default: when stdin is a TTY)
@@ -132,6 +133,11 @@ private:
     void shutdownCore();
     void reloadCore();
     int connectAssets();
+    // SL§8: the editor's later logins through the --hub-login-fd pipe (a reader thread,
+    // the login itself asynchronous on the interpreter thread).
+    void startHubLoginPipe();
+    void onHubLoginLine(const QByteArray &line);
+    void finishHubLogin(quint64 seq, bool ok, const QString &why, const QString &user);
     int startGui();
     void startO5Ports(const server::ServerConfig &external);
     server::ServerConfig externalConfig() const; // the 6100 server's configuration
@@ -178,6 +184,13 @@ private:
     QObject *m_main = nullptr; // a main-thread context for runOnMain()
     QSize m_screenPixels;
     std::unique_ptr<gh::AssetServerClient> m_hub;
+    std::unique_ptr<gh::AssetServerClient> m_hubPending; // a pipe login in progress
+    quint64 m_hubLoginSeq = 0;
+    struct LoginPipe {
+        QMutex mutex;
+        RendererApp *app = nullptr; // cleared at shutdown: the reader thread posts no more lines
+    };
+    std::shared_ptr<LoginPipe> m_loginPipe;
     std::shared_ptr<native::AssetStore> m_store;
     std::unique_ptr<native::Interpreter> m_interpreter;
     std::shared_ptr<livein::LiveInputManager> m_liveIn;

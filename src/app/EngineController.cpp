@@ -267,11 +267,30 @@ void EngineController::readTreeColors()
     });
 }
 
+QString EngineController::connectionDetails(const EngineInfo &info) const
+{
+    return QStringLiteral("%1 (%2) · asset server %3 %4@%5").arg(m_backend->displayName(), info.startupMode, info.dbState, info.dbUser, info.dbServer);
+}
+
+void EngineController::refreshAssetServerStatus(int attempts)
+{
+    auto *link = dynamic_cast<EngineLink *>(m_backend.get());
+    if (!link || !link->handshakeDone() || attempts <= 0)
+        return;
+    link->refreshDatabaseStatus(this, [this, link, attempts](const QString &state) {
+        if (link != dynamic_cast<EngineLink *>(m_backend.get()))
+            return; // another backend by now
+        if (state == QLatin1String("CONNECTED")) {
+            emit connectionChanged(true, connectionDetails(link->engineInfo()));
+            return;
+        }
+        QTimer::singleShot(1000, this, [this, attempts] { refreshAssetServerStatus(attempts - 1); });
+    });
+}
+
 void EngineController::onHandshake(const EngineInfo &info)
 {
-    const QString details = QStringLiteral("%1 (%2) · asset server %3 %4@%5")
-                                .arg(m_backend->displayName(), info.startupMode, info.dbState, info.dbUser, info.dbServer);
-    emit connectionChanged(true, details);
+    emit connectionChanged(true, connectionDetails(info));
     fetchPlugins();
     readTreeColors();
     // Field rate of the output format (A§1.2, M5-Q6).

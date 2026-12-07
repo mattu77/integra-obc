@@ -594,6 +594,8 @@ obc_add_split_test(tst_gfx_ports obcprogram) # render/gfx-channels.md GFX§10.7,
 obc_add_split_test(tst_split_corpus obcnativediff obcghasset)
 # S2 (SM§4.4): the process lifecycle (SA7–SA11) and the console core (SC§3, §6).
 obc_add_split_test(tst_lifecycle)
+# SL§8: the editor's login handed to its offline-spawned renderer later (the login pipe).
+obc_add_split_test(tst_hub_late_login obcdb)
 # S3 (SM§4.4): the cross-process view (SA14, SA16–SA18); the windowed parts in a private
 # virtual KWin, as a native Wayland client and as an X11 client of its Xwayland.
 obc_add_split_test(tst_view_split obcnativeview obcnativetesting)
