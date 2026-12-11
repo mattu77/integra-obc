@@ -1,3 +1,4 @@
+#include "AboutDialog.h"
 #include "UpdateCheck.h"
 #include "MainWindow.h"
 
@@ -23,6 +24,7 @@
 #include "Theme.h"
 #include "TopBar.h"
 #include "dialogs/AssetServerDialogs.h"
+#include "ControlHandoff.h"
 #include "dialogs/SnapshotDialog.h"
 #include <QGuiApplication>
 #include <QTemporaryDir>
@@ -418,49 +420,12 @@ void MainWindow::applyDefaultSizes()
 
 QString MainWindow::aboutText()
 {
-    return tr("<h3>Integra OBC Editor %1</h3>"
-              "<p>Qt %2</p>"
-              "<p><a href=\"https://github.com/mattu77/integra-obc\">github.com/mattu77/integra-obc</a></p>"
-              "<p>Author: Mateusz Ryczko, <a href=\"mailto:mateusz@integra.fun\">mateusz@integra.fun</a></p>"
-              "<p>Copyright © INTEGRA Mateusz Ryczko</p>"
-              "<p>This program is free software: you can redistribute it and/or modify it under the terms of the "
-              "GNU General Public License, version 3, as published by the Free Software Foundation.</p>"
-              "<p>This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without "
-              "even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the "
-              "<a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">GNU General Public License</a> for more details.</p>")
-        .arg(QStringLiteral(OBC_VERSION), QString::fromLatin1(qVersion()));
+    return obc::aboutText(QStringLiteral("OBC Editor"));
 }
 
 void MainWindow::showAbout()
 {
-    QMessageBox box(this);
-    box.setObjectName(QStringLiteral("aboutDialog"));
-    box.setWindowTitle(tr("About OBC Editor"));
-    box.setIconPixmap(windowIcon().pixmap(64, 64));
-    box.setTextFormat(Qt::RichText);
-    box.setText(aboutText());
-    box.setStandardButtons(QMessageBox::Close);
-    // Check for Updates: the answer is shown in the dialog, which stays open.
-    QPushButton *check = box.addButton(tr("Check for Updates"), QMessageBox::ActionRole);
-    check->setObjectName(QStringLiteral("checkForUpdates"));
-    check->disconnect(); // a click must not close the dialog (the button box no longer hears it)
-    UpdateCheck updates;
-    connect(check, &QPushButton::clicked, &box, [&] {
-        check->setEnabled(false);
-        box.setInformativeText(tr("Checking for updates…"));
-        updates.start();
-    });
-    connect(&updates, &UpdateCheck::finished, &box, [&](const UpdateCheck::Result &r) {
-        check->setEnabled(true);
-        if (!r.ok)
-            box.setInformativeText(tr("Could not check for updates: %1").arg(r.error.toHtmlEscaped()));
-        else if (r.newer)
-            box.setInformativeText(tr("Version %1 is available: <a href=\"%2\">download</a>.")
-                                       .arg(r.release.version.toHtmlEscaped(), r.release.page.toHtmlEscaped()));
-        else
-            box.setInformativeText(tr("You have the latest version."));
-    });
-    box.exec();
+    showAboutDialog(this, QStringLiteral("OBC Editor"));
 }
 
 void MainWindow::buildWorkspaceMenu()
@@ -1001,6 +966,7 @@ void MainWindow::wireEngine()
         statusBar()->showMessage(tr("Opening scene %1…").arg(name), 4000);
         requestOpenScene(uuid);
     });
+    connect(m_assetView, &AssetViewDock::controlProjectOpenRequested, this, &MainWindow::openControlProject);
     connect(m_assetView, &AssetViewDock::createSceneRequested, this, &MainWindow::createSceneInFolder);
     connect(m_assetView, &AssetViewDock::materialSaveRequested, this,
             [this](const gh::GhUuid &folder, const QString &path, const QString &scene, int handle, bool definition) {
@@ -1977,8 +1943,32 @@ void MainWindow::saveSceneAs()
     dlg->open();
 }
 
+void MainWindow::openControlProject(const DraggedAsset &asset)
+{
+    if (!m_controlOpener) {
+        m_controlOpener = new controlhandoff::Opener(&m_gh, this);
+        connect(m_controlOpener, &controlhandoff::Opener::statusMessage, this,
+                [this](const QString &text, int ms) { statusBar()->showMessage(text, ms); });
+    }
+    m_controlOpener->open(asset);
+}
+
+bool MainWindow::handleControlProjectDrop(const QByteArray &data)
+{
+    // An OBC Control project is never loaded as a scene; dropping one offers it to OBC Control.
+    for (const DraggedAsset &d : decodeDraggedAssets(data)) {
+        if (isControlProjectType(d.type)) {
+            openControlProject(d);
+            return true;
+        }
+    }
+    return false;
+}
+
 void MainWindow::handleAssetDrop(const QByteArray &data)
 {
+    if (handleControlProjectDrop(data))
+        return;
     const QList<DraggedAsset> items = decodeDraggedAssets(data);
     for (const DraggedAsset &d : items) {
         if (d.type == gh::ObjectType::Scene) {
@@ -2045,6 +2035,8 @@ bool MainWindow::handleEditorViewDrag(QEvent *e)
 
 void MainWindow::handleTreeAssetDrop(int targetHandle, const QByteArray &data)
 {
+    if (handleControlProjectDrop(data))
+        return;
     const QList<DraggedAsset> items = decodeDraggedAssets(data);
     for (const DraggedAsset &d : items) {
         if (d.type == gh::ObjectType::Scene) {

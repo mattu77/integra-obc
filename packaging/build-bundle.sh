@@ -10,9 +10,9 @@
 # Fetched from the network besides the distribution's packages: aqtinstall (PyPI), Qt (download.qt.io),
 # the AppImage type-2 runtime (github.com/AppImage/type2-runtime); their checksums go to <out>/bundle-inputs.txt.
 #
-# One image holds the four programs. It starts OBC Editor; another program is named first:
+# One image holds the five programs. It starts OBC Editor; another program is named first:
 #     IntegraOBC.AppImage                      the editor
-#     IntegraOBC.AppImage obc-renderer [...]   also obc-db, obc-db-tray, obc-editor
+#     IntegraOBC.AppImage obc-renderer [...]   also obc-db, obc-db-tray, obc-control, obc-editor
 # or through a symbolic link of that name to the image.
 set -euo pipefail
 ref=$1; out=$2
@@ -47,7 +47,7 @@ cmake --build /b -j"$JOBS" >/b.log 2>&1 || { grep -iE -A8 'error|FAILED' /b.log 
 version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' /b/CMakeCache.txt)
 
 A=/AppDir
-for c in obc-renderer obc-editor obc-db plugins; do
+for c in obc-renderer obc-editor obc-db obc-control plugins; do
     DESTDIR=$A cmake --install /b --component "$c" --strip >/dev/null
 done
 
@@ -94,7 +94,7 @@ mkdir -p "$D/opt/integra-obc" "$D/usr/bin" "$D/DEBIAN"
 cp -a "$A/usr/bin" "$A/usr/lib" "$A/usr/plugins" "$D/opt/integra-obc/"
 if [ -d "$A/usr/libexec" ]; then cp -a "$A/usr/libexec" "$D/opt/integra-obc/"; fi
 cp -a "$A/usr/share" "$D/usr/share"
-for p in obc-editor obc-renderer obc-db obc-db-tray; do ln -s "/opt/integra-obc/bin/$p" "$D/usr/bin/$p"; done
+for p in obc-editor obc-renderer obc-db obc-db-tray obc-control; do ln -s "/opt/integra-obc/bin/$p" "$D/usr/bin/$p"; done
 # The host libraries the bundle uses, as the packages that own them here.
 depends=$(sort -u /host-libs.txt | while read -r n; do dpkg -S "*/$n" 2>/dev/null | head -1 | cut -d: -f1; done | sort -u | paste -sd, | sed 's/,/, /g')
 cat > "$D/DEBIAN/control" <<CONTROL
@@ -107,7 +107,7 @@ Depends: $depends
 Section: video
 Priority: optional
 Homepage: https://github.com/mattu77/integra-obc
-Description: OBC Editor, OBC Renderer and OBC Database
+Description: OBC Editor, OBC Renderer, OBC Database and OBC Control
  Scene editor, renderer and asset database for broadcast graphics.
  This package carries its own Qt and FFmpeg under /opt/integra-obc.
 CONTROL
@@ -122,11 +122,11 @@ cat > "$A/AppRun" <<'RUN'
 here=$(dirname "$(readlink -f "$0")")
 prog=
 case "$(basename "${ARGV0:-$0}")" in
-    obc-editor|obc-renderer|obc-db|obc-db-tray) prog=$(basename "${ARGV0:-$0}") ;;
+    obc-editor|obc-renderer|obc-db|obc-db-tray|obc-control) prog=$(basename "${ARGV0:-$0}") ;;
 esac
 if [ -z "$prog" ]; then
     case "${1:-}" in
-        obc-editor|obc-renderer|obc-db|obc-db-tray) prog=$1; shift ;;
+        obc-editor|obc-renderer|obc-db|obc-db-tray|obc-control) prog=$1; shift ;;
         *) prog=obc-editor ;;
     esac
 fi

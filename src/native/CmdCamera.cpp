@@ -392,9 +392,11 @@ Reply Commands::camera(Scene &s, int n, ParsedCommand &c, int first)
                 return fail(why);
             const float z = float(std::clamp(double(set ? *f : v[1] + *f), 0.0001, 179.999));
             v[1] = z;
-            // 0278[0]: the horizontal value, kept for the default camera only (S§10).
+            // 0278[0]: the horizontal value, kept for the default camera only (S§10)
+            // and 0 in orthogonal view (RC§3).
             const int def = int(getU32(path(s.document(), {0x06B0, 0x06B0, 0x0692}), 0)) + 1;
-            v[0] = n == def ? float(2.0 * std::atan(std::tan(z * M_PI / 360.0) * 16.0 / 9.0) * 180.0 / M_PI) : 0.0f;
+            const bool ortho = getU32(kid(e, 0x0274), 0) == 2;
+            v[0] = n == def && !ortho ? float(2.0 * std::atan(std::tan(z * M_PI / 360.0) * 16.0 / 9.0) * 180.0 / M_PI) : 0.0f;
             setVec(fov, v.data(), 2);
             changed = true;
             return done(ok());
@@ -409,8 +411,18 @@ Reply Commands::camera(Scene &s, int n, ParsedCommand &c, int first)
         }
         if (set) {
             const int i = names.indexOf(c.args.value(0));
+            const bool wasOrtho = getU32(ve, 0) == 2;
             setU32(ve, i < 0 ? 0xFFFFFFFF : quint32(i));
-            if (i == 2) {
+            {
+                // 0278[0] follows the view: 0 in orthogonal view, the derived
+                // horizontal value of the default camera otherwise (RC§3).
+                Element *fov = kid(e, 0x0278);
+                auto v = getVec(fov, 2, {72.734f, 45, 0, 0});
+                const int def = int(getU32(path(s.document(), {0x06B0, 0x06B0, 0x0692}), 0)) + 1;
+                v[0] = n == def && i != 2 ? float(2.0 * std::atan(std::tan(v[1] * M_PI / 360.0) * 16.0 / 9.0) * 180.0 / M_PI) : 0.0f;
+                setVec(fov, v.data(), 2);
+            }
+            if (i == 2 && !wasOrtho) {
                 // RC§5: switching to ORTHOGONAL recomputes the frustum so that the
                 // image at the camera's distance from the origin is unchanged:
                 // t = d·tan(fovy/2), r = t·A (A = 16/9, RC§2); stored in 0285.

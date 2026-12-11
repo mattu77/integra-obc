@@ -1,0 +1,10 @@
+<!DOCTYPE RCC><RCC version="1.0">
+<!-- OBC Control's web operator panel (specs/control/README.md notes C4). -->
+<qresource prefix="/">
+    <file>controlweb/index.html</file>
+    <file>controlweb/login.html</file>
+    <file>controlweb/panel.css</file>
+    <file>controlweb/panel.js</file>
+    <file>controlweb/login.js</file>
+</qresource>
+</RCC>

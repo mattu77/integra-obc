@@ -19,7 +19,7 @@
 #include <psapi.h>
 #endif
 
-Q_DECLARE_LOGGING_CATEGORY(lcDbHttp)
+Q_LOGGING_CATEGORY(lcDbHttp, "obc.db.http")
 
 namespace obc::db {
 
@@ -84,6 +84,8 @@ DbWeb::DbWeb(DbServer *server, DbStore *store, const DbConfig &config, QObject *
     m_startedMs = nowMs();
     m_http = std::make_unique<HttpServer>([this](const HttpRequest &r) { return handle(r); }, 4, this);
     m_http->maxBody = 8 * 1024 * 1024;
+    m_http->uploadPrefix = "/api/v1/import/";
+    m_http->serverName = "OBC-Database";
     if (m_server)
         m_observer = m_server->addObserver([this](const QByteArray &kind, const QVariantMap &data) { onServerEvent(kind, data); });
 }

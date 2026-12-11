@@ -216,6 +216,8 @@ void ViewController::cancel()
         ribbonEnd();
     if (m_hold.started && m_host)
         m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_END"));
+    if (m_nav.background && m_nav.started && m_host)
+        m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_END"));
     m_hold = Hold{};
     m_nav = Nav{};
     m_repeat->stop();
@@ -229,9 +231,13 @@ QString ViewController::sceneLocation() const
 
 void ViewController::publishInteraction()
 {
-    ViewInteraction i{GizmoMode(m_mode), m_hoverAxis, true};
+    ViewInteraction i;
+    i.mode = GizmoMode(m_mode);
+    i.activeAxis = m_hoverAxis;
     i.ribbonActive = m_ribbon.active;
     i.ribbonShift = m_ribbon.shift;
+    if (m_hold.dragging && (m_hold.key == Qt::Key_Q || m_hold.key == Qt::Key_W))
+        i.rubberband = QRectF(m_hold.origin, m_hold.last).normalized();
     m_sink->setInteraction(i);
 }
 
@@ -255,9 +261,10 @@ bool ViewController::keyPress(int qtKey, Qt::KeyboardModifiers mods, bool autoRe
         return true;
     }
     const QString key = shortcutKeyName(qtKey, mods);
-    // A held mode key (O, P, I, U): the renderer repeats it itself (SV§5.2).
+    // A held mode key (O, P, I, U; Q, W rubberband zoom): the renderer repeats it itself (SV§5.2).
     const bool modeKey = !(mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
-                      && (qtKey == Qt::Key_O || qtKey == Qt::Key_P || qtKey == Qt::Key_I || qtKey == Qt::Key_U);
+                      && (qtKey == Qt::Key_O || qtKey == Qt::Key_P || qtKey == Qt::Key_I || qtKey == Qt::Key_U
+                          || qtKey == Qt::Key_Q || qtKey == Qt::Key_W);
     if (modeKey && autoRepeat)
         return true; // the 40 ms repeat timer speaks for the window system's auto-repeat
     shortcut(shortcutMods(mods), key, autoRepeat ? QStringLiteral("REPEAT") : QStringLiteral("PRESS"));
@@ -345,6 +352,10 @@ bool ViewController::execShortcut(int action, const QString &phase)
             m_host->broadcast(QStringLiteral("COMMAND ") + editor + QStringLiteral(" EDIT_NONE"));
         }
         return true;
+    case 9: case 10: // V / C: show the whole scene (and the cameras), NV§4.4
+        if (press)
+            showWholeScene(action == 10);
+        return true;
     case 11: // Grid
     case 12: { // Bounding box
         const QString prop = action == 11 ? QStringLiteral("*SHOW_GRID") : QStringLiteral("*SHOW_BB");
@@ -367,12 +378,31 @@ bool ViewController::execShortcut(int action, const QString &phase)
         }
         return true;
     }
+    case 50: case 51: { // Q / W held: rubberband zoom in / out, orthogonal cameras only (NV§4.4)
+        const int key = action == 50 ? Qt::Key_Q : Qt::Key_W;
+        if (press)
+            m_hold.key = key;
+        else if (release && m_hold.key == key) {
+            const bool drawn = m_hold.dragging;
+            m_hold = Hold{};
+            if (drawn) {
+                m_sink->pointerGrab(false);
+                publishInteraction();
+            }
+        }
+        return true;
+    }
     case 48: case 49: { // Z / X: ZOOM by tan(ZOOM/2) × 0.6 (NV§4.4)
         if (!press && phase != QLatin1String("REPEAT"))
             return true;
         render::CameraParams cam;
         if (!m_host->camera(&cam))
             return true;
+        if (cam.view == render::CameraParams::Orthogonal) {
+            // Orthogonal: the frustum by the same factor (ZOOM has no effect there, RC§5) [I].
+            scaleFrustum(cam, action == 48 ? 0.6 : 1 / 0.6);
+            return true;
+        }
         const double t = std::tan(render::radians(cam.fovy) / 2) * (action == 48 ? 0.6 : 1 / 0.6);
         const double fovy = std::clamp(2 * std::atan(t) * 180.0 / M_PI, 0.0001, 179.0);
         cameraSet(QStringLiteral("ZOOM"), num(fovy));
@@ -394,6 +424,13 @@ void ViewController::mousePress(QPointF px, Qt::MouseButton button, Qt::MouseBut
 {
     Q_UNUSED(held);
     if (m_hold.key && m_hold.key != Qt::Key_O) {
+        if (m_hold.key == Qt::Key_Q || m_hold.key == Qt::Key_W) {
+            // The rubberband: left button, orthogonal cameras only (NV§4.4).
+            render::CameraParams cam;
+            if (button != Qt::LeftButton || !m_host || !m_host->camera(&cam) || cam.view != render::CameraParams::Orthogonal)
+                return;
+            m_hold.origin = px;
+        }
         m_hold.dragging = true;
         m_hold.button = button;
         m_hold.last = px;
@@ -425,6 +462,18 @@ void ViewController::mousePress(QPointF px, Qt::MouseButton button, Qt::MouseBut
             m_sink->pointerGrab(true);
         return;
     }
+    // Orthogonal view: a left drag on the background pans (the guide's orthogonal view
+    // controls, NV§4.4); the pick waits for the release so a click still clears the selection.
+    render::CameraParams cam;
+    if (m_host && m_host->camera(&cam) && cam.view == render::CameraParams::Orthogonal
+        && !m_host->pick(px, m_sink->devicePixels())) {
+        m_nav = Nav{};
+        m_nav.active = true;
+        m_nav.background = true;
+        m_nav.last = m_nav.origin = px;
+        m_sink->pointerGrab(true);
+        return;
+    }
     pickAt(px, mods & Qt::ControlModifier);
 }
 
@@ -440,6 +489,16 @@ void ViewController::mouseMove(QPointF px, Qt::MouseButtons held, Qt::KeyboardMo
         return;
     }
     if (m_nav.active) {
+        if (m_nav.background && !m_nav.started) {
+            // A click until the pointer leaves the threshold; then the pan starts from the press
+            // point, so the scene follows the pointer exactly.
+            if ((px - m_nav.origin).manhattanLength() < BackgroundDragThresholdPx || !m_host)
+                return;
+            m_nav.started = true;
+            m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_START %1*CAMERA%2  &<Position>")
+                                .arg(sceneLocation())
+                                .arg(m_sink->viewState().camera));
+        }
         navigate(px, m_nav.orbit);
         return;
     }
@@ -461,9 +520,7 @@ void ViewController::mouseMove(QPointF px, Qt::MouseButtons held, Qt::KeyboardMo
 
 void ViewController::mouseRelease(QPointF px, Qt::MouseButton button, Qt::MouseButtons held, Qt::KeyboardModifiers mods)
 {
-    Q_UNUSED(px);
     Q_UNUSED(held);
-    Q_UNUSED(mods);
     if (m_ribbon.dragging) {
         if (button == m_ribbon.button) {
             ribbonEnd();
@@ -474,11 +531,24 @@ void ViewController::mouseRelease(QPointF px, Qt::MouseButton button, Qt::MouseB
     if (m_hold.dragging && button == m_hold.button) {
         m_hold.dragging = false;
         m_sink->pointerGrab(false);
+        if (m_hold.key == Qt::Key_Q || m_hold.key == Qt::Key_W) {
+            rubberbandZoom(m_hold.origin, px, m_hold.key == Qt::Key_Q);
+            publishInteraction();
+        }
         return;
     }
     if (m_nav.active && (button == Qt::MiddleButton || button == Qt::LeftButton)) {
-        m_nav.active = false;
+        const Nav nav = m_nav;
+        m_nav = Nav{};
         m_sink->pointerGrab(false);
+        if (nav.background && button == Qt::LeftButton) {
+            if (!nav.started)
+                pickAt(px, mods & Qt::ControlModifier); // a click: clears the selection
+            else if (m_host) {
+                m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_END"));
+                m_host->broadcast(QStringLiteral("COMMAND CAMERALIST_EDITOR TRANSFORMATION"));
+            }
+        }
         return;
     }
     if (m_drag.active && button == Qt::LeftButton) {
@@ -583,7 +653,10 @@ void ViewController::beginDrag(int axis, QPointF pixel)
         return;
     std::copy(d.start, d.start + 3, d.value);
     m_drag = d;
-    m_sink->setInteraction({GizmoMode(m_mode), axis, true});
+    ViewInteraction i;
+    i.mode = GizmoMode(m_mode);
+    i.activeAxis = axis;
+    m_sink->setInteraction(i);
 }
 
 void ViewController::dragTo(QPointF pixel)
@@ -676,6 +749,11 @@ void ViewController::wheel(QPointF px, QPoint angleDelta, Qt::KeyboardModifiers 
     if (!m_host || !m_host->camera(&cam))
         return;
     const double steps = angleDelta.y() / 120.0;
+    if (cam.view == render::CameraParams::Orthogonal) {
+        // Orthogonal: the frustum (RC§5), no undo step either [I].
+        scaleFrustum(cam, std::pow(0.9, steps));
+        return;
+    }
     const double fovy = std::clamp(cam.fovy * std::pow(0.9, steps), 0.5, 170.0);
     cameraSet(QStringLiteral("ZOOM"), num(fovy));
 }
@@ -689,6 +767,14 @@ void ViewController::holdDrag(QPointF pixel)
     const QPointF delta = pixel - m_hold.last;
     m_hold.last = pixel;
     if (delta.isNull())
+        return;
+    if (m_hold.key == Qt::Key_Q || m_hold.key == Qt::Key_W) {
+        publishInteraction(); // the rubberband follows the pointer; applied on release
+        return;
+    }
+    const bool ortho = cam.view == render::CameraParams::Orthogonal;
+    // Orthogonal: Direction is not a parameter of the view (ui §8), so I does nothing [I].
+    if (ortho && m_hold.key == Qt::Key_I)
         return;
     if (!m_hold.started) {
         const char *label = m_hold.key == Qt::Key_P ? "Position" : m_hold.key == Qt::Key_I ? "Direction" : "Zoom";
@@ -713,7 +799,10 @@ void ViewController::holdDrag(QPointF pixel)
         else if (m_hold.button == Qt::MiddleButton)
             cameraSet(QStringLiteral("TILT"), num(cam.tilt + delta.y() * 0.1));
     } else if (m_hold.key == Qt::Key_U && m_hold.button == Qt::LeftButton) {
-        cameraSet(QStringLiteral("ZOOM"), num(std::clamp(cam.fovy + delta.y() * 0.1, 0.0001, 179.0)));
+        if (ortho)
+            scaleFrustum(cam, std::exp(delta.y() * 0.01)); // up = in, 1 % per pixel [I]
+        else
+            cameraSet(QStringLiteral("ZOOM"), num(std::clamp(cam.fovy + delta.y() * 0.1, 0.0001, 179.0)));
     }
     m_host->broadcast(QStringLiteral("COMMAND CAMERALIST_EDITOR TRANSFORMATION"));
 }
@@ -728,12 +817,17 @@ void ViewController::navigate(QPointF pixel, bool orbit)
     const QRect frame = m_sink->frameRectInView();
     if (frame.isEmpty())
         return;
-    if (!orbit) {
+    const bool ortho = cam.view == render::CameraParams::Orthogonal;
+    if (!orbit || ortho) {
         // Middle drag = pan in the camera plane, scaled at the z = 0 plane's distance [I].
+        // Orthogonal: by the frustum, so the scene follows the pointer exactly; Alt + left
+        // pans too (an orthogonal camera has no direction to orbit, ui §8) [I].
         const double dist = std::max(1.0, std::abs(cam.position.z));
         const double unitsPerPx = 2 * dist * std::tan(render::radians(cam.fovy) / 2) / frame.height();
+        const double ux = ortho ? (cam.frustum[1] - cam.frustum[0]) / frame.width() : unitsPerPx;
+        const double uy = ortho ? (cam.frustum[3] - cam.frustum[2]) / frame.height() : unitsPerPx;
         const Mat4d c2w = cam.cameraToWorld();
-        const Vec3d move = c2w.mapVector({-delta.x() * unitsPerPx, delta.y() * unitsPerPx, 0});
+        const Vec3d move = c2w.mapVector({-delta.x() * ux, delta.y() * uy, 0});
         const Vec3d p = cam.position + move;
         cameraSet(QStringLiteral("POSITION"), num(p.x) + u' ' + num(p.y) + u' ' + num(p.z));
         return;
@@ -752,6 +846,107 @@ void ViewController::navigate(QPointF pixel, bool orbit)
     cameraSet(QStringLiteral("POSITION"), num(p.x) + u' ' + num(p.y) + u' ' + num(p.z));
     cameraSet(QStringLiteral("PAN"), num(pan));
     cameraSet(QStringLiteral("TILT"), num(tilt));
+}
+
+void ViewController::scaleFrustum(const render::CameraParams &cam, double factor)
+{
+    const auto &f = cam.frustum;
+    const double cx = (f[0] + f[1]) / 2, cy = (f[2] + f[3]) / 2;
+    // At least 0.01 units across (a degenerate frustum has no inverse).
+    const double hw = std::max(std::abs(f[1] - f[0]) / 2 * factor, 0.005);
+    const double hh = std::max(std::abs(f[3] - f[2]) / 2 * factor, 0.005);
+    const double sx = f[1] >= f[0] ? 1 : -1, sy = f[3] >= f[2] ? 1 : -1;
+    cameraSet(QStringLiteral("FRUSTUM"), num(cx - sx * hw) + u' ' + num(cx + sx * hw) + u' ' + num(cy - sy * hh) + u' ' + num(cy + sy * hh));
+}
+
+void ViewController::rubberbandZoom(QPointF from, QPointF to, bool zoomIn)
+{
+    render::CameraParams cam;
+    if (!m_host || !m_host->camera(&cam) || cam.view != render::CameraParams::Orthogonal)
+        return;
+    const QRect frame = m_sink->frameRectInView();
+    const QRectF r = QRectF(from, to).normalized();
+    // A click or a sliver is no rectangle (the original needs a drag, NV§4.4).
+    if (frame.isEmpty() || r.width() < 4 || r.height() < 4)
+        return;
+    // The rectangle's share of the frame; the frustum keeps its aspect, so the larger share
+    // decides (the whole rectangle stays visible after zooming in) [I].
+    const double k = std::max(r.width() / frame.width(), r.height() / frame.height());
+    const auto &f = cam.frustum;
+    const double w = f[1] - f[0], h = f[3] - f[2];
+    // The rectangle's centre relative to the frame centre, in camera-plane units.
+    const double dx = ((r.center().x() - frame.x()) / frame.width() - 0.5) * w;
+    const double dy = (0.5 - (r.center().y() - frame.y()) / frame.height()) * h;
+    // In: the rectangle becomes the frame. Out: the frame shrinks into the rectangle, the old
+    // centre landing on the rectangle's centre.
+    const double factor = zoomIn ? k : 1 / k;
+    const double ox = zoomIn ? dx : -dx / k, oy = zoomIn ? dy : -dy / k;
+    const Vec3d p = cam.position + cam.cameraToWorld().mapVector({ox, oy, 0});
+    const QString cameraLoc = QStringLiteral("%1*CAMERA%2").arg(sceneLocation()).arg(m_sink->viewState().camera);
+    // One undo step for position and frustum (label as the U mode, NV§4.4).
+    m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_START %1  &<Zoom>").arg(cameraLoc));
+    cameraSet(QStringLiteral("POSITION"), num(p.x) + u' ' + num(p.y) + u' ' + num(p.z));
+    scaleFrustum(cam, factor);
+    m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_END"));
+    m_host->broadcast(QStringLiteral("COMMAND CAMERALIST_EDITOR TRANSFORMATION"));
+}
+
+void ViewController::showWholeScene(bool withCameras)
+{
+    render::CameraParams cam;
+    double lo[3], hi[3];
+    if (!m_host || sceneLocation().isEmpty() || !m_host->camera(&cam) || !m_host->sceneBounds(withCameras, lo, hi))
+        return; // an empty scene: nothing to show
+    const Mat4d c2w = cam.cameraToWorld();
+    const Vec3d right = c2w.mapVector({1, 0, 0}), up = c2w.mapVector({0, 1, 0}), back = c2w.mapVector({0, 0, 1});
+    QList<Vec3d> corners;
+    for (int i = 0; i < 8; ++i)
+        corners << Vec3d{i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]};
+    // A margin of 5 % on each side, so the outline is not on the frame's edge [I].
+    constexpr double margin = 1.1;
+    Vec3d p = cam.position;
+    QString frustum;
+    if (cam.view == render::CameraParams::Orthogonal) {
+        // The box's extent in the camera plane; Position X/Y moves to its centre, the frustum
+        // (centred, 16:9 as the output frame) takes the larger share [I].
+        double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+        for (const Vec3d &c : std::as_const(corners)) {
+            const Vec3d d = c - cam.position;
+            x0 = std::min(x0, render::dot(d, right));
+            x1 = std::max(x1, render::dot(d, right));
+            y0 = std::min(y0, render::dot(d, up));
+            y1 = std::max(y1, render::dot(d, up));
+        }
+        constexpr double aspect = 16.0 / 9.0;
+        const double hh = std::max({(y1 - y0) / 2, (x1 - x0) / 2 / aspect, 0.005 * aspect}) * margin;
+        const double hw = hh * aspect;
+        p = cam.position + right * ((x0 + x1) / 2) + up * ((y0 + y1) / 2);
+        frustum = num(-hw) + u' ' + num(hw) + u' ' + num(-hh) + u' ' + num(hh);
+    } else {
+        // Perspective: the direction is kept; the camera sits on the line through the box's
+        // centre and moves back until every corner is inside the field of view and beyond
+        // the near plane [I].
+        const Vec3d centre{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2};
+        const Vec3d forward = back * -1.0;
+        const double ty = std::tan(render::radians(std::clamp(cam.fovy, 0.5, 179.0)) / 2) / margin;
+        const double tx = ty * (cam.aspect > 0 ? cam.aspect : 16.0 / 9.0);
+        double dist = 0;
+        for (const Vec3d &c : std::as_const(corners)) {
+            const Vec3d q = c - centre;
+            const double along = render::dot(q, forward);
+            dist = std::max({dist, std::abs(render::dot(q, right)) / tx - along, std::abs(render::dot(q, up)) / ty - along,
+                             cam.nearPlane * margin - along});
+        }
+        p = centre - forward * dist;
+    }
+    const QString cameraLoc = QStringLiteral("%1*CAMERA%2").arg(sceneLocation()).arg(m_sink->viewState().camera);
+    m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_START %1  &<%2>")
+                        .arg(cameraLoc, withCameras ? QStringLiteral("Show Whole Scene and Camera") : QStringLiteral("Show Whole Scene")));
+    cameraSet(QStringLiteral("POSITION"), num(p.x) + u' ' + num(p.y) + u' ' + num(p.z));
+    if (!frustum.isEmpty())
+        cameraSet(QStringLiteral("FRUSTUM"), frustum);
+    m_host->execute(QStringLiteral("@UNDOREDO REMEMBER_END"));
+    m_host->broadcast(QStringLiteral("COMMAND CAMERALIST_EDITOR TRANSFORMATION"));
 }
 
 // --- 2DRibbon Interactive Mode (specs/plugins/2dribbon.md PRB§8) --------------------------------------

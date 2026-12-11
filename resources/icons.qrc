@@ -2,6 +2,7 @@
 <qresource prefix="/">
     <file>icons/all.svg</file>
     <file alias="icons/obc-editor.svg">../packaging/icons/fun.integra.obc-editor.svg</file>
+    <file alias="icons/obc-control.svg">../packaging/icons/fun.integra.obc-control.svg</file>
     <file>icons/archive.svg</file>
     <file>icons/arrow-down.svg</file>
     <file>icons/arrow-right.svg</file>
@@ -120,6 +121,9 @@
     <file>icons/shadow-receiver.svg</file>
     <file>icons/expert.svg</file>
     <file>icons/eye-off.svg</file>
+    <file>icons/camera-view-perspective.svg</file>
+    <file>icons/camera-view-orthogonal.svg</file>
+    <file>icons/camera-view-window.svg</file>
     <file>icons/gi.svg</file>
     <file>icons/key.svg</file>
     <file>icons/match-case.svg</file>

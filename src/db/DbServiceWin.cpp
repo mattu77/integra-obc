@@ -156,7 +156,9 @@ bool configure(SC_HANDLE service, QString *error)
 {
     wchar_t text[] = L"Graphic Hub compatible asset server of Integra OBC";
     SERVICE_DESCRIPTIONW description{text};
-    SERVICE_DELAYED_AUTO_START_INFO delayed{TRUE};
+    // Started with the system, not delayed: a renderer started right after boot needs
+    // the database at once (D§7.1). Re-running install clears an older delayed start.
+    SERVICE_DELAYED_AUTO_START_INFO delayed{FALSE};
     // Restart=on-failure, RestartSec=3, StartLimitBurst=5 in 60 s (D§7.1).
     SC_ACTION actions[6];
     for (int i = 0; i < 5; ++i)
@@ -359,7 +361,7 @@ int winServiceInstall(const ServiceOptions &o, QStringList *log)
     if (!sid.isEmpty())
         image += QStringLiteral(" --control-sid ") + sid;
     if (o.dryRun) {
-        log->append(QStringLiteral("would register service obc-db (OBC Database), LocalService, automatic (delayed start):"));
+        log->append(QStringLiteral("would register service obc-db (OBC Database), LocalService, automatic:"));
         log->append(image);
         log->append(QStringLiteral("would create %1, access for SYSTEM, Administrators, LocalService and the installing user").arg(dataDir));
         if (o.firewall)

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!--
+  OBC Control - web operator panel (specs/control/README.md notes C4).
+  Copyright (C) INTEGRA Mateusz Ryczko
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>OBC Control</title>
+<link rel="icon" href="icons/obc-control.svg">
+<link rel="stylesheet" href="assets/panel.css">
+</head>
+<body>
+<header id="bar">
+  <img class="logo" src="icons/obc-control.svg" alt="">
+  <span id="title">OBC Control</span>
+  <span class="onair" title="The web panel only runs actions: the project cannot be changed here">ON AIR</span>
+  <span id="conn" class="conn off" title="Connection to OBC Control">connecting…</span>
+  <span class="spacer"></span>
+  <input id="filter" type="search" placeholder="Filter by name" autocomplete="off" spellcheck="false">
+  <button id="cleanup" type="button" title="Clean Up All Channels"><img src="icons/cleanup.svg" alt=""><span>Clean Up All Channels</span></button>
+  <button id="logout" type="button" hidden>Log out</button>
+</header>
+<nav id="tabs"></nav>
+<div id="verbs">
+  <span id="sel" class="dim">Tap a block to run it; long-press or right-click (or tap its name) to select it.</span>
+  <span class="spacer"></span>
+  <button type="button" data-verb="execute" title="Execute" disabled><img src="icons/play.svg" alt=""><span>Execute</span></button>
+  <button type="button" data-verb="continue" title="Continue" disabled><img src="icons/continue.svg" alt=""><span>Continue</span></button>
+  <button type="button" data-verb="update" title="Update" disabled><img src="icons/refresh.svg" alt=""><span>Update</span></button>
+  <button type="button" data-verb="out" title="Out" disabled><img src="icons/stop.svg" alt=""><span>Out</span></button>
+  <button type="button" data-verb="preview" title="Preview" disabled><img src="icons/eye.svg" alt=""><span>Preview</span></button>
+</div>
+<main id="canvas"><div id="grid"></div></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="ask">
+  <form method="dialog">
+    <p id="askText"></p>
+    <div class="buttons">
+      <button value="cancel" type="submit">Cancel</button>
+      <button value="yes" type="submit" class="danger" id="askYes">Clean Up</button>
+    </div>
+  </form>
+</dialog>
+<script src="assets/panel.js"></script>
+</body>
+</html>

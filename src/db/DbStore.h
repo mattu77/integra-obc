@@ -275,7 +275,10 @@ public:
     bool setCheckedOut(const GhUuid &file, int user);
     // SetDate (P§13): which 0 = created, 1 = modified [I]; Unix seconds.
     bool setNodeDate(const GhUuid &node, int which, quint32 value);
-    // Admin writes used by archive imports (P§13 tier B/C).
+    // Admin writes used by archive imports (P§13 tier B/C). addObjectType with id 0
+    // allocates (P§8.8): an existing name is kept, a new one gets the first free id
+    // from kFirstAllocatedType (OBC Control's CONTROL_PROJECT registers this way).
+    static constexpr int kFirstAllocatedType = 30000;
     bool addObjectType(int id, const QByteArray &name, int flag);
     int addGroup(int requestedId, const QByteArray &name, int rights, bool active); // new id, 0 on failure
     bool setAccess(const GhUuid &node, int access);

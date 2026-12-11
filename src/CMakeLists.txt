@@ -65,6 +65,8 @@ target_link_libraries(obccore PUBLIC obcgiop obcghclient Qt6::Core Qt6::Network 
 target_compile_options(obccore PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 
 add_subdirectory(codec)
+# The HTTP/1.1 server of the OBC Database and OBC Control's REST API.
+add_subdirectory(http)
 # OBC Database (specs/db): obcdb library + obc-db executable.
 add_subdirectory(db)
 
@@ -89,3 +91,5 @@ add_subdirectory(output)
 add_subdirectory(console)
 add_subdirectory(renderer)
 add_subdirectory(app)
+add_subdirectory(control)
+add_subdirectory(controlapp)

@@ -531,6 +531,39 @@ void AssetServerClient::objectTypes(QObject *ctx, Callback<QList<GhObjectType>> 
         4096);
 }
 
+void AssetServerClient::objectTypeId(const QString &name, QObject *ctx, Callback<int> cbIn)
+{
+    auto cb = guard<const GhError &, int>(ctx, std::move(cbIn));
+    invoke(QStringLiteral("ExistObjectTypeName"), {m_session, name}, nullptr,
+           [cb](const GhError &e, const QVariantList &v) { cb(e, e ? 0 : v.value(0).toInt()); });
+}
+
+void AssetServerClient::ensureObjectType(const QString &name, QObject *ctx, Callback<int> cbIn)
+{
+    auto cb = guard<const GhError &, int>(ctx, std::move(cbIn));
+    const qint32 s = m_session;
+    // P§8.8: the name first; unknown -> AddObjectType(0 = allocate), then the name again.
+    objectTypeId(name, nullptr, [this, s, name, cb](const GhError &e, int id) {
+        if (e || id > 0) {
+            cb(e, id);
+            return;
+        }
+        invoke(QStringLiteral("AddObjectType"), {s, 0, name, false}, nullptr, [this, name, cb](const GhError &e2, const QVariantList &) {
+            if (e2) {
+                cb(e2, 0);
+                return;
+            }
+            objectTypeId(name, nullptr, [name, cb](const GhError &e3, int id3) {
+                if (!e3 && id3 <= 0) {
+                    cb(GhError::refused(QStringLiteral("the server did not register the object type %1").arg(name)), 0);
+                    return;
+                }
+                cb(e3, id3);
+            });
+        });
+    });
+}
+
 // --- writing (W§5) ------------------------------------------------------------------------
 
 // Attributes, fragments and references of a file this session opened for

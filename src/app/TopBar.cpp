@@ -77,7 +77,7 @@ void TopBar::setOnAir(bool on)
         return;
     if (on)
         m_onAir->show();
-    m_onAir->setStyleSheet(on ? QStringLiteral("QToolButton { background: #c50f1f; color: white; }") : QString());
+    m_onAir->setStyleSheet(on ? theme::onAirButtonStyleSheet() : QString());
     m_onAir->setToolTip(on ? tr("On air (Esc, Ctrl+Q or the Workspace button go back)") : tr("On Air (F11)"));
 }
 

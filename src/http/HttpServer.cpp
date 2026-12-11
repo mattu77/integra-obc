@@ -1,4 +1,4 @@
-#include "DbHttp.h"
+#include "HttpServer.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -21,9 +21,7 @@
 #include <atomic>
 #include <deque>
 
-Q_LOGGING_CATEGORY(lcDbHttp, "obc.db.http")
-
-namespace obc::db {
+namespace obc::http {
 
 namespace {
 
@@ -214,7 +212,7 @@ private:
                 m_need = cl.isEmpty() ? 0 : cl.toLongLong(&ok);
                 if (!ok || m_need < 0)
                     return fail(400, "bad content-length");
-                const bool upload = m_req.target.startsWith("/api/v1/import/");
+                const bool upload = !m_server->uploadPrefix.isEmpty() && m_req.target.startsWith(m_server->uploadPrefix);
                 if (m_need > (upload ? m_server->maxUploadBody : m_server->maxBody))
                     return fail(413, "request body too large");
                 const QByteArray conn = m_req.header("connection").toLower();
@@ -255,6 +253,22 @@ private:
         QPointer<HttpConnection> self(this);
         HttpServer *server = m_server;
         const bool head = req.method == "HEAD";
+        if (server->m_async) {
+            auto answered = std::make_shared<std::atomic<bool>>(false);
+            server->m_async(req, [server, self, head, answered](HttpResponse r) {
+                if (answered->exchange(true))
+                    return;
+                QMetaObject::invokeMethod(server, [self, r = std::move(r), head] {
+                    if (!self)
+                        return;
+                    self->m_busy = false;
+                    self->write(r, head);
+                    if (!self->m_streaming && !self->m_broken)
+                        self->pump();
+                }, Qt::QueuedConnection);
+            });
+            return;
+        }
         m_server->m_pool.start([server, self, req, head] {
             HttpResponse r;
             try {
@@ -281,7 +295,7 @@ private:
         QByteArray out;
         out.reserve(int(r.body.size()) + 512);
         out += "HTTP/1.1 " + QByteArray::number(r.status) + ' ' + reason(r.status) + "\r\n";
-        out += "Date: " + httpDate() + "\r\nServer: OBC-Database\r\n";
+        out += "Date: " + httpDate() + "\r\nServer: " + m_server->serverName + "\r\n";
         if (!r.contentType.isEmpty())
             out += "Content-Type: " + r.contentType + "\r\n";
         bool hasCache = false;
@@ -346,7 +360,15 @@ HttpServer::HttpServer(Handler handler, int workers, QObject *parent)
     , m_streams(std::make_shared<std::atomic<int>>(0))
 {
     m_pool.setMaxThreadCount(std::max(2, workers));
-    m_pool.setExpiryTimeout(-1); // workers keep their SQLite connections
+    m_pool.setExpiryTimeout(-1); // workers keep their state (the OBC Database: SQLite connections)
+}
+
+HttpServer::HttpServer(AsyncHandler handler, QObject *parent)
+    : QObject(parent)
+    , m_async(std::move(handler))
+    , m_streams(std::make_shared<std::atomic<int>>(0))
+{
+    m_pool.setMaxThreadCount(1);
 }
 
 HttpServer::~HttpServer()
@@ -470,4 +492,4 @@ int HttpServer::streamCount() const
     return m_streams->load();
 }
 
-} // namespace obc::db
+} // namespace obc::http

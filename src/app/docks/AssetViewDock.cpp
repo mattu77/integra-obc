@@ -389,6 +389,7 @@ QWidget *AssetViewDock::buildRight(QWidget *parent)
         if (m_lastSearch.isEmpty())
             return;
         m_items->setSearchResults(m_lastHits);
+        checkUnknownTypes();
         m_resultLabel->setText(tr("Freetext: %1").arg(m_lastSearch));
         m_resultBar->show();
         updateStatus();
@@ -602,6 +603,7 @@ void AssetViewDock::onLoggedIn()
 {
     m_stack->setCurrentIndex(1);
     m_treeModel->reload();
+    m_typesChecked.clear();
     refreshTypeAvailability();
     const QString last = QSettings().value(QStringLiteral("assetView/lastFolder")).toString();
     if (!last.isEmpty() && m_folder.isNull() && !m_explicitSelection) {
@@ -634,6 +636,22 @@ void AssetViewDock::onLoggedOut()
     updateStatus();
 }
 
+void AssetViewDock::checkUnknownTypes()
+{
+    // A type registered since the login (OBC Control's CONTROL_PROJECT after its first
+    // save): read the database's types again, once per unknown id.
+    bool unknown = false;
+    for (int r = 0; r < m_items->rowCount(); ++r) {
+        const int type = m_items->itemAt(r)->rec.type;
+        if (type > 0 && hubTypeName(type).isEmpty() && !m_typesChecked.contains(type)) {
+            m_typesChecked.insert(type);
+            unknown = true;
+        }
+    }
+    if (unknown)
+        refreshTypeAvailability();
+}
+
 void AssetViewDock::refreshTypeAvailability()
 {
     for (QToolButton *b : std::as_const(m_typeButtons))
@@ -645,6 +663,7 @@ void AssetViewDock::refreshTypeAvailability()
             for (const GhObjectType &t : types)
                 list.append({t.id, t.name});
             registerHubTypes(list);
+            m_items->typesRegistered(); // OBC Control projects get their icon, badge and type name
         }
         const QList<AssetTypeTab> &tabs = assetTypeTabs();
         for (int i = 0; i < tabs.size(); ++i) {
@@ -766,6 +785,7 @@ void AssetViewDock::reloadFiles()
         if (m_items->isSearch() && m_resultBar->isVisible())
             return; // the user went to search results meanwhile
         m_items->setItems(folder, files);
+        checkUnknownTypes();
         for (const GhUuid &id : selected) {
             const int r = m_items->rowOf(id);
             if (r >= 0)
@@ -893,6 +913,11 @@ void AssetViewDock::onActivated(const QModelIndex &proxyIndex)
     if (!it)
         return;
     addHistory(m_folderPath);
+    if (isControlProjectType(it->rec.type)) {
+        // Not an editor asset: the editor offers to open it in OBC Control (§2.9).
+        emit controlProjectOpenRequested({it->rec.id, it->rec.type, it->rec.name, it->folder});
+        return;
+    }
     if (it->rec.type == ObjectType::Scene) {
         emit openSceneRequested(it->rec.id.toEngineString(), it->rec.name);
         return;
@@ -922,6 +947,7 @@ void AssetViewDock::runSearch(const QString &text)
         m_lastHits = hits;
         m_lastResults->setEnabled(true);
         m_items->setSearchResults(hits);
+        checkUnknownTypes();
         m_resultLabel->setText(hits.size() == 1 ? tr("Freetext: %1 — 1 result").arg(text)
                                                 : tr("Freetext: %1 — %2 results").arg(text).arg(hits.size()));
         updateStatus();
@@ -1055,6 +1081,9 @@ void AssetViewDock::gridContextMenu(const QPoint &pos)
         const bool inFolder = !first->folder.isNull();
         if (rows.size() == 1 && first->rec.type == ObjectType::Scene)
             menu.addAction(theme::icon(QStringLiteral("scene")), tr("Open Scene"), this,
+                           [this, idx] { onActivated(idx.isValid() ? idx : m_grid->currentIndex()); });
+        if (rows.size() == 1 && isControlProjectType(first->rec.type))
+            menu.addAction(theme::icon(QStringLiteral("obc-control")), tr("Open in OBC Control…"), this,
                            [this, idx] { onActivated(idx.isValid() ? idx : m_grid->currentIndex()); });
         const QList<DraggedAsset> picked = selectedAssets();
         if (allImages(picked) || canExport(picked)) {
@@ -1251,7 +1280,7 @@ void AssetViewDock::updateProperties()
     m_props->shown = it->rec.id;
     m_props->setPreview(it->thumb);
     m_props->set(QStringLiteral("Name"), it->rec.name);
-    m_props->set(QStringLiteral("Type"), objectTypeName(it->rec.type));
+    m_props->set(QStringLiteral("Type"), assetTypeName(it->rec.type));
     m_props->set(QStringLiteral("Path"), it->folder.isNull() ? QString() : m_folderPath + u'/' + it->rec.name);
     m_props->set(QStringLiteral("Owner"), m_client->userNick(it->rec.owner));
     m_props->set(QStringLiteral("Size"), fmtSize(it->rec.size));

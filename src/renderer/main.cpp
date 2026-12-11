@@ -113,7 +113,7 @@ Process:
 Benchmark (specs/output/testing.md OX§5.5):
   --bench --bench-scene <scene> [--bench-phase P1|P2] [--bench-seconds <n>] [--bench-warmup <s>] [--bench-out <dir>]
 Exit codes: 0 clean shutdown, 2 configuration error, 3 port cannot be bound,
-4 no usable GPU / renderer, 5 hub login failed (hub.offline = false).
+4 no usable GPU / renderer, 5 is no longer used (a failed hub login is retried in the background).
 )";
 
 #ifdef Q_OS_WIN

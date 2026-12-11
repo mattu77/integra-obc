@@ -4,9 +4,9 @@
 # packaging/build-arch.sh builds it in a container for the release.
 pkgbase=integra-obc
 pkgname=(integra-obc integra-obc-sdk)
-pkgver=0.1.14
+pkgver=0.1.15
 pkgrel=1
-pkgdesc='OBC Editor, OBC Renderer and OBC Database: scene editor, renderer and asset database for broadcast graphics'
+pkgdesc='OBC Editor, OBC Renderer, OBC Database and OBC Control: scene editor, renderer, asset database and operator panel for broadcast graphics'
 arch=(x86_64)
 url='https://github.com/mattu77/integra-obc'
 license=(GPL-3.0-only)
@@ -30,7 +30,7 @@ build() {
 package_integra-obc() {
     depends=(qt6-base qt6-svg qt6-shadertools qt6-wayland ffmpeg vulkan-icd-loader
              wayland libdrm mesa freetype2 fontconfig zlib gcc-libs glibc hicolor-icon-theme)
-    for c in obc-renderer obc-editor obc-db plugins; do
+    for c in obc-renderer obc-editor obc-db obc-control plugins; do
         DESTDIR="$pkgdir" cmake --install build --component "$c" --strip
     done
     install -Dm644 "$pkgbase/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"

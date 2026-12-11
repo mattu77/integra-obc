@@ -459,6 +459,8 @@ void ViewRenderer::buildOverlays(QSize pixels, QRect frame)
                 iconLines(m_overlay, cam, frame, l.position, l.direction, look::icons);
     }
     frameAreas(m_overlay, frame, m_view.showTitleArea, m_view.showSafeArea);
+    if (!inter.rubberband.isEmpty())
+        m_overlay.rect(inter.rubberband, look::rubberband);
     axisGizmo(m_overlay, cam, pixels);
     m_overlayDirty = false;
 }

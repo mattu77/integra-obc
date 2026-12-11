@@ -860,10 +860,13 @@ void Evaluator::emitBackground()
     // not a separate pass; the camera shift is ignored].
     const CameraParams &cam = m_out.camera;
     const double d = cam.farPlane * 0.999;
-    double hw, hh;
+    double hw, hh, ox = 0, oy = 0;
     if (cam.view == CameraParams::Orthogonal) {
+        // Centred on the frustum, which need not be centred on the camera (RC§5).
         hw = (cam.frustum[1] - cam.frustum[0]) / 2;
         hh = (cam.frustum[3] - cam.frustum[2]) / 2;
+        ox = (cam.frustum[1] + cam.frustum[0]) / 2;
+        oy = (cam.frustum[3] + cam.frustum[2]) / 2;
     } else {
         hh = d * std::tan(radians(cam.fovy) / 2);
         hw = hh * cam.aspect;
@@ -878,10 +881,10 @@ void Evaluator::emitBackground()
         m.v = v;
         mesh->vertices.append(m);
     };
-    vtx(-hw, -hh, 0, 0);
-    vtx(hw, -hh, 1, 0);
-    vtx(-hw, hh, 0, 1);
-    vtx(hw, hh, 1, 1);
+    vtx(ox - hw, oy - hh, 0, 0);
+    vtx(ox + hw, oy - hh, 1, 0);
+    vtx(ox - hw, oy + hh, 0, 1);
+    vtx(ox + hw, oy + hh, 1, 1);
     mesh->primitives.append(MeshPrimitive{MeshPrimitive::TriangleStrip, 0, 4});
     DrawItem item;
     item.path = QStringLiteral("$background");

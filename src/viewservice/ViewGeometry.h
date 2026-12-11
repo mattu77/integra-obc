@@ -60,6 +60,7 @@ inline const QColor textBox{205, 120, 45};          // the text box outline of a
 inline const QColor titleArea{200, 200, 200, 150};
 inline const QColor safeArea{230, 120, 120, 150};
 inline const QColor icons{220, 220, 120};
+inline const QColor rubberband{255, 255, 255, 200}; // Q / W rubberband zoom [I]
 inline const QColor axisX{230, 60, 60}, axisY{60, 200, 60}, axisZ{70, 110, 240};
 inline const QColor axisActive{255, 255, 0};
 } // namespace look
@@ -90,6 +91,9 @@ struct Gizmo {
     bool valid = false;
 };
 constexpr double GizmoLengthPx = 80;
+// A left press on the background of an orthogonal view turns into a pan past this distance
+// (Manhattan, device pixels); below it the press is a click (NV§4.4) [I].
+constexpr double BackgroundDragThresholdPx = 4;
 Gizmo gizmoFor(const render::CameraParams &camera, QRect frame, const render::Mat4d &world, const render::Mat4d &parentWorld,
                GizmoMode mode);
 // The handle under a pixel (0 x, 1 y, 2 z) or −1.

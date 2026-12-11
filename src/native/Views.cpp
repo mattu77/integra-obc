@@ -549,6 +549,43 @@ bool NativeViewHost::boundingBox(qint64 container, double min[3], double max[3])
     return true;
 }
 
+bool NativeViewHost::sceneBounds(bool withCameras, double min[3], double max[3])
+{
+    Scene *s = shown();
+    if (!s)
+        return false;
+    SceneMirror &m = m_in.runtime().mirror(*s);
+    render::LiveScene &live = m.live();
+    render::BoundingBox world;
+    // Each active root's subtree box (inactive children are left out by LiveScene::box),
+    // its eight corners in world space.
+    for (const render::LiveNode *root : live.roots()) {
+        if (!root->active)
+            continue;
+        const render::BoundingBox b = live.box(*root);
+        if (!b.valid)
+            continue;
+        const render::Mat4d w = m.worldMatrix(m.handleOf(root));
+        for (int i = 0; i < 8; ++i) {
+            const render::Vec3d c = w.mapPoint({b.min[0] + (i & 1 ? b.max[0] - b.min[0] : 0), b.min[1] + (i & 2 ? b.max[1] - b.min[1] : 0),
+                                                b.min[2] + (i & 4 ? b.max[2] - b.min[2] : 0)});
+            world.add(c.x, c.y, c.z);
+        }
+    }
+    if (!world.valid)
+        return false; // an empty scene: nothing to show (the cameras alone are no scene)
+    if (withCameras)
+        for (int i = 1; i <= int(m.document().cameras.size()); ++i)
+            if (i != s->currentCamera)
+                if (const auto c = m.camera(i))
+                    world.add(c->position.x, c->position.y, c->position.z);
+    for (int i = 0; i < 3; ++i) {
+        min[i] = world.min[size_t(i)];
+        max[i] = world.max[size_t(i)];
+    }
+    return true;
+}
+
 bool NativeViewHost::isLocked(qint64 container)
 {
     Container *k = m_in.runtime().container(Handle(container));

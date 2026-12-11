@@ -116,6 +116,8 @@ public:
     int currentCamera() const { return m_current; }
     void selectCamera(int camera);
     props::PropertyModel *rowModel(int camera) const { return m_rowModels.value(camera - 1); }
+    // The row's View toggle (its icon names the view: property "viewIcon"), for the self-test.
+    QToolButton *viewButton(int camera) const { return camera >= 1 && camera <= m_rows.size() ? m_rows[camera - 1].view : nullptr; }
     props::PropertyModel *detailModel() const { return m_detailModel; }
     ui::EditorForm *detailForm() const { return m_detailForm; }
     void copyCamera(int camera) { m_copied = camera; }

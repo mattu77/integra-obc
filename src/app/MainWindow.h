@@ -26,6 +26,9 @@ class CDockAreaWidget;
 
 namespace obc {
 struct DraggedAsset;
+namespace controlhandoff {
+class Opener;
+}
 namespace imageexport {
 class Exporter;
 }
@@ -163,6 +166,10 @@ private:
     void runSnapshotJob(const fileimport::Job &job, std::function<void(bool)> finish);
     void handleAssetDrop(const QByteArray &data);
     void handleTreeAssetDrop(int targetHandle, const QByteArray &data);
+    // An OBC Control project (Asset View, drops): "Open … in OBC Control?" (ui/editor-m6.md §2.9).
+    void openControlProject(const DraggedAsset &asset);
+    // True when `data` holds an OBC Control project; it is then offered to OBC Control.
+    bool handleControlProjectDrop(const QByteArray &data);
     void saveMaterialToFolder(const gh::GhUuid &folder, const QString &folderPath, const QString &scene, int handle,
                               bool definition, const QString &suggestion = {});
     // A geometry icon dropped on an Asset View folder (MS§11.5): name dialog, overwrite question, save.
@@ -279,6 +286,7 @@ private:
     EngineIconCache *m_treeIcons = nullptr;
     TreeSelfTest *m_selfTest = nullptr;
     AssetViewDock *m_assetView = nullptr;
+    controlhandoff::Opener *m_controlOpener = nullptr;
     imageexport::Exporter *m_imageExporter = nullptr;
     assetexport::Exporter *m_assetExporter = nullptr;
     QString m_lastSaveFolder;

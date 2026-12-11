@@ -74,6 +74,8 @@ const QList<OpSignature> kOps = {
     // object types (W§11)
     {"GetNextObjectTypeID", "ls", "s"},
     {"GetObjectTypeName", "ls", "S"},
+    {"ExistObjectTypeName", "lS", "s"},  // P§13: name -> id, 0 when absent
+    {"AddObjectType", "lsSb", "s"},      // P§8.8: (sess, id, name, flag); id 0 = allocate (OBC Database)
     // file read (§6.4)
     {"OpenFileRead", "lU", "sU"},
     // W§1: the 4th argument is the fragment index; reply: size of this

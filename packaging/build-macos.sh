@@ -13,8 +13,11 @@
 # obc-db and obc-db-tray in Contents/MacOS (the editor starts the renderer
 # next to it), the OBC plugin bundles in Contents/Resources/plugins (in
 # Contents/PlugIns codesign would take them for malformed macOS bundles), Qt
-# and FFmpeg in Contents/Frameworks. It is signed ad hoc (no Developer ID): the first start
-# has to be allowed in System Settings → Privacy & Security → Open Anyway.
+# and FFmpeg in Contents/Frameworks. OBC Control.app is a second, self-contained bundle
+# (its own Qt in Contents/Frameworks, no FFmpeg): an operator machine may get only that
+# one, and a program inside OBC Editor.app would run under the editor's name and icon.
+# Both are signed ad hoc (no Developer ID): the first start has to be allowed in
+# System Settings → Privacy & Security → Open Anyway.
 set -euo pipefail
 src=$(cd "$1" && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd)
@@ -38,7 +41,7 @@ trap 'rm -rf "$work"' EXIT
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBC_ENGINE_DATA=OFF -DOBC_BUILD_TESTS=OFF \
     -DCMAKE_PREFIX_PATH="$QT;$FF" -DCMAKE_INSTALL_PREFIX="$work/stage"
 cmake --build "$work/build"
-for c in obc-editor obc-renderer obc-db plugins; do
+for c in obc-editor obc-renderer obc-db obc-control plugins; do
     cmake --install "$work/build" --component "$c" --strip
 done
 
@@ -46,6 +49,8 @@ dmgroot="$work/dmg"
 app="$dmgroot/OBC Editor.app"
 mkdir -p "$dmgroot"
 mv "$work/stage/obc-editor.app" "$app"
+ctl="$dmgroot/OBC Control.app"
+mv "$work/stage/obc-control.app" "$ctl"
 cp "$work/stage/bin/obc-renderer" "$work/stage/bin/obc-db" "$work/stage/bin/obc-db-tray" "$app/Contents/MacOS/"
 mkdir -p "$app/Contents/Resources/plugins"
 cp -R "$work/stage/lib/obc/plugins/"*.obcplugin "$app/Contents/Resources/plugins/"
@@ -60,12 +65,14 @@ macdeployqt "$app" -always-overwrite \
     -executable="$app/Contents/MacOS/obc-db" \
     -executable="$app/Contents/MacOS/obc-db-tray" \
     -libpath="$FF/lib" -libpath="$pkgs/lib"
+macdeployqt "$ctl" -always-overwrite -libpath="$pkgs/lib"
 
 # What macdeployqt left pointing into the package manager (a library it reached through
 # another path, such as Homebrew's opt/ links): copied into Frameworks once and relinked,
-# until nothing is left.
-fw="$app/Contents/Frameworks"
+# until nothing is left. Per bundle: each has its own Frameworks.
 external='^(/opt/local|/opt/homebrew|/usr/local)/'
+relink_bundle() { # <bundle>
+local app=$1 fw="$1/Contents/Frameworks" pass fixed f own dep name
 for pass in 1 2 3 4 5; do
     fixed=0
     while IFS= read -r f; do
@@ -88,9 +95,12 @@ for pass in 1 2 3 4 5; do
     done < <(find "$app" -type f \( -perm +111 -o -name '*.dylib' \))
     [ "$fixed" = 1 ] || break
 done
+}
+relink_bundle "$app"
+relink_bundle "$ctl"
 
 # Nothing may still point into MacPorts, Homebrew or the build tree.
-leaks=$(find "$app" -type f \( -perm +111 -o -name '*.dylib' \) -exec otool -L {} + 2>/dev/null \
+leaks=$(find "$app" "$ctl" -type f \( -perm +111 -o -name '*.dylib' \) -exec otool -L {} + 2>/dev/null \
     | awk -v pat="^(/opt/local|/opt/homebrew|/usr/local|$work)" '/:$/ {file=$0; next} $1 ~ pat {print file " " $1}' || true)
 if [ -n "$leaks" ]; then
     echo "libraries outside the bundle:"; echo "$leaks"; exit 1
@@ -100,6 +110,8 @@ fi
 find "$app/Contents/Resources/plugins" -name '*.dylib' -exec codesign --force --sign - {} +
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
+codesign --force --deep --sign - "$ctl"
+codesign --verify --deep --strict "$ctl"
 
 cp "$src/LICENSE" "$dmgroot/LICENSE.txt"
 cp "$src/README.md" "$dmgroot/README.md"

@@ -539,64 +539,80 @@ int RendererApp::connectAssets()
     cfg.namingPort = quint16(m_config.number(QStringLiteral("hub.port")));
     cfg.serverName = m_config.value(QStringLiteral("hub.server"));
     const QString user = m_config.value(QStringLiteral("hub.user"));
-    QElapsedTimer total;
-    total.start();
-    // OO§6.2 exit 5: the login is retried for 30 s (a stop request ends the retries at once).
-    while (total.elapsed() < 30000 && !m_stopRequested) {
-        QEventLoop loop;
-        bool ok = false;
-        QString why;
-        auto c1 = connect(m_hub.get(), &gh::AssetServerClient::loggedIn, &loop, [&] {
-            ok = true;
-            loop.quit();
-        });
-        auto c2 = connect(m_hub.get(), &gh::AssetServerClient::loginFailed, &loop, [&](const QString &e) {
-            why = e;
-            loop.quit();
-        });
-        auto c3 = connect(m_hub.get(), &gh::AssetServerClient::connectionFailed, &loop, [&](const QString &e) {
-            why = e;
-            loop.quit();
-        });
-        m_hub->connectToServer(cfg);
-        m_hub->login(user, password);
-        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
-        // SIGTERM / SIGINT (requestStop, any thread) end a login that hangs too.
-        QTimer stopPoll;
-        connect(&stopPoll, &QTimer::timeout, &loop, [this, &loop] {
-            if (m_stopRequested)
-                loop.quit();
-        });
-        stopPoll.start(100);
-        loop.exec();
-        disconnect(c1);
-        disconnect(c2);
-        disconnect(c3);
-        if (ok) {
-            con::info(con::Kind::Hub, QStringLiteral("logged in to %1@%2 as %3 (hub version %4)").arg(cfg.serverName, cfg.namingHost, user, m_hub->serverVersion()));
-            m_store = native::AssetStore::forHub(m_hub.get());
-            return 0;
-        }
-        con::warning(con::Kind::Hub, QStringLiteral("hub login failed: %1 - retrying").arg(why.isEmpty() ? QStringLiteral("timeout") : why));
-        m_hub->disconnectFromServer();
+    // OO§6.2: one login at start-up, so that a scene of --load / the first commands
+    // find the database when it is there. When it is not (a database service that
+    // starts after us, a database on another machine that is down), the renderer
+    // starts anyway, without the asset server, and keeps logging in in the background
+    // (retryHubLogin); DATABASE STATUS answers DISCONNECTED until then.
+    QEventLoop loop;
+    bool ok = false;
+    QString why;
+    connect(m_hub.get(), &gh::AssetServerClient::loggedIn, &loop, [&] {
+        ok = true;
+        loop.quit();
+    });
+    connect(m_hub.get(), &gh::AssetServerClient::loginFailed, &loop, [&](const QString &e) {
+        why = e;
+        loop.quit();
+    });
+    connect(m_hub.get(), &gh::AssetServerClient::connectionFailed, &loop, [&](const QString &e) {
+        why = e;
+        loop.quit();
+    });
+    m_hub->connectToServer(cfg);
+    m_hub->login(user, password);
+    QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+    // SIGTERM / SIGINT (requestStop, any thread) end a login that hangs too.
+    QTimer stopPoll;
+    connect(&stopPoll, &QTimer::timeout, &loop, [this, &loop] {
         if (m_stopRequested)
-            break;
-        QEventLoop wait;
-        QTimer::singleShot(3000, &wait, &QEventLoop::quit);
-        QTimer waitPoll;
-        connect(&waitPoll, &QTimer::timeout, &wait, [this, &wait] {
-            if (m_stopRequested)
-                wait.quit();
-        });
-        waitPoll.start(100);
-        wait.exec();
+            loop.quit();
+    });
+    stopPoll.start(100);
+    loop.exec();
+    m_hub->disconnect(&loop);
+    if (ok) {
+        con::info(con::Kind::Hub, QStringLiteral("logged in to %1@%2 as %3 (hub version %4)").arg(cfg.serverName, cfg.namingHost, user, m_hub->serverVersion()));
+        m_store = native::AssetStore::forHub(m_hub.get());
+        return 0;
     }
+    m_hub->disconnectFromServer();
+    m_hub.reset();
     if (m_stopRequested) {
         con::info(con::Kind::System, QStringLiteral("stop requested during the hub login: exiting"));
         return 0; // start() reports "not running"; main() exits 0 without app.exec()
     }
-    con::error(con::Kind::Hub, QStringLiteral("hub login failed for 30 s and hub.offline is false"));
-    return 5;
+    if (why.isEmpty())
+        why = QStringLiteral("timeout");
+    con::warning(con::Kind::Hub, QStringLiteral("cannot log in to the asset server %1@%2:%3 as %4: %5")
+                                     .arg(cfg.serverName, cfg.namingHost)
+                                     .arg(cfg.namingPort)
+                                     .arg(user, why));
+    con::warning(con::Kind::Hub, QStringLiteral("starting without the asset server; retrying every %1 s in the background (scenes cannot be loaded or saved until then)")
+                                     .arg(kHubRetrySeconds));
+    m_hubRetry.active = true;
+    m_hubRetry.cfg = cfg;
+    m_hubRetry.user = user;
+    m_hubRetry.password = password;
+    m_hubRetry.lastWhy = why;
+    m_hubRetry.since.start();
+    QTimer::singleShot(kHubRetrySeconds * 1000, this, &RendererApp::retryHubLogin);
+    return 0;
+}
+
+void RendererApp::retryHubLogin()
+{
+    // Interpreter thread. A login from the editor or a stop ends the retries.
+    if (!m_hubRetry.active || m_stopRequested || (m_hub && m_hub->isLoggedIn()))
+        return;
+    beginHubLogin(m_hubRetry.cfg, m_hubRetry.user, m_hubRetry.password, false);
+}
+
+void RendererApp::stopHubRetry()
+{
+    m_hubRetry.active = false;
+    m_hubRetry.password.fill(u'\0');
+    m_hubRetry.password.clear();
 }
 
 void RendererApp::startHubLoginPipe()
@@ -667,26 +683,32 @@ void RendererApp::onHubLoginLine(const QByteArray &line)
         con::warning(con::Kind::Hub, QStringLiteral("hub login pipe: LOGIN without a user or host ignored"));
         return;
     }
+    stopHubRetry(); // the editor's login replaces the configured one
+    con::info(con::Kind::Hub, QStringLiteral("logging in to %1@%2 as %3 (login from the editor)").arg(cfg.serverName, cfg.namingHost, user));
+    beginHubLogin(cfg, user, password, true);
+}
+
+void RendererApp::beginHubLogin(const gh::GhServerConfig &cfg, const QString &user, const QString &password, bool fromEditor)
+{
+    // Interpreter thread. One asynchronous attempt; finishHubLogin installs the session.
     if (m_hubPending) {
         // A newer login replaces the one still in progress.
         m_hubPending->disconnect(this);
         m_hubPending->disconnectFromServer();
         m_hubPending.release()->deleteLater();
     }
-    con::info(con::Kind::Hub, QStringLiteral("logging in to %1@%2 as %3 (login from the editor)").arg(cfg.serverName, cfg.namingHost, user));
     m_hubPending = std::make_unique<gh::AssetServerClient>();
     gh::AssetServerClient *client = m_hubPending.get();
     const quint64 seq = ++m_hubLoginSeq;
-    connect(client, &gh::AssetServerClient::loggedIn, this, [this, seq, user] { finishHubLogin(seq, true, {}, user); });
-    connect(client, &gh::AssetServerClient::loginFailed, this, [this, seq, user](const QString &e) { finishHubLogin(seq, false, e, user); });
-    connect(client, &gh::AssetServerClient::connectionFailed, this, [this, seq, user](const QString &e) { finishHubLogin(seq, false, e, user); });
-    // One attempt (the editor's own login just succeeded with these credentials).
-    QTimer::singleShot(15000, this, [this, seq, user] { finishHubLogin(seq, false, QStringLiteral("timeout"), user); });
+    connect(client, &gh::AssetServerClient::loggedIn, this, [this, seq, user, fromEditor] { finishHubLogin(seq, true, {}, user, fromEditor); });
+    connect(client, &gh::AssetServerClient::loginFailed, this, [this, seq, user, fromEditor](const QString &e) { finishHubLogin(seq, false, e, user, fromEditor); });
+    connect(client, &gh::AssetServerClient::connectionFailed, this, [this, seq, user, fromEditor](const QString &e) { finishHubLogin(seq, false, e, user, fromEditor); });
+    QTimer::singleShot(15000, this, [this, seq, user, fromEditor] { finishHubLogin(seq, false, QStringLiteral("timeout"), user, fromEditor); });
     client->connectToServer(cfg);
     client->login(user, password);
 }
 
-void RendererApp::finishHubLogin(quint64 seq, bool ok, const QString &why, const QString &user)
+void RendererApp::finishHubLogin(quint64 seq, bool ok, const QString &why, const QString &user, bool fromEditor)
 {
     // Interpreter thread; called from a signal of m_hubPending (deleted later, never here).
     // `seq` names the attempt: a late timeout of an earlier one finds another attempt.
@@ -695,11 +717,29 @@ void RendererApp::finishHubLogin(quint64 seq, bool ok, const QString &why, const
     std::unique_ptr<gh::AssetServerClient> client = std::move(m_hubPending);
     client->disconnect(this);
     if (!ok || m_stopRequested) {
-        con::warning(con::Kind::Hub, QStringLiteral("hub login from the editor failed: %1").arg(why.isEmpty() ? QStringLiteral("unknown error") : why));
+        const QString reason = why.isEmpty() ? QStringLiteral("unknown error") : why;
         client->disconnectFromServer();
         client.release()->deleteLater();
+        if (fromEditor) {
+            con::warning(con::Kind::Hub, QStringLiteral("hub login from the editor failed: %1").arg(reason));
+            return;
+        }
+        if (!m_hubRetry.active || m_stopRequested)
+            return;
+        // The same reason again is not logged again: the console stays readable.
+        if (reason != m_hubRetry.lastWhy) {
+            con::warning(con::Kind::Hub, QStringLiteral("asset server still unreachable: %1 - retrying").arg(reason));
+            m_hubRetry.lastWhy = reason;
+        }
+        QTimer::singleShot(kHubRetrySeconds * 1000, this, &RendererApp::retryHubLogin);
         return;
     }
+    if (!fromEditor) {
+        if (!m_hubRetry.active)
+            return; // the editor's login came first
+        con::info(con::Kind::Hub, QStringLiteral("asset server reachable again after %1 s").arg(m_hubRetry.since.elapsed() / 1000));
+    }
+    stopHubRetry();
     const gh::GhServerConfig cfg = client->config();
     con::info(con::Kind::Hub, QStringLiteral("logged in to %1@%2 as %3 (hub version %4)").arg(cfg.serverName, cfg.namingHost, user, client->serverVersion()));
     // The new session replaces the old one: the store first (commands from now on use it),
@@ -2505,6 +2545,7 @@ void RendererApp::shutdownCore()
     m_interpreter.reset(); // scenes closed without saving
     con::info(con::Kind::System, QStringLiteral("shutdown: scenes closed without saving"));
     m_server.reset();
+    stopHubRetry();
     if (m_hub) {
         m_hub->logoffAndWait(1500);
         m_hub.reset();

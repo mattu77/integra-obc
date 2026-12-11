@@ -7,18 +7,18 @@ set -euo pipefail
 BUILD=${1:-build}
 OUT=${2:-payload}
 rm -rf "$OUT"
-for c in obc-renderer obc-editor obc-db plugins; do
+for c in obc-renderer obc-editor obc-db obc-control plugins; do
     cmake --install "$BUILD" --prefix "$OUT" --component "$c" --strip
 done
 cp packaging/windows/*.ico "$OUT/"
 rm -rf "$OUT/share/applications" "$OUT/share/icons" "$OUT/share/obc/systemd"
 bin=$OUT/bin
-for e in obc-editor obc-renderer obc-db obc-db-tray; do
+for e in obc-editor obc-renderer obc-db obc-db-tray obc-control; do
     windeployqt6 --release --no-translations --dir "$bin" "$bin/$e.exe" >/dev/null
 done
 # Plugin modules resolve the C++-free runtime next to the host, and Qt's own plugins have dependencies too.
 list=$(mktemp)
-{ find "$BUILD" -name 'obc-editor.exe' -o -name 'obc-renderer.exe' -o -name 'obc-db.exe' -o -name 'obc-db-tray.exe'
+{ find "$BUILD" -name 'obc-editor.exe' -o -name 'obc-renderer.exe' -o -name 'obc-db.exe' -o -name 'obc-db-tray.exe' -o -name 'obc-control.exe'
   find "$OUT/lib/obc/plugins" -name '*.dll'
   find "$bin" -mindepth 2 -name '*.dll'; } > "$list.in"
 QT_P=$(qmake6 -query QT_INSTALL_PLUGINS)

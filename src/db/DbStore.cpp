@@ -620,6 +620,10 @@ bool DbStore::initDataDir(const QString &dirIn, DbInitOptions &opt, QString *err
     return ok;
 }
 
+namespace {
+bool execBound(QSqlDatabase &d, const QString &sql, const QVariantList &binds, const char *what, bool oneRow);
+} // namespace
+
 bool DbStore::open(const DbConfig &config, QString *error)
 {
     m_config = config;
@@ -664,6 +668,31 @@ bool DbStore::open(const DbConfig &config, QString *error)
     }
     m_minFreeMb = config.minFreeMb;
     d.mkpath(config.blobDir);
+    // Repair: OBC Database up to 0.1.5 stored AddObjectType(0, name) literally as type id 0,
+    // which ExistObjectTypeName reports as "absent" (0), so the name could never be used
+    // (P§8.8: 0 = allocate). Such a type gets the first free allocated id, and files
+    // written with type 0 follow it.
+    {
+        QSqlQuery z(db);
+        z.exec(QStringLiteral("SELECT name FROM object_types WHERE id = 0"));
+        if (z.next()) {
+            const QString name = z.value(0).toString();
+            int next = kFirstAllocatedType;
+            QSqlQuery f(db);
+            for (;; ++next) {
+                f.prepare(QStringLiteral("SELECT 1 FROM object_types WHERE id = ?"));
+                f.addBindValue(next);
+                if (!f.exec() || !f.next() || next >= 32767)
+                    break;
+            }
+            const bool ok = writeTxn([&](QSqlDatabase &w) {
+                return execBound(w, QStringLiteral("UPDATE object_types SET id = ? WHERE id = 0"), {next}, "objecttype", true)
+                    && execBound(w, QStringLiteral("UPDATE nodes SET type = ? WHERE type = 0 AND kind = 3"), {next},
+                                 "objecttype", false);
+            });
+            qCInfo(lcDbStore).noquote() << QStringLiteral("object type %1 moved from id 0 to %2%3").arg(name).arg(next).arg(ok ? QString() : QStringLiteral(" FAILED"));
+        }
+    }
     loadCaches();
     // ST§4.1: blobs of interrupted commits are removed (named by their intent
     // files), then the staging files of interrupted writes are discarded.
@@ -1690,6 +1719,21 @@ bool execBound(QSqlDatabase &d, const QString &sql, const QVariantList &binds, c
 
 bool DbStore::addObjectType(int id, const QByteArray &name, int flag)
 {
+    if (id == 0) {
+        // P§8.8: id 0 = allocate. A name that exists already (as ExistObjectTypeName
+        // compares it) is kept; a new one gets the first free id from kFirstAllocatedType
+        // up, away from the ids hubs and archives bring (P§8.9, DB-Q5).
+        int next = kFirstAllocatedType;
+        for (const DbObjectType &o : objectTypes()) {
+            if (o.name.compare(name, Qt::CaseInsensitive) == 0)
+                return true;
+        }
+        while (objectType(next) && next < 32767)
+            ++next;
+        if (objectType(next) || name.isEmpty())
+            return false;
+        id = next;
+    }
     if (objectType(id))
         return true;
     const bool ok = writeTxn([&](QSqlDatabase &d) {

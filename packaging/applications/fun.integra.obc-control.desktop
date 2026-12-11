@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OBC Control
+Comment=Operator panel: fires actions at OBC Renderers and Viz Engines on their command port
+Exec=obc-control %f
+Icon=fun.integra.obc-control
+Terminal=false
+Categories=AudioVideo;Video;
+StartupWMClass=obc-control

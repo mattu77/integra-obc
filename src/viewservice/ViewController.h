@@ -104,6 +104,14 @@ private:
     void endDrag();
     void navigate(QPointF pixel, bool orbit);
     void holdDrag(QPointF pixel);
+    // Orthogonal camera (RC§5, NV§4.4): the frustum scaled about its centre by `factor`
+    // (< 1 = zoom in), and the Q / W rubberband zoom applied on release.
+    void scaleFrustum(const render::CameraParams &cam, double factor);
+    void rubberbandZoom(QPointF from, QPointF to, bool zoomIn);
+    // V / C (NV§4.4): the camera moved (perspective: along its direction kept; orthogonal:
+    // Position X/Y and the frustum, 16:9) so the scene's visible geometry fits the frame,
+    // `withCameras` with the scene's other cameras. One undo step; nothing for an empty scene.
+    void showWholeScene(bool withCameras);
     void updateHover(QPointF pixel);
     void cameraSet(const QString &property, const QString &value);
     void publishInteraction();
@@ -141,13 +149,18 @@ private:
     struct Nav {
         bool active = false, orbit = false;
         QPointF last;
+        // A left press on the background of an orthogonal view (NV§4.4): a pan once it moved
+        // past the click threshold (one undo step), else a click that picks (clears) on release.
+        bool background = false, started = false;
+        QPointF origin;
     } m_nav;
     // A held-key camera mode (P / I / U, NV§4.4): its drag.
     struct Hold {
-        int key = 0;          // Qt::Key_P / Key_I / Key_U / Key_O, 0 = none
+        int key = 0;          // Qt::Key_P / Key_I / Key_U / Key_O / Key_Q / Key_W, 0 = none
         bool dragging = false, started = false;
         Qt::MouseButton button = Qt::NoButton;
         QPointF last;
+        QPointF origin;       // Q / W: where the rubberband started
     } m_hold;
     struct Ribbon {
         // The plugin's own state (PRB§8.2, shared by all instances): the active point, Shift, G.

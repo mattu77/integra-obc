@@ -900,6 +900,65 @@ void PropSelfTest::run(const QString &imagePathIn, int holdMs, std::function<voi
                  });
              });
          }},
+        {QStringLiteral("camera orthogonal"),
+         [this, grab](Next next) {
+             // ui §8 / RC§5: the View toggle to Orthogonal = one undo step; the frustum is recomputed
+             // from the distance to the origin and ZOOM; the expanded parameters show Transform with
+             // Position X/Y only (no Z, Direction or Lens); undo brings Perspective back.
+             CameraPanel *c = m_p.camera;
+             c->expand(2);
+             waitIdle([this, c, grab, next] {
+                 PropertyModel *row = c->rowModel(2);
+                 if (!c->detailForm() || !row) {
+                     check(false, QStringLiteral("camera 2 expanded"));
+                     next();
+                     return;
+                 }
+                 const int before = stackPos();
+                 row->commit(QStringLiteral("VIEW"), QStringLiteral("ORTHOGONAL"));
+                 waitIdle([this, c, before, grab, next] {
+                     ui::EditorForm *f = c->detailForm();
+                     grab(QStringLiteral("camera-orthogonal"));
+                     const bool shown = f && f->numberField(QStringLiteral("POSITION*X")) && f->numberField(QStringLiteral("POSITION*X"))->isVisibleTo(f);
+                     const bool noZoom = f && f->numberField(QStringLiteral("ZOOM")) && !f->numberField(QStringLiteral("ZOOM"))->isVisibleTo(f);
+                     const bool noZ = f && f->numberField(QStringLiteral("POSITION*Z")) && !f->numberField(QStringLiteral("POSITION*Z"))->isVisibleTo(f);
+                     const bool noPan = f && f->numberField(QStringLiteral("PAN")) && !f->numberField(QStringLiteral("PAN"))->isVisibleTo(f);
+                     check(shown && noZoom && noZ && noPan, QStringLiteral("orthogonal camera shows Position X/Y only (x %1, no zoom %2, no z %3, no pan %4)")
+                                                                .arg(shown).arg(noZoom).arg(noZ).arg(noPan));
+                     check(stackPos() == before + 1, QStringLiteral("View toggle = one step (stack %1 -> %2)").arg(before).arg(stackPos()));
+                     // The row's View toggle shows the Orthogonal icon, no letter, the tooltip kept.
+                     const QToolButton *vb = c->viewButton(2);
+                     check(vb && !vb->icon().isNull() && vb->text().isEmpty()
+                               && vb->property("viewIcon").toString() == QLatin1String("camera-view-orthogonal")
+                               && vb->toolTip().contains(QLatin1String("orthogonal")),
+                           QStringLiteral("View toggle shows the orthogonal icon (%1, text '%2')")
+                               .arg(vb ? vb->property("viewIcon").toString() : QStringLiteral("-"), vb ? vb->text() : QString()));
+                     // Camera 2 at -100 0 500 with ZOOM 33 (the step before): t = d·tan(16.5°).
+                     const double t = std::sqrt(100.0 * 100 + 500.0 * 500) * std::tan(16.5 * M_PI / 180);
+                     expect(QStringLiteral("camera 2 frustum recomputed"), m_scene + QStringLiteral("*CAMERA2*FRUSTUM"),
+                            [t](const QString &p) {
+                                const auto n = pv::parseNumbers(p.trimmed());
+                                return n && n->size() == 4 && std::abs(n->at(3) - t) < 0.01 && std::abs(n->at(1) - t * 16 / 9) < 0.01;
+                            },
+                            [this, c, next] {
+                                m_engine->session()->undo();
+                                waitIdle([this, c, next] {
+                                    expectEq(QStringLiteral("undo View (Perspective again)"), m_scene + QStringLiteral("*CAMERA2*VIEW"), QStringLiteral("PERSPECTIVE"), [this, c, next] {
+                                        waitIdle([this, c, next] {
+                                            ui::EditorForm *f = c->detailForm();
+                                            check(f && f->numberField(QStringLiteral("ZOOM")) && f->numberField(QStringLiteral("ZOOM"))->isVisibleTo(f),
+                                                  QStringLiteral("perspective camera shows the Lens again"));
+                                            const QToolButton *vb = c->viewButton(2);
+                                            check(vb && !vb->icon().isNull() && vb->property("viewIcon").toString() == QLatin1String("camera-view-perspective"),
+                                                  QStringLiteral("View toggle shows the perspective icon again"));
+                                            next();
+                                        }, 800);
+                                    });
+                                });
+                            });
+                 }, 300);
+             });
+         }},
         {QStringLiteral("scene light"),
          [this, grab](Next next) {
              if (m_p.showDock)

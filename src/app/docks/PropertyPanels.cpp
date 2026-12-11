@@ -714,6 +714,7 @@ void CameraPanel::buildRows()
         r.view = new QToolButton(r.w);
         r.view->setObjectName(QStringLiteral("rowButton"));
         r.view->setFixedSize(30, 22);
+        r.view->setIconSize(QSize(14, 14));
         r.view->setToolTip(tr("View: Perspective / Orthogonal / Window"));
         auto *copy = rowButton(r.w, QStringLiteral("all"), tr("Copy camera"), false);
         r.paste = rowButton(r.w, QStringLiteral("import"), tr("Paste camera"), false);
@@ -727,6 +728,12 @@ void CameraPanel::buildRows()
         SceneSession *session = m_ctx.engine->session();
         model->setUndoStackRefresher([session] { session->refreshUndoStack(); });
         connect(model, &PropertyModel::refreshed, this, [this, n] { updateRow(n); });
+        // A row edit (View toggle, name, flags) shows in the open parameters at once: the
+        // View decides which of them are shown (ui §8).
+        connect(model, &PropertyModel::bracketClosed, this, [this, n] {
+            if (m_expanded == n && m_detailModel)
+                m_detailModel->refresh();
+        });
         connect(r.name, &QLineEdit::editingFinished, this, [model, r] {
             if (r.name->text() != model->value(QStringLiteral("CAMERA_NAME")).value.toString())
                 model->commit(QStringLiteral("CAMERA_NAME"), r.name->text());
@@ -803,7 +810,14 @@ void CameraPanel::updateRow(int n)
     r.vis->setChecked(vis);
     r.vis->setIcon(theme::icon(vis ? QStringLiteral("eye") : QStringLiteral("eye-off")));
     const QString view = m->value(QStringLiteral("VIEW")).value.toString();
-    r.view->setText(view.left(1));
+    // Perspective / Orthogonal / Window as icons (our own artwork, ui §8); unknown: a dash.
+    const QString viewIcon = view == QLatin1String("PERSPECTIVE") ? QStringLiteral("camera-view-perspective")
+                           : view == QLatin1String("ORTHOGONAL")  ? QStringLiteral("camera-view-orthogonal")
+                           : view == QLatin1String("WINDOW")      ? QStringLiteral("camera-view-window")
+                                                                  : QString();
+    r.view->setIcon(viewIcon.isEmpty() ? QIcon() : theme::icon(viewIcon));
+    r.view->setText(viewIcon.isEmpty() ? QStringLiteral("-") : QString());
+    r.view->setProperty("viewIcon", viewIcon);
     r.view->setToolTip(tr("View: %1 (click to change)").arg(view.isEmpty() ? QStringLiteral("-") : view.toLower()));
 }
 
@@ -947,7 +961,9 @@ void CameraPanel::expand(int camera)
     form->onUpdate([view, transform, lens] {
         const bool window = view() == QLatin1String("WINDOW");
         transform->setVisible(!window);
-        lens->setVisible(!window);
+        // Orthogonal: the original shows Transform only (Position X/Y and its tracking, ui §8);
+        // the frustum is sized in the scene editor (Z / X, wheel, U drag, Q / W rubberband).
+        lens->setVisible(!window && view() != QLatin1String("ORTHOGONAL"));
     });
     m_list->insertWidget(camera, m_detailHost); // right after the row
     form->updateFromModel();

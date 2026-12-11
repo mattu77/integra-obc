@@ -11,6 +11,8 @@
 #include "codec/VdbFile.h"
 
 #include <QDateTime>
+#include <QHash>
+#include <QSet>
 
 namespace obc::native::persist {
 
@@ -49,25 +51,25 @@ void applyIdentity(Scene &s, const codec::AssetItem &item)
 }
 
 // The reference holders of a document in pre-order (S§3.4, NP§2.4): the
-// u32 at `offset` of each element is a link-list index. A classic text's font
-// is `0760 { 0001 [u32 0, u32 index] }` (QUESTIONS R2k-1).
+// u32 at `offset` of each element is a link-list index. Every `<0004 [u32 i]>`
+// leaf is one, wherever it sits: texture slots `0777`, `078B` and `078C`,
+// geometry assets `030F`, container slots 1 and 23, GFX `1801`, image
+// parameters `062C`, the V4 text's font faces (`20F4` key 2, S§8.6) and any
+// holder not described yet (a corpus of 4611 blobs has no `0004` leaf of four
+// bytes that is not a reference, S§3.4). A classic text's font is
+// `0760 { 0001 [u32 0, u32 index] }` (QUESTIONS R2k-1).
 struct Holder {
     Element *el;
     int offset;
 };
-void collectHolders(Element *e, Element *parent, Element *grand, QList<Holder> &out)
+void collectHolders(Element *e, const Element *parent, QList<Holder> &out)
 {
     for (Element &k : e->children) {
-        // Container slots 23 (subscene) and 1 (material definition asset, S§6.2).
-        const bool slot = e->id == 0x0410 && parent && parent->id == 0x0007 && grand && grand->id == 0x0300;
-        const quint32 key = slot ? el::u32(parent->payload()) : 0;
-        if (k.id == 0x0004 && parent
-            && (e->id == 0x0777 || e->id == 0x078B || e->id == 0x030F || e->id == 0x1801 || (e->id == 0x0410 && parent->id == 0x0007 && el::u32(parent->payload()) == 23)
-                || (slot && key == 1 && !kid(e, 0x0006))))
+        if (k.id == 0x0004 && k.children.empty() && k.payloadSize() == 4)
             out.append({&k, 0});
         if (k.id == 0x0001 && e->id == 0x0760 && parent && parent->id == 0x0550 && k.payloadSize() >= 8)
             out.append({&k, 4});
-        collectHolders(&k, e, parent, out);
+        collectHolders(&k, e, out);
     }
 }
 
@@ -96,7 +98,7 @@ void applyIdentityTo(Scene &s, const codec::AssetItem &item)
 void remapReferences(codec::Element &root, const std::function<quint32(quint32)> &f)
 {
     QList<Holder> holders;
-    collectHolders(&root, nullptr, nullptr, holders);
+    collectHolders(&root, nullptr, holders);
     for (const Holder &hd : holders) {
         QByteArray pl = hd.el->payload();
         if (pl.size() < hd.offset + 4)
@@ -179,24 +181,67 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
     }
     if (Element *flags = kid(kid(&root, 0x0690), 0x1821))
         flags->setPayload(u32Bytes(content));
-    // Link list 2 in first-appearance order; the indices rewritten (NP§2.4).
+    // Link list 2 (NP§2.4, S§3.4). Every holder is a `<0004 [i]>` leaf or a classic
+    // font, so the ids in use are known. The references the scene was loaded with (or
+    // last saved with) come first, in their order; references assigned in the session
+    // follow in first-appearance order. Unused loaded references are dropped (as the
+    // engine drops a replaced font, render/text-fix.md §4) only when every loaded
+    // reference is an asset of a kind whose holders OBC decodes. Otherwise (a missing
+    // asset, a kind OBC does not know) every loaded reference keeps its place, used or
+    // not: a holder OBC cannot see may name it, and its index must not move. The
+    // indices are rewritten through the map.
     QList<Holder> holders;
-    collectHolders(&root, nullptr, nullptr, holders);
+    collectHolders(&root, nullptr, holders);
+    QSet<codec::AssetId> used;
+    for (const Holder &hd : holders) {
+        const quint32 old = el::u32(hd.el->payload().mid(hd.offset, 4));
+        if (old < quint32(s.references.size()))
+            used.insert(s.references[int(old)]);
+    }
+    QSet<codec::AssetId> loaded;
+    for (const codec::AssetItem::Reference &r : s.stored.references)
+        loaded.insert(r.id);
+    auto decodedKind = [&](const codec::AssetId &id) {
+        const auto e = rt.assets.constFind(id);
+        if (e == rt.assets.cend() || !e->item)
+            return false;
+        switch (e->item->type) {
+        case 48: // scene (slot 23)
+        case 49: // image
+        case 50: // geometry
+        case 51: // font (classic text 0760)
+        case 321: // font face (V4 text)
+            return true;
+        default: { // a material definition asset (slot 1, S§6.2); its type id is the hub's
+            const codec::AssetUnit *u = e->item->unit("Data");
+            return e->item->unit("TypeInfo") || (u && u->attributes.value(1).startsWith("material="));
+        }
+        }
+    };
+    bool compact = true;
+    for (const codec::AssetId &id : std::as_const(loaded))
+        compact = compact && decodedKind(id);
     QList<codec::AssetId> refs;
+    QHash<codec::AssetId, int> at;
+    auto indexOf = [&](const codec::AssetId &id) {
+        auto it = at.constFind(id);
+        if (it != at.cend())
+            return *it;
+        refs.append(id);
+        at.insert(id, int(refs.size()) - 1);
+        return int(refs.size()) - 1;
+    };
+    for (const codec::AssetId &id : s.references)
+        if (loaded.contains(id) && (!compact || used.contains(id)))
+            indexOf(id);
     for (const Holder &hd : holders) {
         Element *h = hd.el;
         const QByteArray pl = h->payload();
         const quint32 old = el::u32(pl.mid(hd.offset, 4));
         if (old >= quint32(s.references.size()))
             continue;
-        const codec::AssetId id = s.references[int(old)];
-        int i = int(refs.indexOf(id));
-        if (i < 0) {
-            refs.append(id);
-            i = int(refs.size()) - 1;
-        }
         QByteArray np = pl;
-        np.replace(hd.offset, 4, u32Bytes(quint32(i)));
+        np.replace(hd.offset, 4, u32Bytes(quint32(indexOf(s.references[int(old)]))));
         h->setPayload(np);
     }
     codec::AssetItem item = s.stored;
@@ -217,6 +262,7 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
     // The Data unit's parameter names the render engine (V§4: rev=4 / rev=3).
     if (codec::AssetUnit *u = item.unit("Data"); u && u->attributes.size() > 1)
         u->attributes[1] = s.v4 ? QByteArrayLiteral("rev=4") : QByteArrayLiteral("rev=3");
+    const QList<codec::AssetItem::Reference> before = s.stored.references;
     item.references.clear();
     for (const codec::AssetId &id : refs) {
         codec::AssetItem::Reference r;
@@ -224,6 +270,10 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
         if (rt.assets.contains(id) && rt.assets[id].item) {
             r.type = rt.assets[id].item->type;
             r.checksum = rt.assets[id].item->checksum;
+        } else {
+            for (const codec::AssetItem::Reference &b : before)
+                if (b.id == id)
+                    r = b; // not fetched: as it was stored
         }
         item.references.append(r);
     }

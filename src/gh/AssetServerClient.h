@@ -227,6 +227,13 @@ public:
     // (mask 0x8000, W§3.3); in the order of `files`.
     void referencedByCounts(const QList<GhUuid> &files, QObject *ctx, Callback<QList<int>> cb);
     void objectTypes(QObject *ctx, Callback<QList<GhObjectType>> cb); // W§11
+    // The id of an object type by name (ExistObjectTypeName, P§13); 0 when the server
+    // does not know it.
+    void objectTypeId(const QString &name, QObject *ctx, Callback<int> cb);
+    // The id of a type of the client's own (OBC Control's CONTROL_PROJECT): looked up by
+    // name, registered when absent with AddObjectType(id 0 = the server allocates,
+    // specs/db/protocol.md P§8.8; an administrator's call on OBC Database and Graphic Hub).
+    void ensureObjectType(const QString &name, QObject *ctx, Callback<int> cb);
 
     // --- writing (W§5) --------------------------------------------------------------------
     // Creates a file: existence check, client-generated id, attributes,

@@ -33,6 +33,11 @@ QString hubTypeName(int type);
 int hubTypeId(const QString &name);
 QString typeBadge(int type);     // "S", "I", … or "?"
 QString typeIconName(int type);  // our SVG for placeholder tiles
+// OBC Control's projects (hub type CONTROL_PROJECT, any id): listed like other files,
+// with OBC Control's application icon as their thumbnail (specs/ui/editor-m6.md §2.9).
+bool isControlProjectType(int type);
+// The type's name in the UI: objectTypeName(), "OBC Control Project" for those.
+QString assetTypeName(int type);
 
 class AssetItemsModel : public QAbstractListModel
 {
@@ -87,6 +92,8 @@ public:
     void setEngineThumbnails(EngineThumbnails thumbnails);
     void refreshDefinitionIcons();
     void engineIconsUpdated();
+    // After registerHubTypes(): badges, thumbnails and tooltips that depend on type names.
+    void typesRegistered();
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;

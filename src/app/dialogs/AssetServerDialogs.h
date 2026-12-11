@@ -8,6 +8,10 @@
 
 #include <QDialog>
 
+#include <memory>
+
+class QSettings;
+
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -33,6 +37,11 @@ struct AssetServerSettings {
     static AssetServerSettings load();
     void save() const;
     static void forgetPassword();
+    // Where the settings live: by default QSettings() of the application. A program
+    // with another application name (OBC Control) points this at the editor's
+    // settings, so both log in with the same server, user and remembered password.
+    using Opener = std::function<std::unique_ptr<QSettings>()>;
+    static void setSettingsOpener(Opener opener);
 };
 
 class LoginDialog : public QDialog

@@ -20,9 +20,13 @@ inline const QColor kTextDim{0x9a, 0x9e, 0xa3};
 inline const QColor kAccent{0x70, 0xa5, 0xe0};
 inline const QColor kLabel{0x41, 0x7d, 0xd1};    // plugin name chips
 inline const QColor kSelection{0x86, 0xbe, 0xff};
+inline const QColor kOnAirRed{0xc5, 0x0f, 0x1f};  // the On Air button while on air
 
 void apply(QApplication &app);
 QString dockManagerStyleSheet();
+// The On Air button while on air (OA§1.1): red with white text. Shared by OBC Editor's
+// top bar and OBC Control's toolbar.
+QString onAirButtonStyleSheet();
 
 // Icons from :/icons/<name>.svg (our own artwork).
 QIcon icon(const QString &name);

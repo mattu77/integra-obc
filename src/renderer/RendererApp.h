@@ -14,9 +14,11 @@
 
 #include "program/VideoFormat.h"
 #include "RendererConfig.h"
+#include "gh/AssetServerClient.h"
 
 #include "server/CommandServer.h"
 
+#include <QElapsedTimer>
 #include <QMutex>
 #include <QObject>
 #include <QSize>
@@ -137,7 +139,12 @@ private:
     // the login itself asynchronous on the interpreter thread).
     void startHubLoginPipe();
     void onHubLoginLine(const QByteArray &line);
-    void finishHubLogin(quint64 seq, bool ok, const QString &why, const QString &user);
+    void finishHubLogin(quint64 seq, bool ok, const QString &why, const QString &user, bool fromEditor);
+    // OO§6.2: a start-up login that failed is retried in the background (not fatal).
+    void beginHubLogin(const gh::GhServerConfig &cfg, const QString &user, const QString &password, bool fromEditor);
+    void retryHubLogin();
+    void stopHubRetry();
+    static constexpr int kHubRetrySeconds = 5;
     int startGui();
     void startO5Ports(const server::ServerConfig &external);
     server::ServerConfig externalConfig() const; // the 6100 server's configuration
@@ -186,6 +193,14 @@ private:
     std::unique_ptr<gh::AssetServerClient> m_hub;
     std::unique_ptr<gh::AssetServerClient> m_hubPending; // a pipe login in progress
     quint64 m_hubLoginSeq = 0;
+    struct HubRetry {
+        bool active = false;
+        gh::GhServerConfig cfg;
+        QString user;
+        QString password; // memory only, cleared on success, an editor login or shutdown
+        QString lastWhy;
+        QElapsedTimer since;
+    } m_hubRetry;
     struct LoginPipe {
         QMutex mutex;
         RendererApp *app = nullptr; // cleared at shutdown: the reader thread posts no more lines

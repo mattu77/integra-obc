@@ -77,8 +77,20 @@ QList<int> tabTypeIds(int tab)
     return ids;
 }
 
+bool isControlProjectType(int type)
+{
+    return type > 0 && hubTypeNames().value(type) == QLatin1String("CONTROL_PROJECT");
+}
+
+QString assetTypeName(int type)
+{
+    return isControlProjectType(type) ? QStringLiteral("OBC Control Project") : objectTypeName(type);
+}
+
 QString typeBadge(int type)
 {
+    if (isControlProjectType(type))
+        return QStringLiteral("CT");
     const QList<AssetTypeTab> &tabs = assetTypeTabs();
     for (int i = 0; i < tabs.size(); ++i)
         if (tabTypeIds(i).contains(type))
@@ -103,6 +115,8 @@ QString typeIconName(int type)
     case ObjectType::FontFile:
         return QStringLiteral("all");
     default:
+        if (isControlProjectType(type))
+            return QStringLiteral("obc-control");
         return hubTypeNames().value(type) == QLatin1String("MATERIAL_DEFINITION") ? QStringLiteral("material") : QStringLiteral("container");
     }
 }
@@ -120,6 +134,12 @@ void AssetItemsModel::engineIconsUpdated()
     for (int r = 0; r < m_items.size(); ++r)
         if (hubTypeNames().value(m_items[r].rec.type) == QLatin1String("MATERIAL_DEFINITION"))
             emit dataChanged(index(r), index(r), {ThumbRole});
+}
+
+void AssetItemsModel::typesRegistered()
+{
+    if (!m_items.isEmpty())
+        emit dataChanged(index(0), index(int(m_items.size()) - 1), {ThumbRole, BadgeRole, Qt::ToolTipRole});
 }
 
 void AssetItemsModel::refreshDefinitionIcons()
@@ -251,6 +271,12 @@ void AssetItemsModel::requestDetails(int row)
         emit dataChanged(i, i, {ThumbRole});
     };
     const QString unit = m_unit;
+    if (isControlProjectType(it.rec.type)) {
+        // OBC Control's icon stands for the project (it has no Icon unit).
+        if (it.checkedOutBy < 0)
+            refreshLockState(id);
+        return;
+    }
     m_client->thumbnail(id, modified, this, [this, id, modified, unit, apply](const GhError &, QByteArray img) {
         // Only scenes have IconLarge; fall back to the regular icon unit.
         if (img.isEmpty() && unit != QLatin1String("Icon")) {
@@ -302,7 +328,7 @@ QVariant AssetItemsModel::data(const QModelIndex &index, int role) const
         if (it->checkedOutBy > 0)
             lock += tr("\nChecked out by %1").arg(m_client->userNick(it->checkedOutBy));
         return QStringLiteral("%1 (%2)\n%3\n%4: %5%6")
-            .arg(it->rec.name, objectTypeName(it->rec.type), it->rec.id.toEngineString(), tr("Modified"),
+            .arg(it->rec.name, assetTypeName(it->rec.type), it->rec.id.toEngineString(), tr("Modified"),
                  QDateTime::fromSecsSinceEpoch(it->rec.modified ? it->rec.modified : it->rec.created)
                      .toString(QStringLiteral("yyyy-MM-dd HH:mm")),
                  lock);
@@ -314,6 +340,8 @@ QVariant AssetItemsModel::data(const QModelIndex &index, int role) const
     case BadgeRole:
         return typeBadge(it->rec.type);
     case ThumbRole:
+        if (isControlProjectType(it->rec.type))
+            return theme::icon(QStringLiteral("obc-control")).pixmap(m_unit == QLatin1String("IconLarge") ? 256 : 128);
         if (m_engineThumbs.get && hubTypeNames().value(it->rec.type) == QLatin1String("MATERIAL_DEFINITION")) {
             const QPixmap pm = m_engineThumbs.get(it->rec.id.toEngineString(), m_unit == QLatin1String("IconLarge") ? 256 : 64);
             if (!pm.isNull())
@@ -581,7 +609,7 @@ void AssetTileDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, cons
     if (m_list) {
         p->setPen(theme::kTextDim);
         const QString info = QStringLiteral("%1   %2")
-                                 .arg(objectTypeName(type),
+                                 .arg(assetTypeName(type),
                                       QDateTime::fromSecsSinceEpoch(index.data(AssetItemsModel::ModifiedRole).toUInt()
                                                                         ? index.data(AssetItemsModel::ModifiedRole).toUInt()
                                                                         : index.data(AssetItemsModel::CreatedRole).toUInt())

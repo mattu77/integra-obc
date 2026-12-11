@@ -49,6 +49,9 @@ struct ViewInteraction {
     // whether Shift is held (the active marker turns green).
     int ribbonActive = 0;
     bool ribbonShift = false;
+    // Q / W rubberband zoom of an orthogonal camera (NV§4.4): the dragged rectangle in
+    // view pixels, empty when none.
+    QRectF rubberband;
 };
 
 struct FrameStats {

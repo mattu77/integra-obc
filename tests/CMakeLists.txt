@@ -94,6 +94,17 @@ obc_add_render_test(tst_env_float)
 # Material definitions by reference (format/scene-data.md §6.2) and material
 # inheritance from geometry-less containers, V4 and V3.
 obc_add_render_test(tst_md_ref obcnative)
+# The references of a scene survive load → save wherever they are held (format/scene-data.md
+# §3.4): V4 text font faces, unknown holders, references no holder names, copies between
+# scenes, material definition assets with textures.
+add_executable(tst_ref_keep tst_ref_keep.cpp)
+target_link_libraries(tst_ref_keep PRIVATE obcnative Qt6::Test Qt6::Gui)
+target_compile_options(tst_ref_keep PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_ref_keep COMMAND tst_ref_keep)
+set_tests_properties(tst_ref_keep PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# The orthogonal camera on the native interpreter (render/camera.md RC§5): VIEW switch,
+# projection, frustum save / load round trip, the rendered frame.
+obc_add_render_test(tst_ortho_camera obcnative)
 # Ray-traced reflections (render/v4/rt-reflections.md, an OBC extension): on the default
 # backend (the ray-traced cases skip without such a device), and the fallback on OpenGL.
 obc_add_render_test(tst_rt_reflections)
@@ -142,7 +153,29 @@ macro(obc_tests_after_plugins)
     target_compile_definitions(tst_renderer_config PRIVATE OBC_RENDERER_EXE="$<TARGET_FILE:obc-renderer>")
     add_dependencies(tst_renderer_config obc-renderer)
     obc_add_split_test(tst_rt_renderer)
+    # OBC Control against a real obc-renderer (specs/control/README.md CT§10): OBC-made scenes only.
+    add_executable(tst_control_renderer tst_control_renderer.cpp)
+    target_link_libraries(tst_control_renderer PRIVATE obccontrol Qt6::Gui Qt6::Test)
+    target_compile_definitions(tst_control_renderer PRIVATE OBC_RENDERER_EXE="$<TARGET_FILE:obc-renderer>")
+    target_compile_options(tst_control_renderer PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+    add_dependencies(tst_control_renderer obc-renderer)
+    add_test(NAME tst_control_renderer COMMAND tst_control_renderer)
+    set_tests_properties(tst_control_renderer PROPERTIES TIMEOUT 300 RUN_SERIAL ON
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
 endmacro()
+# OBC Control's core (specs/control/README.md CT§10): the model and the execution against fake engines.
+foreach(t model exec gui template rest web)
+    add_executable(tst_control_${t} tst_control_${t}.cpp)
+    target_link_libraries(tst_control_${t} PRIVATE obccontrol bcfakeengine Qt6::Test)
+    target_compile_options(tst_control_${t} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+    add_test(NAME tst_control_${t} COMMAND tst_control_${t})
+    set_tests_properties(tst_control_${t} PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
+target_link_libraries(tst_control_gui PRIVATE obccontrolui)
+# The web panel serves the program's own icons (notes C4): the test carries them as obc-control does.
+target_sources(tst_control_web PRIVATE ${PROJECT_SOURCE_DIR}/resources/control.qrc)
+set_target_properties(tst_control_web PROPERTIES AUTORCC ON)
+target_compile_definitions(tst_control_gui PRIVATE OBC_VERSION="${PROJECT_VERSION}")
 if(NOT OBC_PRIVATE_TESTS)
     obc_tests_after_plugins()
     return()
@@ -178,6 +211,22 @@ if(TARGET Qt6::WebEngineWidgets)
 endif()
 # Font import through the hub store (QUESTIONS "font import") against an in-process obc-db.
 obc_add_test(tst_font_import_hub obcdb obcnative)
+# OBC Control's scene picker and database login against an in-process OBC Database
+# (specs/control/README.md CT§6); private: the DbTestUtil fixture reads specs/.
+obc_add_test(tst_control_picker obcdb obccontrolui)
+# Notes C5 (specs/control/README.md, specs/ui/editor-m6.md §2.9): OBC Control projects in the
+# editor's Asset View (the real dock) and the handoff to a running / started obc-control,
+# against an in-process OBC Database; private like tst_control_picker (the fixture reads specs/).
+obc_add_test(tst_control_handoff obcdb obccontrolui Qt6::Widgets Qt6::Svg)
+target_sources(tst_control_handoff PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/app/docks/AssetViewDock.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp
+    ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
+set_target_properties(tst_control_handoff PROPERTIES AUTORCC ON)
+target_include_directories(tst_control_handoff PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_compile_definitions(tst_control_handoff PRIVATE OBC_CONTROL_EXE="$<TARGET_FILE:obc-control>")
+add_dependencies(tst_control_handoff obc-control)
+set_tests_properties(tst_control_handoff PROPERTIES TIMEOUT 180)
 # DB4 (specs/db README §5 DB4): import-hub (read-only, GIOP trace), .via round
 # trip, backup under load + restore + check, trash, web routes, command line.
 obc_add_test(tst_db_maint obcdb)

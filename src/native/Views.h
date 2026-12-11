@@ -45,6 +45,7 @@ public:
     bool worldMatrix(qint64 container, double out[16]) override;
     bool parentWorldMatrix(qint64 container, double out[16]) override;
     bool boundingBox(qint64 container, double min[3], double max[3]) override;
+    bool sceneBounds(bool withCameras, double min[3], double max[3]) override;
     bool isLocked(qint64 container) override;
     QString containerLocation(qint64 container) const override;
     void setViewStatus(const QString &text) override;

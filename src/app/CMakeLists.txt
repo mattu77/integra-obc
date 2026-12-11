@@ -9,6 +9,26 @@ if(UNIX AND NOT APPLE)
         ../platform/linux/LinuxEngineHost.h)
 endif()
 
+# --- obcassetui: the dark theme / icon lookup and the asset-server widgets shared by
+# OBC Editor and OBC Control (specs/control/README.md CT§6): the server's folder tree
+# and file models, the login dialog with its saved settings, the Save Scene dialog,
+# the About box and the update check (one version for every program of the package).
+# Widgets + the asset-server client only; the icons come from the program's .qrc.
+add_library(obcassetui STATIC
+    Theme.cpp Theme.h
+    ControlHandoff.cpp ControlHandoff.h
+    AboutDialog.cpp AboutDialog.h
+    UpdateCheck.cpp UpdateCheck.h
+    DragMime.h
+    assets/ServerTreeModel.cpp assets/ServerTreeModel.h
+    assets/AssetItemsModel.cpp assets/AssetItemsModel.h
+    dialogs/AssetServerDialogs.cpp dialogs/AssetServerDialogs.h
+)
+target_include_directories(obcassetui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(obcassetui PUBLIC obcghclient Qt6::Widgets Qt6::Svg Qt6::Network)
+target_compile_definitions(obcassetui PRIVATE OBC_VERSION="${PROJECT_VERSION}")
+target_compile_options(obcassetui PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+
 qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     main.cpp
     MainWindow.cpp MainWindow.h MainWindowOnAir.cpp
@@ -19,13 +39,10 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     EngineBackend.cpp EngineBackend.h
     RemoteFiles.cpp RemoteFiles.h
     EngineSelection.cpp EngineSelection.h
-    UpdateCheck.cpp UpdateCheck.h
     ProcessLauncher.cpp ProcessLauncher.h
     BackendSelection.cpp BackendSelection.h
     TopBar.cpp TopBar.h
-    Theme.cpp Theme.h
     Widgets.cpp Widgets.h
-    DragMime.h
     SelfTest.cpp SelfTest.h
     docks/SceneTreeDock.cpp docks/SceneTreeDock.h
     docks/TreeIcons.cpp docks/TreeIcons.h
@@ -47,9 +64,6 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     stage/PlaybackBar.cpp stage/PlaybackBar.h
     docks/PluginsDock.cpp docks/PluginsDock.h
     docks/AssetViewDock.cpp docks/AssetViewDock.h
-    assets/ServerTreeModel.cpp assets/ServerTreeModel.h
-    assets/AssetItemsModel.cpp assets/AssetItemsModel.h
-    dialogs/AssetServerDialogs.cpp dialogs/AssetServerDialogs.h
     dialogs/SnapshotDialog.cpp dialogs/SnapshotDialog.h
     m6/HistoryDock.cpp m6/HistoryDock.h
     m6/ScriptEditorDock.cpp m6/ScriptEditorDock.h
@@ -95,6 +109,7 @@ target_compile_options(obc-editor PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -
 # (test obc_editor_links) walks this target's link graph.
 target_link_libraries(obc-editor PRIVATE
     obccore
+    obcassetui
     obcviewclient
     Qt6::Widgets Qt6::Svg
     ${OBC_ADS_TARGET})

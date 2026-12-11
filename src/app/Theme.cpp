@@ -196,6 +196,11 @@ QPlainTextEdit#commitText { background: #1e2226; color: #d4d7db; border: 1px sol
 )"));
 }
 
+QString onAirButtonStyleSheet()
+{
+    return QStringLiteral("QToolButton { background: %1; color: white; }").arg(kOnAirRed.name());
+}
+
 QString dockManagerStyleSheet()
 {
     // ADS widgets; replaces the library's default stylesheet entirely.

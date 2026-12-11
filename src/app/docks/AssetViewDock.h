@@ -62,6 +62,9 @@ public:
 
 signals:
     void openSceneRequested(const QString &uuid, const QString &name);
+    // An OBC Control project activated (double-click, Enter, context menu): the editor
+    // asks whether to open it in OBC Control (specs/ui/editor-m6.md §2.9).
+    void controlProjectOpenRequested(const obc::DraggedAsset &asset);
     void loginRequested();
     void statusMessage(const QString &text, int timeoutMs);
     void errorMessage(const QString &text);
@@ -94,6 +97,7 @@ private:
     void updateTypeFilter();
     void onTypeTabClicked(int i);
     void refreshTypeAvailability();
+    void checkUnknownTypes();
     void runSearch(const QString &text);
     void leaveSearch();
     void onActivated(const QModelIndex &proxyIndex);
@@ -163,6 +167,7 @@ private:
     QString m_lastSearch;
     QList<gh::SearchHit> m_lastHits;
     QStringList m_savedSearches;
+    QSet<int> m_typesChecked; // unknown type ids the database's types were read again for
 };
 
 } // namespace obc

@@ -44,11 +44,30 @@ QString deobfuscate(const QByteArray &enc)
     return QString::fromUtf8(b);
 }
 
+AssetServerSettings::Opener &settingsOpener()
+{
+    static AssetServerSettings::Opener opener;
+    return opener;
+}
+
+std::unique_ptr<QSettings> openStore()
+{
+    if (const auto &o = settingsOpener())
+        return o();
+    return std::make_unique<QSettings>();
+}
+
 } // namespace
+
+void AssetServerSettings::setSettingsOpener(Opener opener)
+{
+    settingsOpener() = std::move(opener);
+}
 
 AssetServerSettings AssetServerSettings::load()
 {
-    QSettings s;
+    const auto store = openStore();
+    QSettings &s = *store;
     AssetServerSettings a;
     s.beginGroup(QStringLiteral("assetServer"));
     a.configured = s.contains(QStringLiteral("namingHost"));
@@ -65,7 +84,8 @@ AssetServerSettings AssetServerSettings::load()
 
 void AssetServerSettings::save() const
 {
-    QSettings s;
+    const auto store = openStore();
+    QSettings &s = *store;
     s.beginGroup(QStringLiteral("assetServer"));
     if (configured) {
         s.setValue(QStringLiteral("namingHost"), server.namingHost);
@@ -83,7 +103,8 @@ void AssetServerSettings::save() const
 
 void AssetServerSettings::forgetPassword()
 {
-    QSettings s;
+    const auto store = openStore();
+    QSettings &s = *store;
     s.remove(QStringLiteral("assetServer/password"));
     s.setValue(QStringLiteral("assetServer/rememberPassword"), false);
 }

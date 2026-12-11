@@ -233,6 +233,16 @@ public:
     virtual bool worldMatrix(qint64 container, double out[16]) = 0;      // column-major
     virtual bool parentWorldMatrix(qint64 container, double out[16]) = 0;
     virtual bool boundingBox(qint64 container, double min[3], double max[3]) = 0; // subtree box in its own space
+    // The world-space box of the shown scene's visible geometry (active containers, NV§4.4
+    // "show whole scene"); `withCameras`: with the positions of the scene's other cameras
+    // (`C`). False for an empty scene.
+    virtual bool sceneBounds(bool withCameras, double min[3], double max[3])
+    {
+        Q_UNUSED(withCameras);
+        Q_UNUSED(min);
+        Q_UNUSED(max);
+        return false;
+    }
     virtual bool isLocked(qint64 container) = 0;
     virtual QString containerLocation(qint64 container) const = 0; // "#123"
     // The view's info line (NV§6.3).

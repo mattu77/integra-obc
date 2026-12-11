@@ -1,0 +1,51 @@
+<!DOCTYPE RCC><RCC version="1.0">
+<qresource prefix="/">
+    <file alias="icons/obc-control.svg">../packaging/icons/fun.integra.obc-control.svg</file>
+    <file>icons/play.svg</file>
+    <file>icons/continue.svg</file>
+    <file>icons/stop.svg</file>
+    <file>icons/reverse.svg</file>
+    <file>icons/play-reverse.svg</file>
+    <file>icons/goto.svg</file>
+    <file>icons/chain.svg</file>
+    <file>icons/show-time.svg</file>
+    <file>icons/cleanup.svg</file>
+    <file>icons/close-scene.svg</file>
+    <file>icons/undo.svg</file>
+    <file>icons/scene.svg</file>
+    <file>icons/stage.svg</file>
+    <file>icons/script.svg</file>
+    <file>icons/group.svg</file>
+    <file>icons/plus.svg</file>
+    <file>icons/minus.svg</file>
+    <file>icons/trash.svg</file>
+    <file>icons/save.svg</file>
+    <file>icons/save-as.svg</file>
+    <file>icons/folder.svg</file>
+    <file>icons/server.svg</file>
+    <file>icons/onair.svg</file>
+    <file>icons/eye.svg</file>
+    <file>icons/arrow-down.svg</file>
+    <file>icons/filter.svg</file>
+    <file>icons/console.svg</file>
+    <file>icons/properties.svg</file>
+    <file>icons/database.svg</file>
+    <file>icons/database-ok.svg</file>
+    <file>icons/database-off.svg</file>
+    <file>icons/gh-folder.svg</file>
+    <file>icons/gh-project.svg</file>
+    <file>icons/lock.svg</file>
+    <file>icons/checked-out.svg</file>
+    <file>icons/refresh.svg</file>
+    <file>icons/texture.svg</file>
+    <file>icons/search.svg</file>
+    <file>icons/axes.svg</file>
+    <file>icons/text.svg</file>
+    <file>icons/alpha.svg</file>
+    <file>icons/function.svg</file>
+    <file>icons/camera.svg</file>
+    <file>icons/sliders.svg</file>
+    <file>icons/container.svg</file>
+    <file>icons/geometry.svg</file>
+</qresource>
+</RCC>

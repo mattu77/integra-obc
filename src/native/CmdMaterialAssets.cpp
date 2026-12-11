@@ -17,6 +17,7 @@
 #include "Format.h"
 #include "Interpreter.h"
 #include "Model.h"
+#include "Persistence.h"
 #include "Templates.h"
 #include "Thumbnails.h"
 
@@ -131,8 +132,27 @@ bool installDefinition(Runtime &rt, Container &k, const codec::AssetItem &item, 
     return true;
 }
 
-// The 0600 of an MD asset's Data unit (null when the item is no definition).
-std::optional<Element> definitionObject(const codec::AssetItem &item)
+// A material asset's references (its texture images, `0777`/`0004`, S§3.4) index the
+// asset's own link list; in a scene they index the scene's (NP§2.4).
+void sceneReferences(Runtime &rt, Scene &s, const codec::AssetItem &item, Element &m)
+{
+    const QList<codec::AssetId> refs = item.referenceIds();
+    persist::remapReferences(m, [&](quint32 i) {
+        if (i >= quint32(refs.size()))
+            return i;
+        int at = int(s.references.indexOf(refs[int(i)]));
+        if (at < 0) {
+            s.references.append(refs[int(i)]);
+            at = int(s.references.size()) - 1;
+        }
+        rt.addAssetClosure(s, refs[int(i)]);
+        return quint32(at);
+    });
+}
+
+// The 0600 of an MD asset's Data unit (null when the item is no definition), its
+// references as indices of `s` when a scene is given.
+std::optional<Element> definitionObject(const codec::AssetItem &item, Runtime *rt = nullptr, Scene *s = nullptr)
 {
     const codec::AssetUnit *u = item.unit("Data");
     codec::ParseResult pr = u ? codec::ElementStream::parse(u->decoded().raw) : codec::ParseResult{};
@@ -140,7 +160,10 @@ std::optional<Element> definitionObject(const codec::AssetItem &item)
     const bool isDefinition = item.unit("TypeInfo") || (u && u->attributes.value(1).startsWith("material="));
     if (!src || !isDefinition)
         return std::nullopt;
-    return *src;
+    Element m = *src;
+    if (rt && s)
+        sceneReferences(*rt, *s, item, m);
+    return m;
 }
 
 } // namespace
@@ -159,7 +182,7 @@ void Commands::expandMaterialReferences(Scene &s)
         const AssetEntry e = m_rt.assets.value(id);
         if (!e.item)
             continue; // missing asset: the reference stays (and is saved as read)
-        if (const auto src = definitionObject(*e.item))
+        if (const auto src = definitionObject(*e.item, &m_rt, &s))
             installDefinition(m_rt, *k, *e.item, *src, id);
     }
 }
@@ -172,7 +195,7 @@ bool Commands::materialReferenceValue(Scene &s, const Container &k, Element *slo
     bool okId = false;
     const codec::AssetId id = codec::AssetId::parse(link, &okId);
     const AssetEntry e = okId ? m_rt.assets.value(id) : AssetEntry{};
-    const auto src = e.item ? definitionObject(*e.item) : std::nullopt;
+    const auto src = e.item ? definitionObject(*e.item, &m_rt, &s) : std::nullopt;
     const Element *m = kid(slot, 0x0600);
     // [I] an edited copy is saved inline (QUESTIONS MD-REF-1).
     if (!src || !m || stream(*m) != stream(*src))
@@ -196,10 +219,11 @@ Reply Commands::assignMaterialAsset(Handle kh, const codec::AssetId &id, bool de
         return ok(); // as an unknown path: nothing assigned
     const codec::AssetUnit *u = e.item->unit("Data");
     codec::ParseResult pr = u ? codec::ElementStream::parse(u->decoded().raw) : codec::ParseResult{};
-    const Element *src = pr.ok ? pr.root.child(0x0600) : nullptr;
+    Element *src = pr.ok ? pr.root.child(0x0600) : nullptr;
     const bool isDefinition = e.item->unit("TypeInfo") || (u && u->attributes.value(1).startsWith("material="));
     if (!src || isDefinition != definition)
         return fail(QStringLiteral("parameter is invalid location"));
+    sceneReferences(m_rt, *s, *e.item, *src);
     const QString C = loc(kh);
     if (!definition) {
         if (!installClassicMaterial(m_rt, *k))
@@ -286,6 +310,30 @@ Reply Commands::saveMaterialAsset(Container &k, const QString &targetArg, bool d
     item.id = codec::AssetId();
     item.name = name.toUtf8();
     item.references.clear();
+    // The texture images go into the asset's own link list (S§3.4), in first-appearance order.
+    if (const Scene *s = m_rt.scene(k.scene)) {
+        QList<codec::AssetId> refs;
+        persist::remapReferences(pr.root, [&](quint32 i) {
+            if (i >= quint32(s->references.size()))
+                return i;
+            const codec::AssetId id = s->references[int(i)];
+            int at = int(refs.indexOf(id));
+            if (at < 0) {
+                refs.append(id);
+                at = int(refs.size()) - 1;
+            }
+            return quint32(at);
+        });
+        for (const codec::AssetId &id : std::as_const(refs)) {
+            codec::AssetItem::Reference ref;
+            ref.id = id;
+            if (m_rt.assets.contains(id) && m_rt.assets[id].item) {
+                ref.type = m_rt.assets[id].item->type;
+                ref.checksum = m_rt.assets[id].item->checksum;
+            }
+            item.references.append(ref);
+        }
+    }
     item.setUnitStream("Data", codec::ElementStream::serialize(pr.root));
     for (const char *unit : {"IconSmall", "Icon", "IconLarge"})
         if (codec::AssetUnit *u = item.unit(unit))

@@ -57,12 +57,14 @@ Function CheckNeedInit
         StrCpy $NeedInit 0
 FunctionEnd
 
-Section "OBC Editor, Renderer and Database" SecApp
+Section "OBC Editor, Renderer, Database and Control" SecApp
     SectionIn RO
     ; running programs hold their files
     nsExec::Exec 'taskkill /f /im obc-db-tray.exe'
     Pop $0
     nsExec::Exec 'taskkill /f /im obc-editor.exe'
+    Pop $0
+    nsExec::Exec 'taskkill /f /im obc-control.exe'
     Pop $0
     nsExec::Exec 'sc stop obc-db'
     Pop $0
@@ -72,6 +74,7 @@ Section "OBC Editor, Renderer and Database" SecApp
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateDirectory "${MENU}"
     CreateShortcut "${MENU}\OBC Editor.lnk" "$INSTDIR\bin\obc-editor.exe" "" "$INSTDIR\obc-editor.ico"
+    CreateShortcut "${MENU}\OBC Control.lnk" "$INSTDIR\bin\obc-control.exe" "" "$INSTDIR\obc-control.ico"
     CreateShortcut "${MENU}\OBC Database.lnk" "$INSTDIR\bin\obc-db-tray.exe" "--show" "$INSTDIR\obc-db-tray.ico"
     CreateShortcut "${MENU}\OBC Renderer.lnk" "$INSTDIR\bin\obc-renderer.exe" "--mode onair" "$INSTDIR\obc-renderer.ico"
     CreateShortcut "${MENU}\Uninstall Integra OBC.lnk" "$INSTDIR\Uninstall.exe"
@@ -156,6 +159,8 @@ Section "Uninstall"
     nsExec::Exec 'taskkill /f /im obc-db-tray.exe'
     Pop $0
     nsExec::Exec 'taskkill /f /im obc-editor.exe'
+    Pop $0
+    nsExec::Exec 'taskkill /f /im obc-control.exe'
     Pop $0
     nsExec::ExecToLog '"$INSTDIR\bin\obc-db.exe" service uninstall'
     Pop $0

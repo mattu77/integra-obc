@@ -19,7 +19,7 @@ add_library(obcdb STATIC
     DbBackup.cpp      DbBackup.h
     DbExport.cpp      DbExport.h
     DbHubImport.cpp   DbHubImport.h
-    DbHttp.cpp        DbHttp.h
+    DbHttp.h
     DbWeb.cpp         DbWeb.h       DbWebPrivate.h
     DbWebApi.cpp
     DbControl.cpp     DbControl.h
@@ -38,8 +38,9 @@ qt_add_resources(obcdb "obcdb_web"
 )
 target_compile_definitions(obcdb PUBLIC OBC_DB_VERSION="${PROJECT_VERSION}")
 target_include_directories(obcdb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
-# obcghclient: the asset-server client for the read-only import-hub (ST§8.1).
-target_link_libraries(obcdb PUBLIC obcgiop obcghclient obccodec Qt6::Core Qt6::Network Qt6::Sql)
+# obcghclient: the asset-server client for the read-only import-hub (ST§8.1);
+# obchttp: the HTTP server (shared with OBC Control's REST API).
+target_link_libraries(obcdb PUBLIC obchttp obcgiop obcghclient obccodec Qt6::Core Qt6::Network Qt6::Sql)
 target_compile_options(obcdb PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 
 add_executable(obc-db main.cpp)

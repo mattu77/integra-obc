@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!--
+  OBC Control - web operator panel, login (specs/control/README.md notes C4).
+  Copyright (C) INTEGRA Mateusz Ryczko
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>OBC Control - Log in</title>
+<link rel="icon" href="icons/obc-control.svg">
+<link rel="stylesheet" href="assets/panel.css">
+</head>
+<body class="login">
+<form id="login" autocomplete="on">
+  <img class="logo-big" src="icons/obc-control.svg" alt="">
+  <h1>OBC Control</h1>
+  <p class="dim">Web panel: the password set in OBC Control's Remote Access settings.</p>
+  <input type="text" name="username" value="operator" autocomplete="username" hidden>
+  <input id="password" type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus>
+  <button type="submit" id="go">Log in</button>
+  <p id="msg" class="msg" role="alert"></p>
+</form>
+<script src="assets/login.js"></script>
+</body>
+</html>

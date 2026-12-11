@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(IntegraBC
-    VERSION 0.1.14
+    VERSION 0.1.15
     DESCRIPTION "Integra OBC: scene editor, renderer and asset database for broadcast graphics"
     LANGUAGES C CXX)
 
@@ -82,6 +82,10 @@ if(TARGET obc-display-helper)
 endif()
 install(TARGETS obc-editor RUNTIME DESTINATION bin COMPONENT obc-editor BUNDLE DESTINATION . COMPONENT obc-editor)
 install(TARGETS obc-db RUNTIME DESTINATION bin COMPONENT obc-db)
+# OBC Control (specs/control/README.md): binary (a bundle of its own on macOS), desktop entry, icon.
+install(TARGETS obc-control RUNTIME DESTINATION bin COMPONENT obc-control BUNDLE DESTINATION . COMPONENT obc-control)
+install(FILES packaging/applications/fun.integra.obc-control.desktop DESTINATION share/applications COMPONENT obc-control)
+install(FILES packaging/icons/fun.integra.obc-control.svg DESTINATION share/icons/hicolor/scalable/apps COMPONENT obc-control)
 # OBC Database tray (specs/db/tray.md): binary, desktop entry, icon. The
 # autostart entry is written by the tray's "Start at login" only (T§4).
 install(TARGETS obc-db-tray RUNTIME DESTINATION bin COMPONENT obc-db)
@@ -97,13 +101,13 @@ install(FILES packaging/systemd/obc-renderer@.service DESTINATION share/obc/syst
 # (the plugin bundles install themselves, component `plugins`, sdk/cmake/OBCPlugin.cmake)
 set(CPACK_PACKAGE_NAME "integra-obc")
 set(CPACK_PACKAGE_VENDOR "INTEGRA Mateusz Ryczko")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "OBC Editor, OBC Renderer and OBC Database")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "OBC Editor, OBC Renderer, OBC Database and OBC Control")
 set(CPACK_PACKAGE_CONTACT "INTEGRA Mateusz Ryczko <noreply@integra.fun>")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 set(CPACK_STRIP_FILES ON)
-set(CPACK_COMPONENTS_ALL obc-renderer obc-editor obc-db plugins sdk)
+set(CPACK_COMPONENTS_ALL obc-renderer obc-editor obc-db obc-control plugins sdk)
 # One package for the programs and the plugins they need: CPack packs a group as one.
-foreach(c OBC-RENDERER OBC-EDITOR OBC-DB PLUGINS)
+foreach(c OBC-RENDERER OBC-EDITOR OBC-DB OBC-CONTROL PLUGINS)
     set(CPACK_COMPONENT_${c}_GROUP "main")
 endforeach()
 set(CPACK_COMPONENTS_GROUPING ONE_PER_GROUP)

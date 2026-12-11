@@ -24,16 +24,37 @@
 
 Integra OBC is an independent, interoperable implementation of the functions of Vizrt's Viz Artist, Viz Engine
 and Viz Graphic Hub. It opens and saves their scenes, speaks the engine's command language and the hub's network
-protocol, and has three programs:
+protocol, and has four programs:
 
 | Program | What it does |
 |---|---|
 | **OBC Editor** | Scene editor: scene tree, properties, stage and animation, scripts, asset browser, On Air page. |
 | **OBC Renderer** | Real-time renderer for classic (V3) and V4 scenes, controlled on TCP 6100 with the engine's external commands. Outputs to windows, dedicated displays, SRT and RTMP. |
 | **OBC Database** | Asset server compatible with Graphic Hub clients, with a web interface and a tray application. |
+| **OBC Control** | Operator panel: tiles of actions (scene takes, directors, command lists, groups) fired at renderers or Viz Engines on their command port, with keyboard shortcuts and Program / Preview channels. |
 
 Plugins (geometries, container and scene functions, shaders) are loadable modules; an SDK for writing your own is
 included.
+
+### OBC Control
+
+OBC Control is the operator's program: a project of action tiles that drive one or more renderers (OBC Renderer or
+Viz Engine) over their command port.
+
+- **Actions:** scene load and take, directors and the stage, visibility, transformation, text, image, alpha, camera,
+  scene out, renderer cleanup, free command lists, and groups that run several actions together.
+- **Templates:** point a template action at a scene with a Control Object and OBC Control reads its fields and builds
+  the form for you: text, numbers, images and more. Fields can also be shown and edited on the tile itself.
+- **Builder and On Air modes:** lay tiles out on a free grid in tabs, resize them, group them, give them colours and
+  keyboard shortcuts. On Air locks the layout so that only execution and field values remain.
+- **Program and Preview channels:** Ctrl+click sends an action to Preview. In Builder mode, edits go to the
+  Preview renderer at once, so you see a change before taking it.
+- **Comfortable editing:** numeric fields change by dragging, as in the editor; scenes, images and containers are
+  picked from the OBC Database and the scene tree.
+- **Projects:** saved as local files or in the OBC Database. OBC Editor lists database projects and opens them in OBC
+  Control. File → Open Recent lists both kinds, and the last project can reopen at start.
+- **Remote control:** an optional REST API (for Bitfocus Companion and similar tools) and a web panel that shows the
+  On Air tiles in a browser, both off by default, with an optional token or password.
 
 > **Not production ready.** The project is roughly 25–30% complete. A lot of features are missing or do not work
 > as intended.
@@ -47,6 +68,7 @@ Integra OBC contains no licensing of any kind: no licence keys, dongles, activat
 | OBC Editor | ✅ | ✅ | ✅ |
 | OBC Renderer | ✅ | ✅ | ✅ |
 | OBC Database | ✅ | ✅ | ✅ |
+| OBC Control | ✅ | ✅ | ✅ |
 | Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | `.dmg`: Apple silicon (macOS 27.2 or newer), Intel (macOS 15 or newer) |
 
 All builds are 64-bit (x86-64; arm64 on Apple silicon Macs). The renderer needs a Vulkan driver or OpenGL 3.3 (Metal on macOS).
@@ -54,7 +76,7 @@ All builds are 64-bit (x86-64; arm64 on Apple silicon Macs). The renderer needs 
 ## Install
 
 Packages are attached to the [releases](https://github.com/mattu77/integra-obc/releases). One package,
-`integra-obc`, holds the editor, the renderer, the database and the plugins; `integra-obc-sdk` is the optional
+`integra-obc`, holds the editor, the renderer, the database, OBC Control and the plugins; `integra-obc-sdk` is the optional
 plugin SDK. After installing, start **OBC Database** from the menu (it offers to create a database on a new
 machine), then **OBC Editor**.
 
@@ -62,11 +84,11 @@ On Arch Linux, install the attached `.pkg.tar.zst` files with `sudo pacman -U`, 
 with `makepkg -si` in [`packaging/arch`](packaging/arch/PKGBUILD).
 
 The Ubuntu 24.04 package and the AppImage carry their own Qt and FFmpeg (24.04's Qt is older than OBC needs).
-The AppImage holds all four programs. Make it executable and run it for the editor;
+The AppImage holds all five programs (`obc-control` is OBC Control). Make it executable and run it for the editor;
 name another program first for the rest, for example `./IntegraOBC-<version>-x86_64.AppImage obc-db serve` or
 `… obc-renderer`. It installs no menu entries and no service.
 
-On macOS, open the `.dmg` for your Mac (`arm64` for Apple silicon, `x86_64` for Intel) and drag **OBC Editor** to Applications. The app holds all programs: OBC Renderer, OBC
+On macOS, open the `.dmg` for your Mac (`arm64` for Apple silicon, `x86_64` for Intel) and drag **OBC Editor** (and **OBC Control**, a separate app) to Applications. The editor's app holds the other programs: OBC Renderer, OBC
 Database (`/Applications/OBC Editor.app/Contents/MacOS/obc-db serve`) and its tray (`obc-db-tray`) are in
 `Contents/MacOS`. It is not notarised: the first start is blocked, allow it in System Settings → Privacy &
 Security → Open Anyway.

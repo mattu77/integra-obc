@@ -268,8 +268,16 @@ public:
             return withFile(a.value(0), [this](GhUuid folder, GhUuid file) { rm(folder, file); });
         if (cmd == QLatin1String("put") && allowed(a.value(0)))
             return put(a.value(0), a.value(1));
-        if (cmd == QLatin1String("overwrite") && allowed(a.value(0)))
-            return withFile(a.value(0), [this, a](GhUuid, GhUuid file) { overwrite(file, a.value(1)); });
+        if (cmd == QLatin1String("overwrite") && allowed(a.value(0))) {
+            // The file of the source's type (a scene and a geometry may share a name).
+            QString why;
+            const auto src = buildItem(a.value(1), baseName(a.value(0)), edits, &why);
+            if (!src) {
+                out() << "error: " << a.value(1) << ": " << why << Qt::endl;
+                return finish(1);
+            }
+            return withFile(a.value(0), [this, a](GhUuid, GhUuid file) { overwrite(file, a.value(1)); }, src->type);
+        }
         if (cmd == QLatin1String("lock") && allowed(a.value(0)))
             return withFile(a.value(0), [this](GhUuid, GhUuid file) { lock(file); });
         if (cmd == QLatin1String("unlock") && allowed(a.value(0)))
@@ -328,6 +336,9 @@ public:
 private:
     bool allowed(const QString &path, bool allowRoot = false)
     {
+        // "--write-root /": the whole database (e.g. a scene referencing files everywhere).
+        if (m_writeRoot == QLatin1String("/") && path.startsWith(u'/') && (allowRoot || path.size() > 1))
+            return true;
         if (!m_writeRoot.isEmpty() && ((allowRoot && path == m_writeRoot) || path.startsWith(m_writeRoot + u'/')))
             return true;
         out() << "refused: write outside --write-root (" << (m_writeRoot.isEmpty() ? QStringLiteral("unset") : m_writeRoot)
@@ -419,7 +430,9 @@ private:
         });
     }
 
-    void withFile(const QString &path, std::function<void(GhUuid folder, GhUuid file)> fn)
+    // wantType != 0: of several files with the same link name (a scene and its
+    // geometry, say), the one of that object type.
+    void withFile(const QString &path, std::function<void(GhUuid folder, GhUuid file)> fn, int wantType = 0)
     {
         bool isId = false;
         const GhUuid id = GhUuid::parse(path, &isId);
@@ -427,14 +440,14 @@ private:
             return fn({}, id);
         const QString folderPath = parentPath(path);
         const QString name = baseName(path);
-        m_c->resolveFolderPath(folderPath, this, [this, name, fn](const GhError &e, GhUuid folder) {
+        m_c->resolveFolderPath(folderPath, this, [this, name, fn, wantType](const GhError &e, GhUuid folder) {
             if (e)
                 return report(e, {});
-            m_c->listFiles(folder, this, [this, folder, name, fn](const GhError &e2, QList<FileRecord> files) {
+            m_c->listFiles(folder, this, [this, folder, name, fn, wantType](const GhError &e2, QList<FileRecord> files) {
                 if (e2)
                     return report(e2, {});
                 for (const FileRecord &f : files)
-                    if (f.name == name)
+                    if (f.name == name && (wantType == 0 || f.type == wantType))
                         return fn(folder, f.id);
                 out() << "no such file: " << name << Qt::endl;
                 finish(1);
