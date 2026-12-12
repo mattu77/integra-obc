@@ -15,7 +15,7 @@
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-0067b8?style=for-the-badge"></a>
   <a href="https://github.com/mattu77/integra-obc/releases/latest"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS-555555?style=for-the-badge"></a>
   <br>
-  <sub>Fedora 44 · Ubuntu 26.04 and 24.04 · Arch Linux · AppImage · Windows installer · macOS disk images (Apple silicon, Intel) · 64-bit · free software, GPL v3</sub>
+  <sub>Fedora 44 and 45 · Ubuntu 26.04 and 24.04 · Arch Linux · AppImage · Windows installer · macOS disk images (Apple silicon, Intel) · 64-bit · free software, GPL v3</sub>
 </p>
 
 ![OBC Editor with the simple_vs demo studio open](docs/images/obc-editor.png)
@@ -69,7 +69,7 @@ Integra OBC contains no licensing of any kind: no licence keys, dongles, activat
 | OBC Renderer | ✅ | ✅ | ✅ |
 | OBC Database | ✅ | ✅ | ✅ |
 | OBC Control | ✅ | ✅ | ✅ |
-| Packages | `.rpm` (Fedora 44), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | `.dmg`: Apple silicon (macOS 27.2 or newer), Intel (macOS 15 or newer) |
+| Packages | `.rpm` (Fedora 44 and 45), `.deb` (Ubuntu 26.04 and 24.04), `.pkg.tar.zst` (Arch Linux), AppImage (other distributions as new as Ubuntu 24.04) | installer | `.dmg`: Apple silicon (macOS 27.2 or newer), Intel (macOS 15 or newer) |
 
 All builds are 64-bit (x86-64; arm64 on Apple silicon Macs). The renderer needs a Vulkan driver or OpenGL 3.3 (Metal on macOS).
 

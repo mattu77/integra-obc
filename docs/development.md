@@ -87,7 +87,7 @@ The whole tree builds (`-DCMAKE_PREFIX_PATH=/opt/homebrew` on Apple silicon); pl
 
 ## Packages
 
-`packaging/build-linux.sh` builds the `.rpm` (Fedora 44) or `.deb` (Ubuntu 26.04) from a git tag in a container, and
+`packaging/build-linux.sh` builds the `.rpm` (`fedora` for Fedora 44, `fedora45` for Fedora 45) or `.deb` (Ubuntu 26.04) from a git tag in a container, and
 `packaging/build-arch.sh` the Arch Linux `.pkg.tar.zst` files of `packaging/arch/PKGBUILD` (the PKGBUILD alone builds
 the release tag with `makepkg -si`). All
 packages are 64-bit (x86-64). One package, `integra-obc`, holds OBC Editor, OBC Renderer, OBC Database and the
