@@ -72,17 +72,24 @@ macdeployqt "$ctl" -always-overwrite -libpath="$pkgs/lib"
 # until nothing is left. Per bundle: each has its own Frameworks.
 external='^(/opt/local|/opt/homebrew|/usr/local)/'
 relink_bundle() { # <bundle>
-local app=$1 fw="$1/Contents/Frameworks" pass fixed f own dep name
+# No `< <(…)` here: macOS's bash 3.2 leaks the descriptors of process substitutions in
+# loops ("cannot duplicate fd: Too many open files" with a 256 limit).
+local app=$1 fw="$1/Contents/Frameworks" pass fixed f own dep name files deps
 for pass in 1 2 3 4 5; do
     fixed=0
+    files=$(find "$app" -type f \( -perm +111 -o -name '*.dylib' \))
     while IFS= read -r f; do
+        [ -n "$f" ] || continue
         # A library's own install name (its first otool -L line) too.
         own=$(otool -D "$f" 2>/dev/null | tail -n +2 | head -1)
         if [[ "$own" =~ $external ]]; then
             install_name_tool -id "@executable_path/../Frameworks/$(basename "$own")" "$f" 2>/dev/null
             fixed=1
         fi
+        deps=$(otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep -E "$external" || true)
+        [ -n "$deps" ] || continue
         while IFS= read -r dep; do
+            [ -n "$dep" ] || continue
             name=$(basename "$dep")
             if [ ! -e "$fw/$name" ]; then
                 cp -L "$dep" "$fw/$name"
@@ -91,8 +98,8 @@ for pass in 1 2 3 4 5; do
             fi
             install_name_tool -change "$dep" "@executable_path/../Frameworks/$name" "$f" 2>/dev/null
             fixed=1
-        done < <(otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep -E "$external" || true)
-    done < <(find "$app" -type f \( -perm +111 -o -name '*.dylib' \))
+        done <<< "$deps"
+    done <<< "$files"
     [ "$fixed" = 1 ] || break
 done
 }
