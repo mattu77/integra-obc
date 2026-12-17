@@ -33,6 +33,10 @@ struct TreeItem {
     QString object; // object part where there is one: "#4127", "<uuid>", else empty
     QString name;   // plugin / built-in name: "Grid", "ALPHA", "GLOBAL_ILLUM_SETTINGS"
     QStringList brace; // contents of a brace group that followed the token ({ICON SUBSCENE} -> ICON, SUBSCENE)
+    // The class of the classic shader in the `#c*SHADER` slot ("SoftMask"; PSH§2.5): not part of
+    // the token, read with `#c*SHADER GET` (SceneSession). Empty while unknown.
+    QString cls;
+    bool isShader() const { return kind == Kind::BuiltIn && name == QLatin1String("SHADER"); }
 
     // Container-relative property path, used for `#c*<path> DELETE` and
     // `#dst*<path> SET #src*<path>`: "GEOM", "MATERIAL_DEFINITION",
@@ -50,7 +54,7 @@ struct TreeItem {
     static TreeItem fromToken(const QString &token);
     bool operator==(const TreeItem &o) const
     {
-        return kind == o.kind && token == o.token && brace == o.brace;
+        return kind == o.kind && token == o.token && brace == o.brace && cls == o.cls;
     }
 };
 
@@ -163,6 +167,11 @@ public:
     void setLocked(int handle, bool on);
     void setOpen(int handle, int open);
     void applyContainerData(int handle, const ContainerData &d);
+    // The class of a container's classic shader (TreeItem::cls); kept over re-reads of the tree
+    // until the container is gone. An empty name forgets it.
+    void setShaderClass(int handle, const QString &name);
+    QString shaderClass(int handle) const { return m_shaderClass.value(handle); }
+    QList<int> shaderHandles() const; // the containers with a `#c*SHADER` item
 
     QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override;
     QModelIndex parent(const QModelIndex &child) const override;
@@ -188,6 +197,8 @@ private:
     QList<SceneTreeRow> m_rows;
     std::vector<std::unique_ptr<Node>> m_nodes; // owner; [0] is the root
     QHash<int, Node *> m_byHandle;
+    QHash<int, QString> m_shaderClass;
+    void applyShaderClasses();
 };
 
 } // namespace obc

@@ -173,9 +173,21 @@ SavedBy savedBy(const QByteArray &versionUnit)
     const auto parsed = codec::VersionUnit::parse(versionUnit);
     if (!parsed)
         return by;
-    if (!parsed->notes.isEmpty()) {
-        // "app=viz;ver=5.3.0.60024", "app=viz_gui_archive …;ver=…;archive=…"
-        for (const QByteArray &part : parsed->notes.first().text.split(';')) {
+    // The newest note that is not the record of an archive import: an import
+    // ("app=viz_gui_archive …;ver=…;archive=<file>", OBC's "app=obc-db;…;archive=…")
+    // stores what another program wrote, it is not the writer of the content.
+    const codec::VersionUnit::Note *writer = nullptr;
+    for (const codec::VersionUnit::Note &n : parsed->notes) {
+        if (!n.text.contains(";archive=")) {
+            writer = &n;
+            break;
+        }
+    }
+    if (!writer && !parsed->notes.isEmpty())
+        writer = &parsed->notes.first();
+    if (writer) {
+        // "app=viz;ver=5.3.0.60024"
+        for (const QByteArray &part : writer->text.split(';')) {
             const QByteArray t = part.trimmed();
             if (t.startsWith("app="))
                 by.app = QString::fromUtf8(t.mid(4)).section(u' ', 0, 0).trimmed();

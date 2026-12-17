@@ -35,18 +35,51 @@ void BlobWriter::patchU32(int at, quint32 v)
 
 void writeFolderRecord(BlobWriter &w, const DbNode &n, int childCount, quint32 mask)
 {
+    // G§7.5: id and a zero byte always, then one field per set bit in
+    // ascending bit order (measured on Graphic Hub 3.1.1, 2026-12-16).
     w.id(n.id);
     w.u8(0);
-    w.lstring(n.name);
-    w.u8(quint8(n.kind == NodeProject ? 2 : 1));
-    w.u8(0);
+    if (mask & 0x2)
+        w.lstring(n.name);
+    if (mask & 0x4)
+        w.u16(quint16(n.kind == NodeProject ? 2 : 1));
+    if (mask & 0x8)
+        w.u16(quint16(n.access));
     if (mask & 0x10)
         w.u16(quint16(n.owner));
-    w.u32(quint32(childCount));
-    if (mask & 0x600) {
+    if (mask & 0x20)
+        w.u16(0);
+    if (mask & 0x40)
+        w.u32(quint32(childCount));
+    if (mask & 0x80)
+        w.zeros(8);
+    if (mask & 0x100)
+        w.zeros(42); // the hub sends 42 bytes of stale memory here
+    if (mask & 0x200)
         w.u32(n.created);
+    if (mask & 0x400)
         w.u32(n.modified);
-    }
+    if (mask & 0x800)
+        w.u16(0);
+}
+
+void writeGroupRecord(BlobWriter &w, const DbGroup &g, int members)
+{
+    w.u16(quint16(g.id));
+    w.lstring(g.name);
+    w.u8(g.active ? 1 : 0);
+    w.u16(quint16(g.rights));
+    w.u32(quint32(members));
+}
+
+void writeUserRecord(BlobWriter &w, const DbUser &u)
+{
+    w.u16(quint16(u.id));
+    w.u16(quint16(u.group));
+    w.lstring(u.nick);
+    w.lstring(u.fullName);
+    w.u8(u.active ? 1 : 0);
+    w.u16(quint16(u.rights));
 }
 
 void writeFileRecord(BlobWriter &w, const DbFileEntry &e, bool locked)

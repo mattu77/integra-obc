@@ -6,6 +6,8 @@
 #include "gh/AssetServerClient.h"
 #include "gh/GhAsset.h"
 
+#include "codec/ViaImport.h"
+
 #include <QDateTime>
 #include <QPointer>
 
@@ -233,6 +235,92 @@ public:
         m_keep.append(step);
     }
 
+    void ensureArchivedFolders(const QList<ArchivedFolder> &chain, Done cb) override
+    {
+        if (!isOnline())
+            return cb(QStringLiteral("not logged in to the asset server"));
+        auto step = std::make_shared<std::function<void(int, gh::GhUuid)>>();
+        gh::AssetServerClient *client = m_client;
+        std::weak_ptr<std::function<void(int, gh::GhUuid)>> weak = step;
+        *step = [client, chain, cb, weak](int i, gh::GhUuid parent) {
+            auto self = weak.lock();
+            if (i >= chain.size())
+                return cb({});
+            const ArchivedFolder f = chain[i];
+            client->subFolderId(parent, f.name, nullptr, [client, f, cb, self, i, parent](const gh::GhError &e, const gh::GhUuid &id) {
+                if (!e && !id.isNull())
+                    return (*self)(i + 1, id);
+                // As Viz Artist's import: the creation date as archived (SetDate with
+                // which = 0); the creating session owns the folder, access 0x0FFF. A
+                // refusal of either setter leaves the folder as the server made it.
+                auto created = [client, f, cb, self, i](const gh::GhError &e2, const gh::GhUuid &nid) {
+                    if (e2)
+                        return cb(e2.message());
+                    auto access = [client, self, i, nid] {
+                        client->setAccess(nid, codec::ViaImportFolder::Access, nullptr,
+                                          [self, i, nid](const gh::GhError &) { (*self)(i + 1, nid); });
+                    };
+                    if (!f.created)
+                        return access();
+                    client->setDate(nid, 0, f.created, nullptr, [access](const gh::GhError &) { access(); });
+                };
+                // A project where the archive has one (CreateSubProject). A server
+                // makes projects in projects only: where it refuses (the parent is a
+                // folder), the container becomes a folder.
+                if (f.project)
+                    return client->createProject(parent, f.name, nullptr,
+                                                 [client, parent, f, created](const gh::GhError &e2, const gh::GhUuid &nid) {
+                                                     if (!e2)
+                                                         return created(e2, nid);
+                                                     client->createFolder(parent, f.name, nullptr, created);
+                                                 });
+                client->createFolder(parent, f.name, nullptr, created);
+            });
+        };
+        (*step)(0, m_client->rootId()); // the pending replies hold `step` from here on
+    }
+
+    void linkInto(const codec::AssetId &id, int type, const QString &folderPath, const QString &linkName, Done cb) override
+    {
+        if (!isOnline())
+            return cb(QStringLiteral("not logged in to the asset server"));
+        gh::AssetServerClient *client = m_client;
+        const gh::GhUuid file = gh::toGhUuid(id);
+        client->resolveFolderPath(folderPath, nullptr, [client, file, type, linkName, cb](const gh::GhError &e, const gh::GhUuid &folder) {
+            if (e || folder.isNull())
+                return cb(QStringLiteral("folder not found"));
+            client->fileId(folder, linkName, type, nullptr, [client, file, folder, linkName, cb](const gh::GhError &e2, const gh::GhUuid &there) {
+                if (!e2 && !there.isNull())
+                    return cb(there == file ? QString() : QStringLiteral("another file of that name exists"));
+                client->linkFile(
+                    file, folder, linkName, nullptr,
+                    [cb](const gh::GhError &e3) {
+                        // Linked there under another name already: nothing to add.
+                        cb(e3 && e3.kind != gh::GhError::Refused ? e3.message() : QString());
+                    },
+                    true);
+            });
+        });
+    }
+
+    int userIdOf(const QString &nickName) const override
+    {
+        if (m_client)
+            for (const gh::GhUser &u : m_client->users())
+                if (u.nickName.compare(nickName, Qt::CaseInsensitive) == 0)
+                    return u.id;
+        return 0;
+    }
+
+    bool hasUser(int id) const override
+    {
+        if (m_client)
+            for (const gh::GhUser &u : m_client->users())
+                if (u.id == id)
+                    return true;
+        return id != 0 && id == userId();
+    }
+
     void isWritable(const QString &folderPath, std::function<void(bool)> cb) override
     {
         folderExists(folderPath, cb); // the hub refuses writes without rights (W§10); the check is the write itself
@@ -286,13 +374,20 @@ public:
         const codec::AssetUnit *vu = item.unit("VERSION");
         const QByteArray version = vu ? vu->bytes : QByteArray();
         gh::AssetServerClient *client = m_client;
+        // What the import restores besides the content (ST§8.2).
+        gh::GhFileMeta meta;
+        meta.modified = quint32(item.modified);
         if (replace) {
             gh::GhFileWrite w = gh::fileWriteFromItem(item);
+            w.meta = meta;
             client->overwriteFile(gh::toGhUuid(item.id), w, [version](const QByteArray &) { return version; }, nullptr,
                                   [cb](const gh::GhError &e) { cb(e ? e.message() : QString()); });
             return;
         }
-        client->resolveFolderPath(folderPath, nullptr, [client, item, cb](const gh::GhError &e, const gh::GhUuid &folder) {
+        meta.created = quint32(item.created);
+        meta.access = int(item.rights & 0x0FFF);
+        meta.owner = item.owner;
+        client->resolveFolderPath(folderPath, nullptr, [client, item, meta, cb](const gh::GhError &e, const gh::GhUuid &folder) {
             if (e || folder.isNull())
                 return cb(QStringLiteral("could not create object"));
             gh::GhNewFile f;
@@ -300,6 +395,8 @@ public:
             f.name = QString::fromUtf8(item.name);
             f.type = item.type;
             f.content = gh::fileWriteFromItem(item); // VERSION as given (the restore record prepended)
+            f.content.meta = meta;
+            f.rights = meta.access; // the archived rights (W§5.2 `rights`)
             f.id = gh::toGhUuid(item.id);
             f.restored = true;
             client->createFile(f, nullptr, [cb](const gh::GhError &e2, const gh::GhUuid &) { cb(e2 ? e2.message() : QString()); });

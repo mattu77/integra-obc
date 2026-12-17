@@ -187,6 +187,7 @@ void ViewRenderer::startBuild(std::shared_ptr<const native::SceneSource> source)
             if (eo.v4 && !view.showPostprocessing)
                 eo.v4->disablePostEffects();
             eo.camera = view.camera;
+            eo.outputSize = view.outputSize; // Window Mask pixels (PWM§3)
             eo.directorTimes = &times;
             eo.forceWireframe = view.wireframe;
             eo.editor = true; // mask sources: FORCE_VISIBLE / selected (RK§1)
@@ -364,6 +365,7 @@ bool ViewRenderer::evaluate(qint64 nowNs)
     if (eo.v4 && !m_view.showPostprocessing)
         eo.v4->disablePostEffects();
     eo.camera = m_view.camera;
+    eo.outputSize = m_view.outputSize; // Window Mask pixels (PWM§3)
     eo.directorTimes = &m_times;
     eo.forceWireframe = m_view.wireframe;
     eo.editor = true; // mask sources: FORCE_VISIBLE / selected (RK§1)

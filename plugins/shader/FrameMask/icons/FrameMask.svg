@@ -1,5 +1,7 @@
-<!-- FrameMask: an icon drawn for OBC (SK§8.2) -->
+<!-- FrameMask: an icon drawn for OBC (SK§8.2): a band along the frame's edges is masked off, the window inside stays -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="6" y="12" width="52" height="40" fill="none" stroke="currentColor" stroke-width="3"/>
-  <rect x="14" y="20" width="36" height="24" fill="currentColor" fill-opacity="0.5"/>
+  <path d="M6 10 H58 V54 H6 Z M17 20 V44 H47 V20 Z" fill="currentColor" fill-opacity="0.4" fill-rule="evenodd"/>
+  <rect x="6" y="10" width="52" height="44" rx="2" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="17" y="20" width="30" height="24" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M6 10 L17 20 M58 10 L47 20 M6 54 L17 44 M58 54 L47 44" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 </svg>

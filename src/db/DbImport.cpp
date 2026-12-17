@@ -4,6 +4,7 @@
 
 #include "codec/VdbFile.h"
 #include "codec/ViaArchive.h"
+#include "codec/ViaImport.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -139,6 +140,27 @@ bool importDir(DbStore &store, const QDir &dir, const GhUuid &folder, const Impo
     return true;
 }
 
+// A blob names the files it uses by id, and the store takes a reference to a
+// file it does not hold (W§7). After the import (a directory may bring the
+// referenced files itself, in any order) every imported file whose references
+// still lead nowhere is named: a scene then has no image, a font no glyphs.
+void reportMissingReferences(DbStore &store, ImportResult *res)
+{
+    for (const GhUuid &id : std::as_const(res->ids)) {
+        QStringList missing;
+        for (const GhUuid &r : store.revision(id).refs)
+            if (!store.node(r).valid())
+                missing << r.toEngineString();
+        if (missing.isEmpty())
+            continue;
+        res->missingReferences += int(missing.size());
+        res->messages << QStringLiteral("warning: %1 (%2) references %3 file(s) that are not in the database: %4")
+                             .arg(id.toEngineString(), QString::fromUtf8(store.pathName(id).value_or(store.node(id).name)))
+                             .arg(missing.size())
+                             .arg(missing.join(u' '));
+    }
+}
+
 } // namespace
 
 bool importVdb(DbStore &store, const ImportOptions &opt, ImportResult *result, QString *error)
@@ -147,13 +169,17 @@ bool importVdb(DbStore &store, const ImportOptions &opt, ImportResult *result, Q
     if (folder.isNull())
         return false;
     const QFileInfo fi(opt.source);
-    if (fi.isDir())
-        return importDir(store, QDir(fi.absoluteFilePath()), folder, opt, result, error);
-    if (!fi.exists()) {
+    bool ok;
+    if (fi.isDir()) {
+        ok = importDir(store, QDir(fi.absoluteFilePath()), folder, opt, result, error);
+    } else if (!fi.exists()) {
         *error = QStringLiteral("%1 does not exist").arg(opt.source);
         return false;
+    } else {
+        ok = importOne(store, fi.absoluteFilePath(), folder, opt, true, result, error);
     }
-    return importOne(store, fi.absoluteFilePath(), folder, opt, true, result, error);
+    reportMissingReferences(store, result);
+    return ok;
 }
 
 // --- import-via (ST§8.2) ---------------------------------------------------------------------
@@ -193,13 +219,6 @@ namespace {
 GhUuid gid(const codec::AssetId &a)
 {
     return GhUuid::fromWire(a.wire());
-}
-
-quint64 checksumHiFirst(const QByteArray &b) // AR§5.1
-{
-    if (b.size() != 8)
-        return 0;
-    return quint64(qFromLittleEndian<quint32>(b.constData() + 4)) | quint64(qFromLittleEndian<quint32>(b.constData())) << 32;
 }
 
 QByteArray uniqueName(DbStore &store, const GhUuid &folder, const QByteArray &name, int type)
@@ -287,12 +306,19 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
             res->messages << QStringLiteral("user %1 not created: %2").arg(QString::fromUtf8(u.login), ue);
         }
     }
+    // The rules shared with the native ARCHIVE IMPORT (codec/ViaImport.h).
     auto owner = [&](quint32 archived) {
         if (!opt.keepOwner)
             return opt.user;
         if (userMap.contains(archived))
             return userMap.value(archived);
-        return store.user(int(archived)) ? int(archived) : opt.user;
+        return codec::viaImportOwner(
+            a, archived, opt.user,
+            [&](const QByteArray &nick) {
+                const auto u = store.userByNick(nick);
+                return u ? u->id : 0;
+            },
+            [&](int id) { return store.user(id).has_value(); });
     };
 
     // Folders (AR§6): parents first, merged by name with what exists.
@@ -314,14 +340,18 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
             n = DbNode();
             const GhUuid wanted = gid(fo->id);
             n.id = !wanted.isNull() && !store.node(wanted).valid() && !store.inTrash(wanted) ? wanted : GhUuid::createRandom();
-            n.kind = fo->kind == 2 ? NodeProject : NodeFolder;
+            const codec::ViaImportFolder pf = codec::viaImportFolder(*fo);
+            n.kind = codec::viaImportAsProject(pf, store.node(parent).kind == NodeProject) ? NodeProject : NodeFolder;
             n.type = n.kind;
-            n.name = fo->name;
+            n.name = pf.name;
             n.parent = parent;
-            n.owner = owner(fo->owner);
-            n.access = opt.keepAccess && fo->rights ? int(fo->rights & 0x0FFF) : 0x0FFF;
-            n.created = opt.keepDates && fo->created ? quint32(fo->created) : quint32(QDateTime::currentSecsSinceEpoch());
-            n.modified = opt.keepDates && fo->modified ? quint32(fo->modified) : n.created;
+            // As Viz Artist's import creates a folder [V 2026-12-16, 96 folders]: the
+            // importing user owns it, everyone may use it, the archived creation
+            // date, never modified. (Files keep their archived owner, rights and dates.)
+            n.owner = opt.user;
+            n.access = codec::ViaImportFolder::Access;
+            n.created = opt.keepDates && pf.created ? pf.created : quint32(QDateTime::currentSecsSinceEpoch());
+            n.modified = codec::ViaImportFolder::Modified;
             QString ce;
             if (!store.createContainer(n, &ce)) {
                 res->messages << QStringLiteral("cannot create folder %1: %2").arg(QString::fromUtf8(fo->name), ce);
@@ -336,6 +366,15 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
     };
 
     int done = 0;
+    // V§5.5: an import adds its record to the version history, newest first
+    // (action 0x50000300 "restored from an archive", the importing user, a note
+    // naming the importer and the archive), as Viz Artist's import does.
+    codec::ViaImportRecord record;
+    record.application = "obc-db";
+    record.version = OBC_VERSION;
+    record.archivePath = QFileInfo(opt.file).absoluteFilePath().toUtf8();
+    record.user = quint32(opt.user);
+    record.time = quint32(QDateTime::currentSecsSinceEpoch());
     for (const codec::ViaFile &f : a.files) {
         if (progress) {
             if (progress->cancelled()) {
@@ -355,17 +394,20 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
             }
             ++res->types;
         }
+        // What the import stores of the file (attributes as archived, the import's
+        // record in VERSION, the archived checksum): codec/ViaImport.h.
+        const codec::ViaImportFile pf = codec::viaImportFile(f, record);
         // Folders and link names of the item.
         QList<QPair<GhUuid, QByteArray>> links;
-        for (const codec::ViaLinkName &ln : f.links) {
-            const GhUuid folder = mapFolder(gid(ln.folderId), 0);
+        for (const codec::ViaImportLink &ln : pf.links) {
+            const GhUuid folder = mapFolder(gid(ln.folder), 0);
             if (folder.isNull())
                 continue;
             bool dup = false;
             for (const auto &l : links)
                 dup |= l.first == folder;
             if (!dup)
-                links.append({folder, ln.name.isEmpty() ? f.name : ln.name});
+                links.append({folder, ln.name});
         }
         if (links.isEmpty())
             links.append({base, f.name});
@@ -373,24 +415,25 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
         QByteArray linkName = links.first().second;
 
         DbCommit c;
-        c.id = gid(f.id);
+        c.id = gid(pf.id);
         c.user = opt.user;
         c.module = opt.module;
-        c.modified = opt.keepDates ? quint32(f.modified) : 0;
-        for (const codec::ViaUnit &u : f.units) {
+        c.modified = opt.keepDates ? pf.modified : 0;
+        for (const codec::AssetUnit &u : pf.units) {
             DbUnitData d;
             d.index = u.index;
-            d.framed = u.name() != "VERSION";
+            d.framed = u.framed;
             for (int k = 0; k < u.attributes.size(); ++k)
                 d.attrs.append({quint16(k), u.attributes[k]});
-            if (d.attrs.size() < 2)
-                d.attrs.append({quint16(d.attrs.size()), QByteArray("-1")}); // V§4.1: a missing parameter is "-1"
-            d.bytes = u.bytes();
+            d.bytes = u.bytes;
             res->bytes += d.bytes.size();
             c.units.append(d);
         }
-        for (const codec::ViaReference &r : f.references)
-            c.refs.append(gid(r.id));
+        for (const codec::AssetId &r : pf.references)
+            c.refs.append(gid(r));
+        // The checksum is computed, as a hub computes it at CloseFile: for an
+        // archive a hub wrote it comes out as archived (V§7, the references are
+        // part of it); a difference is reported below.
 
         const DbNode same = store.node(c.id);
         GhUuid target; // existing file to overwrite
@@ -414,7 +457,9 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
             if (!clash.isNull() && type == 148) {
                 // Fonts find their base font by id: another id is another base font, never the
                 // same item (ST§8.2).
-                linkName = uniqueName(store, primary, linkName, type);
+                linkName = codec::baseFontClashName(linkName, pf.id);
+                if (!store.fileByLinkName(primary, linkName, type).isNull())
+                    linkName = uniqueName(store, primary, linkName, type);
             } else if (!clash.isNull()) {
                 if (opt.overwrite == ImportViaOptions::Skip) {
                     res->messages << QStringLiteral("skipped %1: a file of that name exists").arg(QString::fromUtf8(linkName));
@@ -442,9 +487,9 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
             c.folder = primary;
             c.name = linkName; // the own name follows the first link's name in this store
             c.type = type;
-            c.owner = owner(f.owner);
-            c.access = opt.keepAccess && f.rights ? int(f.rights & 0x0FFF) : 0x0FFF;
-            c.created = opt.keepDates ? quint32(f.created) : 0;
+            c.owner = owner(pf.owner);
+            c.access = opt.keepAccess && pf.rights ? pf.rights : 0x0FFF;
+            c.created = opt.keepDates ? pf.created : 0;
             if (!store.commit(c, &sum, &ce)) {
                 *error = QStringLiteral("%1: %2").arg(QString::fromUtf8(f.name), ce);
                 return false;
@@ -452,13 +497,12 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
             ++res->files;
         }
         res->ids.append(c.id);
-        if (sum != checksumHiFirst(f.checksum) && checksumHiFirst(f.checksum) != 0) {
+        if (sum != pf.checksum && pf.checksum != 0) {
             ++res->mismatches;
-            res->messages << QStringLiteral("%1: archived checksum %2, stored %3 (V§7 recomputation%4)")
+            res->messages << QStringLiteral("%1: archived checksum %2, stored %3 (the V§7 value of what the archive holds)")
                                  .arg(QString::fromUtf8(f.name))
-                                 .arg(checksumHiFirst(f.checksum), 16, 16, QLatin1Char('0'))
-                                 .arg(sum, 16, 16, QLatin1Char('0'))
-                                 .arg(f.references.isEmpty() ? QString() : QStringLiteral(", the item has references"));
+                                 .arg(pf.checksum, 16, 16, QLatin1Char('0'))
+                                 .arg(sum, 16, 16, QLatin1Char('0'));
         }
         // Further folder links (AR§5.3).
         for (int i = 1; i < links.size(); ++i) {

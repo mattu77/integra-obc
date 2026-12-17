@@ -12,6 +12,13 @@ Requirements:
 - for the OBC Renderer at run time: a Vulkan driver or OpenGL ≥ 3.3 (the tests skip without either)
 - libxcb
 - zlib (the asset-format library `obccodec`; zlib-ng's compat package works)
+- for the OBC Renderer's text, found with pkg-config: FreeType and fontconfig (without FreeType the fonts are read
+  with Qt's QRawFont), and **HarfBuzz** ≥ 2.0 for the OpenType shaping of V4 text — GPOS kerning, ligatures, marks
+  (`harfbuzz-devel` on Fedora, `libharfbuzz-dev` on Debian / Ubuntu, `harfbuzz` on Arch, Homebrew and MacPorts,
+  `mingw-w64-ucrt-x86_64-harfbuzz` on MSYS2). It is used with its own OpenType functions on the font file's bytes,
+  only by `obcrender`; the editor does not link it. `-DOBC_TEXT_SHAPING=OFF`, or a system without the library,
+  builds without it: V4 text is then laid out by advances and the `kern` table, without ligatures, and the
+  renderer reports such a text approximate (the configure output says which case applies)
 - optional: `x86_64-w64-mingw32-gcc`, to build `obchost.exe`
 
 [Qt-Advanced-Docking-System](https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System)
@@ -39,7 +46,7 @@ Outputs in `build/`:
 
 ### Windows (MSYS2 UCRT64)
 
-MinGW, not MSVC. In a UCRT64 shell with GCC, CMake, Ninja, Qt 6, FFmpeg, Vulkan headers
+MinGW, not MSVC. In a UCRT64 shell with GCC, CMake, Ninja, pkgconf, Qt 6, FFmpeg, HarfBuzz, Vulkan headers
 (`mingw-w64-ucrt-x86_64-ffmpeg` carries libavdevice too: the DirectShow capture devices of the Live
 channel sources, `specs/render/live-sources.md`):
 
@@ -71,9 +78,9 @@ The plugin fault guard works: a vectored exception handler quarantines a plugin 
 
 ### macOS
 
-Xcode's command line tools and, on Apple silicon, Homebrew's `cmake ninja pkgconf qt ffmpeg`; on Intel (Homebrew has
+Xcode's command line tools and, on Apple silicon, Homebrew's `cmake ninja pkgconf qt ffmpeg harfbuzz`; on Intel (Homebrew has
 no Intel bottles any more), MacPorts' `cmake ninja pkgconfig qt6-qtbase qt6-qtsvg qt6-qtshadertools
-qt6-sqlite-plugin ffmpeg8` with the prefix below:
+qt6-sqlite-plugin ffmpeg8 harfbuzz` with the prefix below:
 
 ```sh
 cmake -B build -G Ninja -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt6;/opt/local/libexec/ffmpeg8"
@@ -565,8 +572,9 @@ Evaluation modes (`EvalOptions::plugins`, `--plugins`): **off** draws the stored
 saved"; geometry and shader plugins are still drawn); **animated** (default) runs the function
 pass but applies a plugin's writes only where its inputs differ from the scene as loaded (an
 animated counter or index); **live** runs every function plugin every frame like the engine's
-view. Classic shader plugins act only in V3 scenes, with the inferred maths of `shaders.md`
-(`--classic-shaders guess`, the default; `off` draws them as no-ops); in V4 they are no-ops [V].
+view. Classic shader plugins act only in V3 scenes: SoftMask, FilterColorBalance and FilterBlur
+as measured, the others with the inferred maths of `shaders.md` / `b4g.md` (`--classic-shaders
+guess`, the default; `off` draws the inferred ones as no-ops); in V4 they are no-ops [V].
 
 ```sh
 R=build/tools/obcrender/obcrender

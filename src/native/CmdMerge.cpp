@@ -13,6 +13,7 @@
 #include "Stage.h"
 #include "Templates.h"
 #include "Thumbnails.h"
+#include "V4Text.h"
 
 #include "render/LiveScene.h"
 
@@ -614,6 +615,7 @@ Reply Commands::poolGeometrySave(ParsedCommand &c)
     root.appendChild(merged::storedGeometry(m_rt, *s, *k, !toDatabase));
     if (root.children.front().children.empty())
         return fail(why::internal());
+    v4text::completeAll(&root); // TV§2.1: texts are written with every key of their schema
     QList<codec::AssetId> refs;
     persist::remapReferences(root, [&](quint32 i) {
         if (i >= quint32(s->references.size()))

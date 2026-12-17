@@ -42,6 +42,16 @@ public:
     Section *beginSwitchSection(const QString &title, const QString &switchKey, const QString &onValue,
                                 const QString &offValue, bool collapsedByDefault = false);
     void endSection();
+    // Tabs: a row of exclusive buttons over the pages, one page shown. The rows added between
+    // beginTab(i) and endTab() go to page i. The tab shown is remembered per editor kind, as
+    // the sections' state is (the pages are built again at every selection).
+    void beginTabs(const QStringList &titles);
+    void beginTab(int index);
+    void endTab();
+    int currentTab() const { return m_tab; }
+    void setCurrentTab(int index);
+    Segmented *tabBar() const { return m_tabBar; }
+    QWidget *tabPage(int index) const { return m_tabPages.value(index); }
     QVBoxLayout *currentLayout() const;
     QWidget *addWidgetRow(const QString &label, QWidget *w, int indent = 0);
     QLabel *addNote(const QString &text);
@@ -59,8 +69,13 @@ public:
     // A layer set ("1 3 8", render/masks.md RK§2.1) as one toggle per layer 1 … `layers`.
     QWidget *addLayerSet(const QString &key, const QString &label = {}, int layers = 8);
     QWidget *addCombo(const QString &key, const QString &label = {});
+    // An enumeration of two names as a box: checked writes `onValue`, unchecked `offValue`.
+    QWidget *addEnumBool(const QString &key, const QString &onValue, const QString &offValue, const QString &label = {});
     QWidget *addSegmented(const QString &key, const QString &label = {});
     QWidget *addColor(const QString &key, const QString &label = {});
+    // One row: the on/off box of `switchKey` and the colour of `colorKey`, which can be edited
+    // while the box is on. `alpha`: whether the dialog edits the alpha (off: it is kept).
+    QWidget *addSwitchColor(const QString &switchKey, const QString &colorKey, const QString &label = {}, bool alpha = true);
     QWidget *addLine(const QString &key, const QString &label = {});
     QWidget *addTextEdit(const QString &key, const QString &label = {}, int height = 70);
     QWidget *addReadOnly(const QString &key, const QString &label = {});
@@ -95,6 +110,8 @@ public:
     ColorWell *colorWell(const QString &key) const { return m_colors.value(key); }
     QComboBox *combo(const QString &key) const { return m_combos.value(key); }
     QCheckBox *checkBox(const QString &key) const { return m_checks.value(key); }
+    Segmented *segmented(const QString &key) const { return m_segments.value(key); }
+    QLineEdit *lineEdit(const QString &key) const { return m_lines.value(key); }
     // The key button of the row that holds `key` (M5, ui/stage-editor.md §8).
     KeyButton *keyButton(const QString &key) const { return m_keyButtons.value(key); }
 
@@ -125,7 +142,10 @@ private:
     props::PropertyModel *m_model;
     QString m_kind;
     QVBoxLayout *m_root = nullptr;
-    QList<Section *> m_sections;
+    QList<QVBoxLayout *> m_layouts; // the open sections and tab page, innermost last
+    Segmented *m_tabBar = nullptr;
+    QList<QWidget *> m_tabPages;
+    int m_tab = 0;
     QList<Binding> m_bindings;
     QList<QPair<QPointer<QWidget>, std::function<bool()>>> m_enableWhen;
     QList<QPair<QPointer<QWidget>, std::function<bool()>>> m_showWhen;
@@ -134,6 +154,8 @@ private:
     QHash<QString, ColorWell *> m_colors;
     QHash<QString, QComboBox *> m_combos;
     QHash<QString, QCheckBox *> m_checks;
+    QHash<QString, Segmented *> m_segments;
+    QHash<QString, QLineEdit *> m_lines;
     QHash<QString, KeyButton *> m_keyButtons;
     WriteMapper m_mapper;
     bool m_liveTyping = false;

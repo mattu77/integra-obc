@@ -30,8 +30,16 @@ private:
     QByteArray m_b;
 };
 
-// G§7.5 folder/project pool record for `mask` (0x46 / 0x656).
+// G§7.5 folder/project pool record for `mask`: id and a zero byte, then one
+// field per set bit, ascending: 0x2 name, 0x4 kind, 0x8 access, 0x10 owner,
+// 0x20 u16 0, 0x40 child count, 0x80 8 zero bytes, 0x100 42 bytes, 0x200
+// created, 0x400 modified, 0x800 u16 0.
 void writeFolderRecord(BlobWriter &w, const DbNode &n, int childCount, quint32 mask);
+// The bits of a folder/project pool mask Graphic Hub refuses ("Invalid Filter").
+constexpr quint32 kFolderMaskInvalid = 0x0001F001;
+// G§7.9 group and user pool records (GetOnlineUserIDPool with -1 / -2).
+void writeGroupRecord(BlobWriter &w, const DbGroup &g, int members);
+void writeUserRecord(BlobWriter &w, const DbUser &u);
 // G§7.6 file pool record (98 bytes + link name).
 void writeFileRecord(BlobWriter &w, const DbFileEntry &e, bool locked);
 // G§7.7 unit list record.

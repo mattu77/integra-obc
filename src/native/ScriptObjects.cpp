@@ -243,16 +243,96 @@ struct ObjectModel {
         Container *k = cont(b, o);
         return Value::fromInt(k ? qint32(k->children.size()) : 0);
     }
+    // --- bounding box, matrix and coordinates (VO§2.2.1 [V m01_bbox]) -------------------------
+    static bool frameOf(B &b, ObjRef o, ContainerFrame *f)
+    {
+        Container *k = cont(b, o);
+        Scene *s = k ? b.rt().scene(k->scene) : nullptr;
+        if (!s)
+            return false;
+        *f = containerFrame(b.rt(), *s, *k);
+        return true;
+    }
+    static Value vertex(const render::Vec3d &v) { return Value::fromVertex(float(v.x), float(v.y), float(v.z)); }
+    static void put(Value *a, int i, const Value &v)
+    {
+        if (a[i].kind() == vs::VK::Ref)
+            *a[i].ref() = v;
+    }
+    static render::Vec3d corner(const render::BoundingBox &b, bool max)
+    {
+        // An empty box: min = max = 0.
+        if (!b.valid)
+            return {0, 0, 0};
+        const auto &c = max ? b.max : b.min;
+        return {c[0], c[1], c[2]};
+    }
     static Value cMatrix(B &b, ObjRef o, const vs::MemberInfo *)
     {
+        // W(c), the world matrix (column-major, translation in 12…14).
         Value m = vs::defaultValue(vs::Types::instance().matrix());
-        if (Container *k = cont(b, o)) {
-            const render::Mat4d l = localMatrixOf(&k->get().el);
+        ContainerFrame f;
+        if (frameOf(b, o, &f)) {
             auto &x = m.matrixMut();
             for (int i = 0; i < 16; ++i)
-                x[size_t(i)] = l.m[i];
+                x[size_t(i)] = float(f.world.m[size_t(i)]);
         }
         return m;
+    }
+    static Value cBoundingBox(B &b, ObjRef o, const vs::MemberInfo *m, Value *a, int)
+    {
+        ContainerFrame f;
+        if (!frameOf(b, o, &f))
+            f = {};
+        const render::Vec3d lo = corner(f.box, false), hi = corner(f.box, true);
+        if (m->name == "GetBoundingBox") {
+            put(a, 0, vertex(lo));
+            put(a, 1, vertex(hi));
+        } else if (m->name == "GetTransformedBoundingBox") {
+            // The two corners mapped by W(c), neither re-sorted nor enclosed.
+            put(a, 0, vertex(f.world.mapPoint(lo)));
+            put(a, 1, vertex(f.world.mapPoint(hi)));
+        } else if (m->name == "GetBoundingBoxDimensions") {
+            return vertex(hi - lo);
+        } else if (m->name == "GetTransformedBoundingBoxDimensions") {
+            const render::Vec3d d = hi - lo;
+            return vertex({d.x * f.scaling.x, d.y * f.scaling.y, d.z * f.scaling.z});
+        }
+        return {};
+    }
+    static Value cVertexInBox(B &b, ObjRef o, const vs::MemberInfo *, Value *a, int)
+    {
+        // A world point against the oriented box: W(c)⁻¹·v inside [min, max], inclusive, in f32.
+        ContainerFrame f;
+        const Value &v = arg(a, 0);
+        if (v.kind() != vs::VK::Vertex || !frameOf(b, o, &f) || !f.box.valid)
+            return Value::fromBool(false);
+        bool okInv = false;
+        const render::Mat4d inv = f.world.inverted(&okInv);
+        if (!okInv)
+            return Value::fromBool(false);
+        const render::Vec3d p = inv.mapPoint({v.v()[0], v.v()[1], v.v()[2]});
+        const float q[3] = {float(p.x), float(p.y), float(p.z)};
+        for (int i = 0; i < 3; ++i)
+            if (q[i] < float(f.box.min[size_t(i)]) || q[i] > float(f.box.max[size_t(i)]))
+                return Value::fromBool(false);
+        return Value::fromBool(true);
+    }
+    static Value cLocalToWorld(B &b, ObjRef o, const vs::MemberInfo *m, Value *a, int)
+    {
+        // `p` is a point of the space c's Position is expressed in: W(parent(c)), the identity for a
+        // root container.
+        Container *k = cont(b, o);
+        const Value &v = arg(a, 0);
+        if (!k || v.kind() != vs::VK::Vertex)
+            return Value::fromVertex(0, 0, 0);
+        render::Mat4d w = render::Mat4d::identity();
+        ContainerFrame f;
+        if (k->parent && frameOf(b, obj(k->parent->handle, b.cls().container).obj(), &f))
+            w = f.world;
+        if (m->name == "WorldPosToLocalPos")
+            w = w.inverted();
+        return vertex(w.mapPoint({v.v()[0], v.v()[1], v.v()[2]}));
     }
     static Value cUuid(B &b, ObjRef o, const vs::MemberInfo *)
     {
@@ -498,19 +578,6 @@ struct ObjectModel {
         Container *k = cont(b, o);
         return obj(k ? k->get().objects.value(QStringLiteral("SHADER")) : 0, b.cls().plugin);
     }
-    static Value cLocalToWorld(B &b, ObjRef o, const vs::MemberInfo *m, Value *a, int)
-    {
-        Container *k = cont(b, o);
-        const Value &v = arg(a, 0);
-        if (!k || v.kind() != vs::VK::Vertex)
-            return Value::fromVertex(0, 0, 0);
-        Commands cmd(b.interpreter(), *const_cast<ClientContext *>(&dummyClient()));
-        render::Mat4d w = cmd.worldMatrixOf(*k);
-        if (m->name == "WorldPosToLocalPos")
-            w = w.inverted();
-        const render::Vec3d r = w.mapPoint({v.v()[0], v.v()[1], v.v()[2]});
-        return Value::fromVertex(float(r.x), float(r.y), float(r.z));
-    }
     static ClientContext &dummyClient()
     {
         static ClientContext c;
@@ -552,7 +619,10 @@ struct ObjectModel {
     static Value gText(B &b, ObjRef o, const vs::MemberInfo *)
     {
         bool err = false;
-        const QString r = b.run(L(o.handle) + QStringLiteral("*GEOM*TEXT GET"), &err);
+        QString r = b.run(L(o.handle) + QStringLiteral("*GEOM*TEXT GET"), &err);
+        // A classic text stores (and GET answers) its line end; the string has none [V m04].
+        if (r.endsWith(u'\n'))
+            r.chop(1);
         return Value::fromString(err ? QByteArray() : r.toUtf8());
     }
     static void gSetText(B &b, ObjRef o, const vs::MemberInfo *, const Value &v)
@@ -995,7 +1065,125 @@ struct ObjectModel {
     }
     static void kSetTime(B &b, ObjRef o, const vs::MemberInfo *, const Value &v)
     {
-        b.run(L(o.handle) + QStringLiteral("*TIME SET ") + num(v.toDouble()));
+        // The key moves and its director's length follows (VO§2.5.1 [V b2]; the command keeps the
+        // cached length, A§3.3).
+        keyEdit(b, L(o.handle) + QStringLiteral("*TIME SET ") + num(v.toDouble()));
+        if (Scene *s = keyClass(b, o) ? sceneOf(b, o) : nullptr)
+            stage::touchLength(*s, QString());
+    }
+    // --- keys reached from scripts (VO§2.5.1 [V m02_anim_edits]) ---------------------------------
+    static Value bFindKeyframe(B &b, ObjRef o, const vs::MemberInfo *, Value *a, int)
+    {
+        // The first key named exactly `name` among the channels animating this container itself
+        // (transformation, geometry, function and script plugins, alpha), in stage order; on the
+        // Alpha view its alpha keys only; on the other views none.
+        Container *k = cont(b, o);
+        Scene *s = sceneOf(b, o);
+        const bool alphaOnly = o.cls == b.cls().alpha;
+        if (!k || !s || (o.cls != b.cls().container && !alphaOnly))
+            return nullOf(b.cls().keyframe);
+        const QString name = sarg(a, 0);
+        for (const stage::ChannelRef &c : stage::channelsOf(b.rt(), *s, QString())) {
+            if (c.container != k || !c.id)
+                continue;
+            const QString &w = c.owner;
+            const bool own = w.isEmpty() || w == QLatin1String("TRANSFORMATION") || w == QLatin1String("GEOM") || w == QLatin1String("SCRIPT")
+                             || w.startsWith(QLatin1String("FUNCTION*")) || w == QLatin1String("ALPHA");
+            if (!own || (alphaOnly && w != QLatin1String("ALPHA")))
+                continue;
+            const QList<Element *> keys = stage::keys(c.channel);
+            for (int i = 0; i < keys.size() && i < c.id->keys.size(); ++i)
+                if (getString(kid(keys[i], 0x05BF)) == name)
+                    return obj(c.id->keys[i], b.cls().keyframe);
+        }
+        return nullOf(b.cls().keyframe);
+    }
+    // The class of a key's channel (5 position, 6 rotation, 7 scaling, else a value), 0: no key.
+    static quint32 keyClass(B &b, ObjRef o)
+    {
+        const HandleRef *r = o.handle ? b.rt().ref(o.handle) : nullptr;
+        if (!r)
+            return 0;
+        const stage::ChannelRef c = stage::findChannel(b.rt(), r->slot.toLongLong(), false);
+        if (!c.valid() || !c.id->keys.contains(o.handle))
+            return 0;
+        return c.isSub() ? 1 : std::max<quint32>(1, stage::channelClassId(c.channel));
+    }
+    static double replyNumber(const QString &t, int i = 0) { return t.split(u' ', Qt::SkipEmptyParts).value(i).toDouble(); }
+    // A Keyframe write: the key only, no re-evaluation and no callback.
+    static void keyEdit(B &b, const QString &command)
+    {
+        ++b.rt().keyEditsOnly;
+        b.run(command);
+        --b.rt().keyEditsOnly;
+    }
+    static Value kFloatValue(B &b, ObjRef o, const vs::MemberInfo *)
+    {
+        switch (keyClass(b, o)) {
+        case 0:
+        case 6:
+            return Value::fromDouble(0);
+        case 5: // the path distance in percent
+            return Value::fromDouble(replyNumber(b.run(L(o.handle) + QStringLiteral("*DISTANCE GET"))));
+        case 7:
+            return Value::fromDouble(replyNumber(b.run(L(o.handle) + QStringLiteral("*XYZ GET"))));
+        default:
+            return Value::fromDouble(replyNumber(b.run(L(o.handle) + QStringLiteral("*VALUE GET"))));
+        }
+    }
+    static void kSetFloatValue(B &b, ObjRef o, const vs::MemberInfo *, const Value &v)
+    {
+        const quint32 cls = keyClass(b, o);
+        if (cls == 0 || cls == 6 || cls == 7) // a rotation or scaling key: unchanged [I]
+            return;
+        if (cls == 5) {
+            // The distance field (05C7) [I]; the point stays.
+            const HandleRef *r = b.rt().ref(o.handle);
+            const stage::ChannelRef c = stage::findChannel(b.rt(), r->slot.toLongLong(), false);
+            Container *k = c.container;
+            const int i = int(c.id->keys.indexOf(o.handle));
+            const stage::ChannelRef w = stage::findChannel(b.rt(), r->slot.toLongLong(), true);
+            if (Element *key = stage::keys(w.channel).value(i)) {
+                setF32(kid(key, 0x05C7), float(v.toDouble()));
+                b.rt().containerChanged(*k);
+            }
+            return;
+        }
+        keyEdit(b, L(o.handle) + QStringLiteral("*VALUE SET ") + num(v.toDouble()));
+    }
+    static Value kXyzValue(B &b, ObjRef o, const vs::MemberInfo *)
+    {
+        const quint32 cls = keyClass(b, o);
+        if (cls == 0)
+            return Value::fromVertex(0, 0, 0);
+        if (cls == 5 || cls == 6 || cls == 7) {
+            const QString t = b.run(L(o.handle) + QStringLiteral("*XYZ GET"));
+            return Value::fromVertex(float(replyNumber(t, 0)), float(replyNumber(t, 1)), float(replyNumber(t, 2)));
+        }
+        const float x = float(replyNumber(b.run(L(o.handle) + QStringLiteral("*VALUE GET"))));
+        return Value::fromVertex(x, x, x);
+    }
+    static void kSetXyzValue(B &b, ObjRef o, const vs::MemberInfo *, const Value &v)
+    {
+        const quint32 cls = keyClass(b, o);
+        if (cls == 0 || v.kind() != vs::VK::Vertex)
+            return;
+        const float *x = v.v();
+        if (cls == 5 || cls == 6 || cls == 7)
+            keyEdit(b, L(o.handle) + QStringLiteral("*XYZ SET %1 %2 %3").arg(num(x[0]), num(x[1]), num(x[2])));
+        else // a value key stores z
+            keyEdit(b, L(o.handle) + QStringLiteral("*VALUE SET ") + num(x[2]));
+    }
+    static Value kUpdateAnimation(B &b, ObjRef o, const vs::MemberInfo *, Value *, int)
+    {
+        // The key's channel at its director's current time, without OnParameterChanged.
+        const HandleRef *r = keyClass(b, o) ? b.rt().ref(o.handle) : nullptr;
+        if (!r)
+            return {};
+        const stage::ChannelRef c = stage::findChannel(b.rt(), r->slot.toLongLong(), false);
+        if (Scene *s = c.container ? b.rt().scene(c.container->scene) : nullptr)
+            stage::evaluateChannel(b.rt(), *s, r->slot.toLongLong(), ScriptHooks::Callback::Never);
+        return {};
     }
     static Value kName(B &b, ObjRef o, const vs::MemberInfo *)
     {
@@ -1246,6 +1434,12 @@ void ObjectModel::install(B &b)
     call("Container.GetShaderPluginInstance", cShaderPlugin);
     call("Container.LocalPosToWorldPos", cLocalToWorld);
     call("Container.WorldPosToLocalPos", cLocalToWorld);
+    for (const char *n : {"Container.GetBoundingBox", "Container.GetBoundingBoxDimensions", "Container.GetTransformedBoundingBox",
+                          "Container.GetTransformedBoundingBoxDimensions"})
+        call(n, cBoundingBox);
+    call("Container.IsVertexInBoundingBox", cVertexInBox);
+    // Always fresh (deviation D7): nothing to recompute.
+    call("Container.RecomputeMatrix", [](B &, ObjRef, const vs::MemberInfo *, Value *, int) { return Value(); });
     call("Container.Update", [](B &, ObjRef, const vs::MemberInfo *, Value *, int) { return Value(); });
 
     for (const char *c : {"Position", "Rotation", "Scaling", "Center"}) {
@@ -1354,6 +1548,23 @@ void ObjectModel::install(B &b)
     call("Director.IsAnimationRunning", dIsRunning);
     call("Director.FindKeyframe", dFindKeyframe);
     get("Keyframe.Time", kTime), set("Keyframe.Time", kSetTime);
+    get("Keyframe.FloatValue", kFloatValue), set("Keyframe.FloatValue", kSetFloatValue);
+    get("Keyframe.XyzValue", kXyzValue), set("Keyframe.XyzValue", kSetXyzValue);
+    call("Keyframe.UpdateAnimation", kUpdateAnimation);
+    call("Base.FindKeyframeOfObject", bFindKeyframe);
+    // VR§4.6: a script subscribes to a container's geometry (another container's too).
+    call("Geometry.RegisterTextChangedCallback", [](B &b, ObjRef o, const vs::MemberInfo *, Value *, int) {
+        b.subscribeGeometry(o.handle, 1);
+        return Value();
+    });
+    call("Geometry.RegisterChangedCallback", [](B &b, ObjRef o, const vs::MemberInfo *, Value *, int) {
+        b.subscribeGeometry(o.handle, 2);
+        return Value();
+    });
+    call("Geometry.UnregisterChangedCallback", [](B &b, ObjRef o, const vs::MemberInfo *, Value *, int) {
+        b.subscribeGeometry(o.handle, 0);
+        return Value();
+    });
     get("Keyframe.Name", kName), set("Keyframe.Name", kSetName);
     get("Channel.KeyframeCount", chKeyCount);
     get("Channel.Name", chName);

@@ -8,6 +8,9 @@
 #include "AssetLibrary.h"
 #include "SceneEvaluator.h"
 #include "TextGeometry.h"
+#include "SharpText.h"
+#include "OffscreenText.h"
+#include "TextTexture.h"
 
 #include "HostServices.h"
 
@@ -20,7 +23,9 @@
 #include "pluginhost/Scratch.h"
 #include "pluginhost/Ticks.h"
 
+#include <QMap>
 #include <QRegularExpression>
+#include <QtEndian>
 
 #include <chrono>
 #include <QSet>
@@ -143,9 +148,14 @@ void v4TextFont(const codec::Element *geo, LiveGeometry *g)
     const codec::Element *props = v ? v->child(0x20F4) : nullptr;
     const codec::Element *faces = kvValue(props, 2);
     const codec::Element *list = faces ? faces->child(0x2005) : nullptr;
-    g->fontRef = -1;
-    if (auto i = u32Of(list ? list->child(0x0004) : nullptr))
-        g->fontRef = int(*i);
+    // The faces the text lists (key 2), as indices into the link list; a record's key 1 is an
+    // index into this list (TV§2.4).
+    QList<int> faceRefs;
+    if (list)
+        for (const codec::Element &f : list->children)
+            if (f.id == 0x0004)
+                faceRefs.append(int(u32Of(&f).value_or(0xFFFFFFFF)));
+    g->fontRef = faceRefs.value(0, -1);
     auto u8Of = [&](quint32 key, int fallback) {
         const codec::Element *e = kvValue(props, key);
         return e && e->payloadSize() >= 1 ? int(quint8(e->payload()[0])) : fallback;
@@ -166,66 +176,218 @@ void v4TextFont(const codec::Element *geo, LiveGeometry *g)
     g->v4LineScale = f32Of(kvValue(props, 0x4001), 0, 1);
     g->v4LineRel = f32Of(kvValue(props, 0x4002), 0, 0);
     g->v4LineAbs = f32Of(kvValue(props, 0x4003), 0, 0);
-    // Precedence (text-fix.md §2 [D]): a record's colour / size when it differs from
-    // white / 600, else the editor style (key 4). Never the top-level 0x3001 (render method).
-    const codec::Element *style = kvValue(props, 4);
-    style = style ? style->child(0x20F5) : nullptr;
-    std::array<double, 4> styleColor{1, 1, 1, 1};
-    if (const codec::Element *c = kvValue(style, 0x3001))
-        for (int i = 0; i < 4; ++i)
-            styleColor[size_t(i)] = f32Of(c, i, 1);
-    double styleSize = 600;
-    if (auto size = u32Of(kvValue(style, 2)); size && *size > 0)
-        styleSize = *size;
-    g->v4FontSize = styleSize;
-    g->v4LetterRel = f32Of(kvValue(style, 0x2002), 0, 0);
-    g->v4LetterAbs = f32Of(kvValue(style, 0x2003), 0, 0);
+    g->v4BoxType = std::clamp(u8Of(0x3002, 0), 0, 2);
+    g->v4Method = u8Of(0x3001, 1) == 0 ? 0 : 1;
+    // TV§5.6, §5.7: a missing key has the fresh value (TV§2.1).
+    g->v4AutoSize = u8Of(0x1201, 0) != 0;
+    // Signed: the minimum takes 0 and negative numbers (TV§14.1 A).
+    g->v4AutoMin = int(std::clamp<qint64>(qint32(u32Of(kvValue(props, 0x1202)).value_or(100)), -1000000, 1000000));
+    g->v4AutoMax = int(std::clamp<qint64>(qint32(u32Of(kvValue(props, 0x1203)).value_or(600)), -1000000, 1000000));
+    g->v4TabMode = std::clamp(u8Of(0x1301, 3), 1, 3);
+    g->v4TabStop = f32Of(kvValue(props, 0x1302), 0, 240);
+    // TV§5.8, TV§2.1 [V 14.1]: 0x2001 is the writing direction — 1 left to right, 2 right to
+    // left, 3 top to bottom (LAYOUT VERTICAL) — and 0x2002 the line progression: 3 top to
+    // bottom (horizontal), 2 columns right to left (fresh for a vertical text), 1 left to right.
+    {
+        const int along = u8Of(0x2001, 1), across = u8Of(0x2002, 3);
+        g->v4Columns = along == 3;
+        g->v4Rtl = along == 2;
+        g->v4ColumnsRtl = across != 1;
+    }
+    // TV§2.1, §7.2 [V 14.1 A]: the text's own extrusion, keys 0x3101–0x3107 (the bevel type
+    // TYPEn as n − 1, the index of the Extrude builder).
+    g->v4Extrusion.reset();
+    if (u8Of(0x3101, 0) != 0) {
+        ExtrusionParams ep;
+        ep.depth = f32Of(kvValue(props, 0x3102), 0, 10);
+        ep.shadingAngle = f32Of(kvValue(props, 0x3103), 0, 30);
+        ep.closeness = f32Of(kvValue(props, 0x3106), 0, 2);
+        ep.bevelType = u8Of(0x3104, 0);
+        ep.bevelSize = f32Of(kvValue(props, 0x3105), 0, 0);
+        ep.backface = u8Of(0x3107, 1) != 0;
+        g->v4Extrusion = ep;
+    }
+    // TV§8 [V 14.1 H]: the font effects, one record of eight floats per face (bold x, bold y,
+    // scale x, shear x, shear y, scale y, offset x, offset y; em), the faces they belong to in
+    // 0x5201 as indices into the text's face list. A neutral record draws nothing special. A
+    // variable-font coordinate list that is not empty is kept and not drawn.
+    g->v4UndrawnEffects = false;
+    g->v4Effects.clear();
+    {
+        const auto items = [&](quint32 key) -> const codec::Element * {
+            const codec::Element *e = kvValue(props, key);
+            return e ? e->path({0x2003, 0x2005}) : nullptr;
+        };
+        const auto blobs = [&](quint32 key) {
+            QByteArray all;
+            if (const codec::Element *l = items(key))
+                for (const codec::Element &k : l->children)
+                    all += k.hasBlob ? k.blob : k.payload();
+            return all;
+        };
+        const QByteArray faces = blobs(0x5201), values = blobs(0x5202);
+        for (qsizetype i = 0; (i + 1) * 32 <= values.size(); ++i) {
+            float f[8];
+            std::memcpy(f, values.constData() + i * 32, 32);
+            V4FontEffect fx{f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]};
+            if (fx.neutral())
+                continue;
+            int face = int(i);
+            if ((i + 1) * 2 <= faces.size())
+                face = int(quint8(faces[i * 2])) | int(quint8(faces[i * 2 + 1])) << 8;
+            g->v4Effects.append({faceRefs.value(face, -1), fx});
+        }
+        for (const quint32 key : {0x5101u, 0x5102u, 0x5103u})
+            if (const codec::Element *l = items(key); l && !l->children.empty())
+                g->v4UndrawnEffects = true;
+    }
+    // TV§7.1: Draw as Texture; TV§7.2: the texture coordinate mode.
+    g->v4Offscreen = u8Of(0x3203, 0) != 0;
+    g->v4OffscreenLod = f32Of(kvValue(props, 0x3204), 0, 4);
+    g->v4OffscreenBlur = f32Of(kvValue(props, 0x3205), 0, 0);
+    g->v4TexGen = u8Of(0x3301, 0) == 1 ? 1 : 0;
+    for (int i = 0; i < 3; ++i) {
+        g->v4TexScaling[size_t(i)] = f32Of(kvValue(props, 0x3302), i, 1);
+        g->v4TexTranslation[size_t(i)] = f32Of(kvValue(props, 0x3303), i, 0);
+        g->v4TexRotation[size_t(i)] = f32Of(kvValue(props, 0x3304), i, 0);
+    }
+    // Style and records (TV§2.2). Precedence (TV§2.3): a character draws with its record;
+    // when every record holds the fresh values and the editor style does not (a text written
+    // by commands without a face, TF§2), the style applies to all characters. The terminator
+    // record never draws. Never the top-level 0x3001 (the rendering method).
+    struct Record {
+        double size = 600;
+        std::array<double, 4> color{1, 1, 1, 1};
+        V4LetterSpacing spacing;
+        int face = 0, modifier = 1, underline = 0;
+        LiveGeometry::V4Underline bar;
+        bool fresh() const
+        {
+            return size == 600 && color == std::array<double, 4>{1, 1, 1, 1} && spacing == V4LetterSpacing{} && face == 0 && modifier == 1 && underline == 0;
+        }
+    };
+    const auto read = [&](const codec::Element *t) {
+        Record r;
+        if (auto size = u32Of(kvValue(t, 2)); size && *size > 0)
+            r.size = *size;
+        if (const codec::Element *c = kvValue(t, 0x3001))
+            for (int i = 0; i < 4; ++i)
+                r.color[size_t(i)] = f32Of(c, i, 1);
+        r.spacing.scale = f32Of(kvValue(t, 0x2001), 0, 1);
+        r.spacing.rel = f32Of(kvValue(t, 0x2002), 0, 0);
+        r.spacing.abs = f32Of(kvValue(t, 0x2003), 0, 0);
+        const auto small = [&](quint32 key, int fallback) {
+            const codec::Element *e = kvValue(t, key);
+            return e && e->payloadSize() >= 1 ? int(quint8(e->payload()[0])) | (e->payloadSize() >= 2 ? int(quint8(e->payload()[1])) << 8 : 0) : fallback;
+        };
+        r.face = small(1, 0);
+        r.modifier = small(0x1001, 1);
+        r.underline = small(0x1101, 0);
+        r.bar.on = r.underline != 0;
+        r.bar.thicknessRel = float(f32Of(kvValue(t, 0x044F), 0, 0.08));
+        r.bar.thicknessAbs = float(f32Of(kvValue(t, 0x0450), 0, 0));
+        r.bar.offsetRel = float(f32Of(kvValue(t, 0x0452), 0, 0));
+        r.bar.offsetAbs = float(f32Of(kvValue(t, 0x0453), 0, 0));
+        return r;
+    };
+    const codec::Element *styleEl = kvValue(props, 4);
+    const Record style = read(styleEl ? styleEl->child(0x20F5) : nullptr);
     const codec::Element *recs = kvValue(props, 8);
     recs = recs ? recs->path({0x2003, 0x2005}) : nullptr;
-    QList<std::array<double, 4>> colors;
-    bool firstSize = true;
+    QList<Record> records;
     if (recs)
-        for (const codec::Element &r : recs->children) {
-            if (r.id != 0x20F5)
-                continue;
-            std::array<double, 4> c{1, 1, 1, 1};
-            if (const codec::Element *e = kvValue(&r, 0x3001))
-                for (int i = 0; i < 4; ++i)
-                    c[size_t(i)] = f32Of(e, i, 1);
-            colors.append(c != std::array<double, 4>{1, 1, 1, 1} ? c : styleColor);
-            if (firstSize) {
-                firstSize = false;
-                if (auto size = u32Of(kvValue(&r, 2)); size && *size > 0 && *size != 600)
-                    g->v4FontSize = *size;
-                if (const double rel = f32Of(kvValue(&r, 0x2002), 0, 0); rel != 0)
-                    g->v4LetterRel = rel;
-                if (const double abs = f32Of(kvValue(&r, 0x2003), 0, 0); abs != 0)
-                    g->v4LetterAbs = abs;
-            }
-        }
+        for (const codec::Element &r : recs->children)
+            if (r.id == 0x20F5)
+                records.append(read(&r));
+    const bool styleForAll = records.isEmpty()
+                          || (!style.fresh() && std::all_of(records.cbegin(), records.cend(), [](const Record &r) { return r.fresh(); }));
     const qsizetype count = g->text.toUcs4().size();
-    while (colors.size() < count)
-        colors.append(styleColor);
+    // The record of character i; past the stored ones (a text longer than its records): the
+    // last character's, as new characters take it.
+    const auto of = [&](qsizetype i) -> const Record & {
+        if (styleForAll)
+            return style;
+        const qsizetype drawn = std::max<qsizetype>(1, records.size() - 1); // without the terminator
+        return records[std::min(i, drawn - 1)];
+    };
+    // The text's size and face are the first character's; the others' where they differ (TV§6).
+    g->v4FontSize = of(0).size;
+    g->v4Letter = of(0).spacing;
+    g->fontRef = faceRefs.value(of(0).face, faceRefs.value(0, -1));
+    g->v4CharLetter.clear();
+    g->v4CharSize.clear();
+    g->v4CharFace.clear();
+    g->v4CharModifier.clear();
+    g->v4CharUnderline.clear();
+    g->v4UnderlinePosition = u8Of(0x5002, 5);
+    QList<std::array<double, 4>> colors;
+    bool uniform = true, oneSize = true, oneFace = true, plain = true, bare = true;
+    for (qsizetype i = 0; i < count; ++i) {
+        const Record &r = of(i);
+        colors.append(r.color);
+        uniform = uniform && r.spacing == g->v4Letter;
+        oneSize = oneSize && r.size == g->v4FontSize;
+        oneFace = oneFace && r.face == of(0).face;
+        plain = plain && r.modifier != 2 && r.modifier != 3;
+        bare = bare && !r.bar.on;
+    }
+    for (qsizetype i = 0; i < count; ++i) {
+        const Record &r = of(i);
+        if (!uniform)
+            g->v4CharLetter.append(r.spacing);
+        if (!oneSize)
+            g->v4CharSize.append(r.size);
+        if (!oneFace)
+            g->v4CharFace.append(faceRefs.value(r.face, -1));
+        if (!plain)
+            g->v4CharModifier.append(quint8(r.modifier));
+        if (!bare)
+            g->v4CharUnderline.append(r.bar);
+    }
     g->charFx.clear();
     g->storedCharFx = false;
+    // TV§6, §7.3: the characters' colours, straight RGBA; they are the text's own and stay
+    // apart from the effect state the TFx plugins write (charFx).
+    g->v4CharColor.clear();
+    if (std::any_of(colors.cbegin(), colors.cend(), [](const std::array<double, 4> &c) { return c != std::array<double, 4>{1, 1, 1, 1}; }))
+        for (const auto &c : std::as_const(colors))
+            g->v4CharColor.append({float(std::clamp(c[0], 0.0, 1.0)), float(std::clamp(c[1], 0.0, 1.0)), float(std::clamp(c[2], 0.0, 1.0)),
+                                   float(std::clamp(c[3], 0.0, 1.0))});
+}
+
+// A classic text that draws no glyph triangles: its type is Texture and no Geometry shadow
+// needs them (TE§3.2); extrusion applies to geometry only.
+bool textureOnly(const LiveGeometry &g)
+{
+    return g.source == LiveGeometry::ClassicText && g.style.type == ClassicTextStyle::Texture && !g.extrusion
+        && !(g.style.shadow && g.style.shadowType != ClassicTextStyle::Texture);
+}
+
+// The cell of fixed-pitch text (TE§6) in scene units at size 1.
+// PROVISIONAL: the engine's rule is not known (TE-Q5). The spec has four measured cells; this
+// rule gives two of them exactly (29.0375 and 29.9, the two fonts whose files could be read
+// here) — the mean of the widest advance of printable ASCII (0x21 … 0x7E) and the narrowest
+// advance of the characters before the lowercase letters (0x21 … 0x60), rounded up to a whole
+// internal unit of the base font (1 / `unitsPerScene` scene units).
+double fixedPitchCell(const Font &font, double emUnits, double unitsPerScene)
+{
+    const double s = emUnits / font.unitsPerEm() * unitsPerScene; // internal units per font unit
+    double widest = 0, narrowest = 0;
     bool any = false;
-    QList<CharFx> fx;
-    for (qsizetype i = 0; i < count; ++i) {
-        const auto &c = colors[i];
-        CharFx f;
-        if (c != std::array<double, 4>{1, 1, 1, 1}) {
-            auto byte = [](double x) { return quint32(std::lround(std::clamp(x, 0.0, 1.0) * 255)); };
-            f.used = CharFx::UseColorFg | CharFx::UseAlphaFg;
-            f.color[0] = byte(c[0]) << 24 | byte(c[1]) << 16 | byte(c[2]) << 8 | 0xff;
-            f.alpha[0] = std::clamp(c[3], 0.0, 1.0) * 100;
+    for (char32_t c = 0x21; c <= 0x7E; ++c) {
+        const quint32 index = font.glyphIndex(c);
+        if (!index)
+            continue;
+        const double advance = font.glyph(index).advance * s;
+        widest = std::max(widest, advance);
+        if (c < 0x61) {
+            narrowest = any ? std::min(narrowest, advance) : advance;
             any = true;
         }
-        fx.append(f);
     }
-    if (any) {
-        g->charFx = fx;
-        g->storedCharFx = true;
-    }
+    if (!(widest > 0))
+        return emUnits * 0.567;
+    return std::ceil((widest + (any ? narrowest : widest)) / 2 - 1e-6) / unitsPerScene;
 }
 
 TextLayoutOptions textOptions(const LiveGeometry &g, const QList<codec::AssetId> &refs, AssetLibrary *assets)
@@ -251,20 +413,145 @@ TextLayoutOptions textOptions(const LiveGeometry &g, const QList<codec::AssetId>
         o.wrap = g.v4Wrap;
         o.frameWidth = g.v4BoxWidth;
         o.frameHeight = g.v4BoxHeight;
+        o.v4TabMode = g.v4TabMode;
+        o.v4TabStop = g.v4TabStop;
+        o.v4Columns = g.v4Columns;
+        o.v4ColumnsRtl = g.v4ColumnsRtl;
+        o.v4Rtl = g.v4Rtl && !g.v4Columns;
     } else {
         // em = upem · k / 80 (RX§1.4.1); without a base font the R1 value (RX§1.2).
-        if (fa && o.font && fa->k > 0)
+        if (fa && o.font && fa->k > 0) {
             o.emUnits = o.font->unitsPerEm() * fa->k / fa->unitsPerScene;
+            o.advanceStep = 1.0 / fa->unitsPerScene; // AD§5.3: internal units per scene unit
+            // The FONT's own line box (AD§5.4.1 `0483`).
+            if (const auto box = fa->texture ? fa->texture->storedBox() : std::nullopt; box && (*box)[3] > (*box)[1]) {
+                o.lineBox = true;
+                o.lineBottom = (*box)[1];
+                o.lineTop = (*box)[3];
+                o.fontBox = true;
+                o.fontBoxLeft = (*box)[0];
+                o.fontBoxRight = (*box)[2];
+            }
+        }
         o.horizontal = g.horizontal;
         o.vertical = g.vertical;
+        if (g.source == LiveGeometry::ClassicText) {
+            const ClassicTextStyle &st = g.style;
+            o.direction = st.direction;
+            o.bboxOld = st.bboxOld;
+            if (g.horizontal == 7)
+                o.justifyChar = st.justifyChar;
+            if (st.fixedPitch && o.font)
+                o.fixedCell = fixedPitchCell(*o.font, o.emUnits, fa && fa->k > 0 ? fa->unitsPerScene : 80);
+            if (fa && fa->texture) {
+                // An Outline variant (TE§5.4) and the FONT's stored glyph triangles (TE§3.2). Path and
+                // Razor draw as Geometry at the finest detail.
+                o.outline = fa->texture->outlineWidth();
+                if (!g.extrusion) {
+                    o.glyphs = fa->texture;
+                    o.detail = st.type == ClassicTextStyle::Geometry ? st.detail : 1;
+                }
+                if (o.outline > 0 && !o.lineBox && o.font) {
+                    // A FONT without a box of its own (OBC's import): the font file's line box
+                    // grown by the ring [U].
+                    o.lineBox = true;
+                    o.lineBottom = o.font->descender() * o.emUnits / o.font->unitsPerEm() - o.outline;
+                    o.lineTop = o.font->asciiYMax() * o.emUnits / o.font->unitsPerEm() + o.outline;
+                }
+            }
+        }
     }
     o.tracking = g.tracking;
     o.lineSpacing = g.lineSpacing;
     o.wordSpacing = g.wordSpacing;
+    // TE§7.2: a character's size and the kerning after it belong to the layout.
+    if (std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) { return f.size != 1 || f.kerning != 0; })) {
+        o.charSize.reserve(g.charFx.size());
+        o.charKerning.reserve(g.charFx.size());
+        for (const CharFx &f : g.charFx) {
+            o.charSize.append(f.size);
+            o.charKerning.append(f.kerning);
+        }
+    }
     if (g.source == LiveGeometry::V4Text) {
         o.lineScale = g.v4LineScale; // RTS§5.5: SCALE · font pitch + EXTEND_REL · em + EXTEND_ABS
-        o.lineSpacing = g.v4LineRel * o.emUnits + g.v4LineAbs;
-        o.tracking = g.v4LetterRel * o.emUnits + g.v4LetterAbs; // as K (RTS§5.5) [I]
+        o.v4BoxType = g.v4BoxType;
+        o.v4UnderlinePosition = g.v4UnderlinePosition;
+        // The faces of the characters (TV§6): each record's own FONT_FACE; one that cannot be
+        // loaded draws with the text's font.
+        QList<std::shared_ptr<Font>> charFonts;
+        if (assets && !g.v4CharFace.isEmpty()) {
+            QHash<int, std::shared_ptr<Font>> byRef;
+            for (const int ref : g.v4CharFace) {
+                if (!byRef.contains(ref)) {
+                    const auto face = ref >= 0 && ref < refs.size() ? assets->font(refs[ref]) : std::nullopt;
+                    byRef.insert(ref, face ? face->font : nullptr);
+                }
+                charFonts.append(byRef.value(ref));
+            }
+        }
+        // TV§8: the font effects by the font of their face; the text's own face is the layout's
+        // font (also where that is a stand-in).
+        for (const LiveGeometry::V4Effect &e : g.v4Effects) {
+            V4FaceEffect fe;
+            fe.fx = e.fx;
+            if (e.ref != g.fontRef) {
+                const auto face = assets && e.ref >= 0 && e.ref < refs.size() ? assets->font(refs[e.ref]) : std::nullopt;
+                if (!face || !face->font || face->font == o.font)
+                    continue;
+                fe.font = face->font;
+            }
+            o.v4Effects.append(fe);
+        }
+        const qsizetype characters = g.text.toUcs4().size();
+        const bool formatted = !charFonts.isEmpty() || !g.v4CharSize.isEmpty() || !g.v4CharModifier.isEmpty() || !g.v4CharUnderline.isEmpty();
+        // The terms that depend on the font size (× 10). `fitted`: the automatic font size is
+        // every character's size (the stored sizes play no part while it is active, TV§5.6).
+        const auto sized = [&o, &g, charFonts, characters, formatted](double size, bool fitted) {
+            TextLayoutOptions at = o;
+            at.emUnits = size > 0 ? size / 10 : 60;
+            at.lineSpacing = g.v4LineRel * at.emUnits + g.v4LineAbs;
+            // TV§5.4: advance' = SCALE · advance + EXTEND_REL · em + EXTEND_ABS, per character from
+            // its record; em is the character's own size.
+            at.advanceScale = g.v4Letter.scale;
+            at.tracking = g.v4Letter.rel * at.emUnits + g.v4Letter.abs;
+            at.charAdvanceScale.clear();
+            at.charSpacing.clear();
+            at.v4Chars.clear();
+            const auto ratio = [&](qsizetype i) { return fitted || i >= g.v4CharSize.size() || !(g.v4FontSize > 0) ? 1.0 : g.v4CharSize[i] / g.v4FontSize; };
+            if (!g.v4CharLetter.isEmpty() || (!g.v4CharSize.isEmpty() && !fitted && g.v4Letter.rel != 0)) {
+                for (qsizetype i = 0; i < characters; ++i) {
+                    const V4LetterSpacing &sp = i < g.v4CharLetter.size() ? g.v4CharLetter[i] : g.v4Letter;
+                    at.charAdvanceScale.append(sp.scale);
+                    at.charSpacing.append(sp.rel * at.emUnits * ratio(i) + sp.abs);
+                }
+            }
+            if (formatted) {
+                at.v4Chars.reserve(characters);
+                for (qsizetype i = 0; i < characters; ++i) {
+                    V4CharStyle c;
+                    c.font = charFonts.value(i);
+                    c.size = ratio(i);
+                    const int modifier = i < g.v4CharModifier.size() ? g.v4CharModifier[i] : 1;
+                    c.modifier = modifier == 2 ? 1 : modifier == 3 ? 2 : 0;
+                    if (i < g.v4CharUnderline.size() && g.v4CharUnderline[i].on) {
+                        const LiveGeometry::V4Underline &u = g.v4CharUnderline[i];
+                        const double em = at.emUnits * c.size;
+                        c.underline = true;
+                        c.underlineThickness = u.thicknessRel * em + u.thicknessAbs;
+                        c.underlineOffset = u.offsetRel * em + u.offsetAbs;
+                        if (i < g.v4CharColor.size()) // one bar has one colour
+                            c.underlineGroup = quint32(qHashBits(g.v4CharColor[i].data(), sizeof(float) * 4));
+                    }
+                    at.v4Chars.append(c);
+                }
+            }
+            return at;
+        };
+        // TV§5.6: the largest size within MIN … MAX that fits the text box.
+        if (g.v4AutoSize)
+            return sized(v4AutoFontSize(g.v4AutoMin, g.v4AutoMax, [&sized](int size) { return sized(size, true); }), true);
+        return sized(g.v4FontSize, false);
     } else if (g.tboxActive) {
         o.frameWidth = g.tboxWidth;
         o.frameHeight = g.tboxHeight;
@@ -325,6 +612,7 @@ QList<CharFx> storedCharRecords(const codec::Element *geo)
             vec3(&x, 0x0562, c.rotation);
             vec3(&x, 0x055A, c.anchorOffset);
             c.size = f32At(x.child(0x055E), 0, 1);
+            c.kerning = f32At(x.child(0x055F), 0, 0);
             c.anchor = u32Of(x.child(0x0567)).value_or(0);
             c.used = u32Of(x.child(0x0565)).value_or(0);
             if (const codec::Element *layers = x.child(0x055C)) {
@@ -336,6 +624,12 @@ QList<CharFx> storedCharRecords(const codec::Element *geo)
                         c.alpha[size_t(layer)] = f32At(&l, 0, 0);
                     else if (layer >= 0 && layer < 2 && l.id == 0x055B)
                         c.color[size_t(layer)] = u32Of(&l).value_or(0);
+                    else if (layer == 0 && l.id == 0x0574) {
+                        // The character's colour (TE§1.2), drawn with bit 0x200 of its 0565.
+                        if (const codec::Element *leaf = l.path({0x0001, 0x0410}))
+                            for (int i = 0; i < 4; ++i)
+                                c.textColor[size_t(i)] = float(f32At(leaf, i, 1));
+                    }
                 }
             }
             out.append(c);
@@ -839,6 +1133,91 @@ void LiveScene::setGeometryFromStored(LiveNode &n, const SceneContainer &c)
             g.tboxAny = flag(0x057B, false);
             g.tboxWidth = number(body->child(0x0504), 500);
             g.tboxHeight = number(body->child(0x0502), 500);
+            // Text type, shadow, filtering (TE§1): text-wide values, from the record at the cursor.
+            ClassicTextStyle st;
+            st.anisotropy = number(body->child(0x0579), 4);
+            st.shadowAnisotropy = number(body->child(0x057A), 4);
+            st.sharpen = number(body->child(0x056C), 0);
+            st.shadowSharpen = number(body->child(0x056D), 0);
+            // Underline, fixed pitch, direction, justification character, box method, detail (TE§6, §8, §3.1).
+            st.underlinePosition = number(body->child(0x056F), 0);
+            st.underlineSize = number(body->child(0x0570), 1);
+            st.underlineSpaces = u32Of(body->child(0x1835)).value_or(2) == 1;
+            st.bboxOld = u32Of(body->child(0x057C)).value_or(1) == 0;
+            if (const codec::Element *e = body->child(0x0554); e && e->payloadSize() >= 1)
+                st.direction = quint8(e->payload()[0]) <= 3 ? quint8(e->payload()[0]) : 0;
+            if (const codec::Element *e = body->child(0x0553); e && e->payloadSize() >= 1)
+                st.justifyChar = quint8(e->payload()[0]);
+            if (const quint32 level = u32Of(sg.el ? sg.el->child(0x051D) : nullptr).value_or(999); level < 6)
+                st.detail = int(level) + 1;
+            if (rec) {
+                const quint32 flags = u32Of(rec->child(0x0565)).value_or(0);
+                st.shadow = flags & 0x40;
+                st.underline = flags & 0x800;
+                st.fixedPitch = flags & 0x4000;
+                st.shadowColorEnabled = flags & 0x400;
+                st.colorEnabled = flags & 0x200;
+                if (const codec::Element *v = rec->child(0x0564); v && v->payloadSize() >= 12) {
+                    const QByteArray p = v->payload();
+                    float f[3];
+                    std::memcpy(f, p.constData(), 12);
+                    st.shadowDirection = f[0];
+                    st.shadowDistance = f[1];
+                    st.shadowZ = f[2];
+                }
+                if (const codec::Element *entries = rec->child(0x055C)) {
+                    st.type = int(u32Of(entries->child(0x1844, 0)).value_or(0));
+                    st.shadowType = int(u32Of(entries->child(0x1844, 1)).value_or(1));
+                    if (const codec::Element *lit = entries->child(0x1843, 1); lit && lit->payloadSize() >= 1)
+                        st.shadowLit = lit->payload()[0] != 0;
+                    const codec::Element *col = entries->child(0x0574, 1);
+                    if (const codec::Element *leaf = col ? col->path({0x0001, 0x0410}) : nullptr; leaf && leaf->payloadSize() >= 16) {
+                        float c[4];
+                        std::memcpy(c, leaf->payload().constData(), 16);
+                        st.shadowColor = {c[0], c[1], c[2], c[3]};
+                    }
+                    // The text's own colour and lighting (TE§4.1): entry 0.
+                    if (const codec::Element *lit = entries->child(0x1843, 0); lit && lit->payloadSize() >= 1)
+                        st.lit = lit->payload()[0] != 0;
+                    col = entries->child(0x0574, 0);
+                    if (const codec::Element *leaf = col ? col->path({0x0001, 0x0410}) : nullptr; leaf && leaf->payloadSize() >= 16) {
+                        float c[4];
+                        std::memcpy(c, leaf->payload().constData(), 16);
+                        st.color = {c[0], c[1], c[2], c[3]};
+                    }
+                }
+            }
+            // The text's own material 0761 (TE§4.1): what a lit text without a container material is shaded with.
+            if (const codec::Element *own = body->path({0x0761, 0x0001, 0x0600})) {
+                const auto colour = [&](quint16 id, std::array<double, 4> &out) {
+                    if (const codec::Element *leaf = own->path({id, 0x0001, 0x0410}); leaf && leaf->payloadSize() >= 16) {
+                        float c[4];
+                        std::memcpy(c, leaf->payload().constData(), 16);
+                        out = {c[0], c[1], c[2], c[3]};
+                    }
+                };
+                colour(0x0602, st.ownAmbient);
+                colour(0x0604, st.ownDiffuse);
+                colour(0x0608, st.ownSpecular);
+                colour(0x0605, st.ownEmission);
+                st.ownShininess = number(own->child(0x0607), 25.6);
+            }
+            // The shadow's own font: 0760 slot 1 (TE§2.1).
+            if (const codec::Element *slotList = body->child(0x0760))
+                for (const codec::Element &x : slotList->children) {
+                    const QByteArray p = x.payload();
+                    if (x.id != 0x0001 || p.size() < 8)
+                        continue;
+                    quint32 slot = 0, link = 0;
+                    std::memcpy(&slot, p.constData(), 4);
+                    std::memcpy(&link, p.constData() + 4, 4);
+                    slot = qFromLittleEndian(slot);
+                    link = qFromLittleEndian(link);
+                    if (slot != 0 && qsizetype(link) < referencesOf(n).size())
+                        if (const auto it = m_assets ? m_assets->item(referencesOf(n)[qsizetype(link)]) : std::nullopt; !m_assets || (it && it->type == 51))
+                            st.shadowFontRef = int(link);
+                }
+            g.style = st;
         }
         g.charFx = storedCharRecords(sg.el);
         g.storedCharFx = std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) { return !f.neutral(); });
@@ -849,8 +1228,27 @@ void LiveScene::setGeometryFromStored(LiveNode &n, const SceneContainer &c)
         g.source = LiveGeometry::V4Text;
         g.text = codec::fieldText(sg.text);
         v4TextFont(sg.el, &g);
-        if (const QList<codec::AssetId> &refs = referencesOf(n); g.fontRef >= 0 && g.fontRef < refs.size())
-            g.fontId = refs[g.fontRef];
+        if (const QList<codec::AssetId> &refs = referencesOf(n); g.fontRef >= 0 && g.fontRef < refs.size()) {
+            // TV§2.4: an index whose target is not a FONT_FACE (a scene saved without its faces)
+            // means "face unknown": the stand-in font, one warning per scene; the target is not
+            // loaded as a font and the stored index stays.
+            if (const auto it = m_assets ? m_assets->item(refs[g.fontRef]) : std::nullopt; it && it->type != 321) {
+                g.fontRef = -1;
+                warn(QStringLiteral("a text's font face index names an asset that is not a FONT_FACE: drawn with the stand-in font (TV§2.4)"));
+            } else {
+                g.fontId = refs[g.fontRef];
+                // TV§4.4: a face that cannot be loaded draws with a system font of the stored
+                // family and style, else the default sans-serif; one warning.
+                if (!m_assets)
+                    return;
+                if (!it)
+                    warn(QStringLiteral("a text's font face %1 is not in the asset database: drawn with the default stand-in font (TV§4.4)")
+                             .arg(g.fontId.toEngineString(true)));
+                else if (const auto fa = m_assets->font(g.fontId); !fa || !fa->font)
+                    warn(QStringLiteral("the font file of the font face %1 cannot be read: texts drawn with a system font of that name, else the default (TV§4.4)")
+                             .arg((fa ? fa->family + u' ' + fa->style : QString::fromUtf8(it->name)).trimmed()));
+            }
+        }
         return;
     case codec::SceneGeometry::ImageQuad:
         g.source = LiveGeometry::ImageQuad;
@@ -973,6 +1371,7 @@ void LiveScene::dropAssetNodes(LiveNode &n)
         m_skinPoses.remove(k);
         m_models.remove(k);
         m_texts.remove(k);
+        m_textDraws.remove(k);
         m_textBoxes.remove(k);
         k->functions.clear();
         k->shader.reset();
@@ -1040,6 +1439,12 @@ void LiveScene::readNode(LiveNode &node)
     // EXTRUSION (PB4A§1): V3, and V4 as the OBC extension (PB4A§1.4).
     if (engine() == RenderEngine::V3 || m_options.v4Extrusion)
         n->geometry.extrusion = extrusionOf(c.el);
+    // A V4 text's own extrusion (TV§7.2): the Geometry method only, the Sharp method is flat (TV§7.1).
+    n->geometry.v4OwnExtrusion = false;
+    if (n->geometry.source == LiveGeometry::V4Text && n->geometry.v4Extrusion && n->geometry.v4Method == 0) {
+        n->geometry.extrusion = n->geometry.v4Extrusion;
+        n->geometry.v4OwnExtrusion = true;
+    }
     for (const codec::ScenePlugin &f : c.functions) {
         const QString name = codec::fieldText(f.name);
         if (auto p = instantiate(f, OBC_KIND_CONTAINER_FUNCTION, n, true)) {
@@ -1062,12 +1467,26 @@ void LiveScene::readNode(LiveNode &node)
     if (c.shader) {
         const QString name = codec::fieldText(c.shader->name);
         n->shader = instantiate(*c.shader, OBC_KIND_SHADER, n, false);
+        // SHADER*ACTIVE is the container field 0336 (PSH§2.6 [V]); a file without it: on.
+        n->shaderOn = !c.shaderActive.present() || c.shaderActive.value != 0;
         if (!n->shader && engine() == RenderEngine::V3)
             approximate(QStringLiteral("shader plugin %1 not implemented").arg(name));
     }
 }
 
 namespace {
+
+// Whether two per-character states give the same layout: the sizes and kernings (TE§7.2).
+bool sameCharLayout(const QList<CharFx> &a, const QList<CharFx> &b)
+{
+    for (qsizetype i = 0; i < std::max(a.size(), b.size()); ++i) {
+        static const CharFx none;
+        const CharFx &x = i < a.size() ? a[i] : none, &y = i < b.size() ? b[i] : none;
+        if (x.size != y.size || x.kerning != y.kerning)
+            return false;
+    }
+    return true;
+}
 
 // Whether two geometry states give the same mesh / text (the caches stay).
 bool sameGeometryInputs(const LiveGeometry &a, const LiveGeometry &b)
@@ -1081,8 +1500,15 @@ bool sameGeometryInputs(const LiveGeometry &a, const LiveGeometry &b)
         || a.tboxActive != b.tboxActive || a.tboxAny != b.tboxAny || a.tboxScaling != b.tboxScaling
         || a.tboxWidth != b.tboxWidth || a.tboxHeight != b.tboxHeight
         || a.v4LineScale != b.v4LineScale || a.v4LineRel != b.v4LineRel || a.v4LineAbs != b.v4LineAbs
-        || a.v4LetterRel != b.v4LetterRel || a.v4LetterAbs != b.v4LetterAbs
-        || a.customElement != b.customElement || a.extrusion != b.extrusion
+        || !(a.v4Letter == b.v4Letter) || a.v4CharLetter != b.v4CharLetter || a.v4BoxType != b.v4BoxType
+        || a.v4CharSize != b.v4CharSize || a.v4CharFace != b.v4CharFace || a.v4CharModifier != b.v4CharModifier
+        || a.v4CharUnderline != b.v4CharUnderline || a.v4UnderlinePosition != b.v4UnderlinePosition
+        || a.v4Effects != b.v4Effects || a.v4Offscreen != b.v4Offscreen || a.v4OffscreenLod != b.v4OffscreenLod
+        || a.v4OffscreenBlur != b.v4OffscreenBlur || a.v4TexGen != b.v4TexGen || a.v4TexScaling != b.v4TexScaling
+        || a.v4TexTranslation != b.v4TexTranslation || a.v4TexRotation != b.v4TexRotation
+        || a.v4AutoSize != b.v4AutoSize || a.v4AutoMin != b.v4AutoMin || a.v4AutoMax != b.v4AutoMax || a.v4TabMode != b.v4TabMode
+        || a.v4TabStop != b.v4TabStop || a.v4Columns != b.v4Columns || a.v4ColumnsRtl != b.v4ColumnsRtl || a.v4Rtl != b.v4Rtl
+        || a.customElement != b.customElement || a.extrusion != b.extrusion || a.v4OwnExtrusion != b.v4OwnExtrusion || !(a.style == b.style)
         || bool(a.instance) != bool(b.instance) || !(a.params == b.params))
         return false;
     return !a.instance || a.instance->sameValues(*b.instance);
@@ -1169,6 +1595,10 @@ void LiveScene::refresh(LiveNode &n)
             n.geometry.charFxRevision = old.charFxRevision;
         } else {
             n.geometry.charFxRevision = old.charFxRevision + 1;
+            if (!sameCharLayout(old.charFx, n.geometry.charFx)) { // a size or a kerning: a new layout
+                m_texts.remove(&n);
+                m_textBoxes.remove(&n);
+            }
         }
     } else {
         n.geometry.generation = old.generation + 1;
@@ -1972,8 +2402,11 @@ void LiveScene::geometryChanged(const LiveNode &n)
         m_changedGeometry.append(&n);
     m_textBoxes.remove(&n);
     m_texts.remove(&n);
+    m_textDraws.remove(&n);
     m_extruded.remove(&n);
     m_textMeshes.remove(&n);
+    m_sharpTexts.remove(&n);
+    m_offscreenTexts.remove(&n);
 }
 
 void LiveScene::skinChanged(const LiveNode &n)
@@ -1989,14 +2422,29 @@ void LiveScene::skinChanged(const LiveNode &n)
     m_skinPoses.remove(&n); // the mesh before skinning (m_meshes) stays
 }
 
-std::shared_ptr<const TextGeometry> LiveScene::textGeometry(const LiveNode &n) const
+std::shared_ptr<const TextGeometry> LiveScene::textLayout(const LiveNode &n) const
 {
     if (auto it = m_texts.constFind(&n); it != m_texts.cend())
         return it.value();
     std::shared_ptr<const TextGeometry> t;
-    if (n.geometry.isText())
-        t = sharedText(textOptions(n.geometry, referencesOf(n), m_assets));
+    if (n.geometry.isText()) {
+        TextLayoutOptions o = textOptions(n.geometry, referencesOf(n), m_assets);
+        o.tessellate = !textureOnly(n.geometry);
+        t = sharedText(o);
+    }
     m_texts.insert(&n, t);
+    return t;
+}
+
+std::shared_ptr<const TextGeometry> LiveScene::textGeometry(const LiveNode &n) const
+{
+    std::shared_ptr<const TextGeometry> t = textLayout(n);
+    if (t && !t->tessellated) {
+        // Someone needs the triangles of a text that draws none (export, a plugin, a fallback).
+        t = sharedText(textOptions(n.geometry, referencesOf(n), m_assets));
+        m_texts.insert(&n, t);
+        m_textDraws.remove(&n);
+    }
     return t;
 }
 
@@ -2004,9 +2452,15 @@ bool LiveScene::textStandIn(const LiveNode &n) const
 {
     if (!n.geometry.isText())
         return false;
-    if (auto t = textGeometry(n))
+    if (auto t = textLayout(n))
         return t->approximate;
     return !textOptions(n.geometry, referencesOf(n), m_assets).font;
+}
+
+QString LiveScene::textNote(const LiveNode &n) const
+{
+    const auto t = textLayout(n);
+    return t ? t->mesh.note : QString();
 }
 
 bool LiveScene::imageHasAlpha(const QImage &img) const
@@ -2152,7 +2606,9 @@ std::shared_ptr<const Mesh> LiveScene::extruded(const LiveNode &n, const std::sh
             d.mesh = std::make_shared<const Mesh>(std::move(*m));
         else
             d.mesh = base;
-        if (engine() == RenderEngine::V4)
+        if (g.v4OwnExtrusion)
+            const_cast<LiveScene *>(this)->approximate(QStringLiteral("extruded V4 text drawn with the Extrude builder: the original's picture is not measured (TV§14.1 H)"));
+        else if (engine() == RenderEngine::V4)
             const_cast<LiveScene *>(this)->approximate(QStringLiteral("EXTRUSION in a V4 scene: OBC extension active (PB4A§1.4)"));
         it = m_extruded.insert(&n, std::move(d));
     }
@@ -2163,17 +2619,51 @@ std::shared_ptr<const Mesh> LiveScene::extruded(const LiveNode &n, const std::sh
 
 QList<TextChar> LiveScene::textChars(const LiveNode &n) const
 {
-    if (auto t = textGeometry(n))
+    if (auto t = textLayout(n))
         return t->chars;
     return {};
 }
 
 namespace {
 
-// Per-character effects on a text mesh (PB4A§2.2, §2.6) [I]: about the anchor point
-// (origin − anchor offset), size × scale, rotation X then Y then Z (degrees), then the
-// offset (or the absolute origin, UseAbsolute); FG alpha / colour multiply the vertex colour.
-Mesh applyCharEffects(const Mesh &in, const QList<int> &vertexChar, const QList<TextChar> &chars, const QList<CharFx> &fx, bool *tinted)
+// The transform of a character's record about its pen origin (TE§7.3; PB4A§2.2, §2.6):
+//   M = T(origin + position) · T(pivot) · R · S · T(−pivot),  pivot = −(the stored centre 055A),
+// i.e. scaled and turned about the point `centre` away from the pen origin, then moved (or put
+// at the absolute origin, UseAbsolute). The size 055E is not here: it belongs to the layout
+// (TE§7.2). False: the record moves nothing.
+// Measured 2026-12-14 (TE§13.1, vectors `measured_2026_12_14.char_transform`): R = Rx · Ry · Rz
+// with Rz applied first, one pivot for rotation and scaling, the scaling before the rotation —
+// p′ = pen + position + v + Rx·Ry·Rz·S·(p − v). The pivot of a stored record is the negated
+// `055A`; it stays where it is while the text is edited [U] (the engine's value changes sign
+// at every rebuild).
+bool charMatrix(const CharFx &f, const TextChar &c, Mat4d *m, Mat4d *normal = nullptr)
+{
+    // UseEffect (ABI 1.4): a vertex effect's record (TFxColorPerVertex / TFxVertexExplode, PB4D§11–12)
+    // draws its transform and colour without the per-channel bits, which the original leaves clear [V].
+    const bool effect = f.used & CharFx::UseEffect;
+    if (!(f.used & (CharFx::UseTransform | CharFx::UseAbsolute))
+        && !(effect && (f.position != std::array<double, 3>{0, 0, 0} || f.rotation != std::array<double, 3>{0, 0, 0})))
+        return false;
+    const Vec3d origin{c.x, c.y, 0};
+    const Vec3d anchor = origin - Vec3d{f.anchorOffset[0], f.anchorOffset[1], f.anchorOffset[2]};
+    const Vec3d s{f.scale[0], f.scale[1], f.scale[2]};
+    const Mat4d rs = localMatrix({0, 0, 0}, {f.rotation[0], f.rotation[1], f.rotation[2]}, s, {0, 0, 0}, RotationOrder::XYZ);
+    Vec3d target = anchor + Vec3d{f.position[0], f.position[1], f.position[2]};
+    if (f.used & CharFx::UseAbsolute)
+        target = Vec3d{f.position[0], f.position[1], f.position[2]} - (origin - anchor);
+    *m = Mat4d::translation(target) * rs * Mat4d::translation(-anchor);
+    if (normal) {
+        const Vec3d inv{s.x != 0 ? 1 / s.x : 0, s.y != 0 ? 1 / s.y : 0, s.z != 0 ? 1 / s.z : 0};
+        *normal = localMatrix({0, 0, 0}, {f.rotation[0], f.rotation[1], f.rotation[2]}, inv, {0, 0, 0}, RotationOrder::XYZ);
+    }
+    return true;
+}
+
+// Per-character effects on a text mesh (PB4A§2.2, §2.6; TE§7.3): the record's transform
+// (charMatrix); FG alpha / colour multiply the vertex colour.
+// `withTint` off: the transforms only (a drop shadow keeps its own colour, TE§2.3).
+Mesh applyCharEffects(const Mesh &in, const QList<int> &vertexChar, const QList<TextChar> &chars, const QList<CharFx> &fx, bool *tinted,
+                      bool withTint = true)
 {
     Mesh out = in;
     *tinted = false;
@@ -2187,25 +2677,9 @@ Mesh applyCharEffects(const Mesh &in, const QList<int> &vertexChar, const QList<
     for (qsizetype i = 0; i < fx.size() && i < chars.size(); ++i) {
         const CharFx &f = fx[i];
         Prepared &p = prep[i];
-        // UseEffect (ABI 1.4): a vertex effect's record (TFxColorPerVertex / TFxVertexExplode, PB4D§11–12)
-        // draws its transform and colour without the per-channel bits, which the original leaves clear [V].
         const bool effect = f.used & CharFx::UseEffect;
-        if ((f.used & (CharFx::UseTransform | CharFx::UseAbsolute)) || f.size != 1
-            || (effect && (f.position != std::array<double, 3>{0, 0, 0} || f.rotation != std::array<double, 3>{0, 0, 0}))) {
-            const TextChar &c = chars[i];
-            const Vec3d origin{c.x, c.y, 0};
-            const Vec3d anchor = origin - Vec3d{f.anchorOffset[0], f.anchorOffset[1], f.anchorOffset[2]};
-            const Vec3d s{f.scale[0] * f.size, f.scale[1] * f.size, f.scale[2] * f.size};
-            const Mat4d rs = localMatrix({0, 0, 0}, {f.rotation[0], f.rotation[1], f.rotation[2]}, s, {0, 0, 0}, RotationOrder::XYZ);
-            Vec3d target = anchor + Vec3d{f.position[0], f.position[1], f.position[2]};
-            if (f.used & CharFx::UseAbsolute)
-                target = Vec3d{f.position[0], f.position[1], f.position[2]} - (origin - anchor);
-            p.m = Mat4d::translation(target) * rs * Mat4d::translation(-anchor);
-            const Vec3d inv{s.x != 0 ? 1 / s.x : 0, s.y != 0 ? 1 / s.y : 0, s.z != 0 ? 1 / s.z : 0};
-            p.normal = localMatrix({0, 0, 0}, {f.rotation[0], f.rotation[1], f.rotation[2]}, inv, {0, 0, 0}, RotationOrder::XYZ);
-            p.transform = true;
-        }
-        if ((f.used & (CharFx::UseAlphaFg | CharFx::UseColorFg)) || (effect && f.color[0] != 0)) {
+        p.transform = charMatrix(f, chars[i], &p.m, &p.normal);
+        if (withTint && ((f.used & (CharFx::UseAlphaFg | CharFx::UseColorFg)) || (effect && f.color[0] != 0))) {
             if ((f.used & CharFx::UseColorFg) || (effect && f.color[0] != 0)) {
                 const quint32 c = f.color[0];
                 // An effect record's colour carries its alpha byte (TFxColorPerVertex "Color use Alpha").
@@ -2267,7 +2741,10 @@ std::shared_ptr<const Mesh> LiveScene::textMesh(const LiveNode &n) const
     if (g.extrusion)
         mesh = extruded(n, mesh, &t->vertexChar, &groups);
     const bool any = std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) { return !f.neutral(); });
-    if (!any)
+    const bool colored = g.source == LiveGeometry::V4Text && !g.v4CharColor.isEmpty();
+    // TV§7.2: the Cubic texture coordinates of the Geometry method.
+    const bool cubic = g.source == LiveGeometry::V4Text && g.v4Method == 0 && g.v4TexGen == 1;
+    if (!any && !colored && !cubic)
         return mesh;
     auto it = m_textMeshes.find(&n);
     if (it != m_textMeshes.end() && it->base == mesh.get() && it->revision == g.charFxRevision)
@@ -2276,11 +2753,653 @@ std::shared_ptr<const Mesh> LiveScene::textMesh(const LiveNode &n) const
     d.base = mesh.get();
     d.revision = g.charFxRevision;
     bool tinted = false;
-    Mesh m = applyCharEffects(*mesh, *groups, t->chars, g.charFx, &tinted);
+    Mesh m = *mesh;
+    QList<int> cubicGroups;
+    if (cubic) { // from the places of the vertices before a per-character effect moves them
+        cubicGroups = *groups;
+        cubicTextureCoordinates(m, t->box, g.v4TexScaling, g.v4TexTranslation, g.v4TexRotation, &cubicGroups);
+        groups = &cubicGroups;
+    }
+    if (any)
+        m = applyCharEffects(m, *groups, t->chars, g.charFx, &tinted);
+    if (colored) {
+        // TV§7.3: the character's colour multiplies, RGBA by RGBA.
+        for (qsizetype v = 0; v < m.vertices.size() && v < groups->size(); ++v) {
+            const int laid = (*groups)[v];
+            const int ci = laid >= 0 && laid < t->chars.size() ? t->chars[laid].source : -1; // the record's index in the text
+            if (ci < 0 || ci >= g.v4CharColor.size())
+                continue;
+            const std::array<float, 4> &c = g.v4CharColor[ci];
+            MeshVertex &x = m.vertices[v];
+            x.r *= c[0];
+            x.g *= c[1];
+            x.b *= c[2];
+            x.a *= c[3];
+            if (x.a < 1)
+                m.vertexAlpha = true;
+        }
+        tinted = true;
+        m.cachedKey = 0;
+    }
     m.vertexTint = tinted;
     m.note = mesh->note;
     d.mesh = std::make_shared<const Mesh>(std::move(m));
     return m_textMeshes.insert(&n, std::move(d))->mesh;
+}
+
+const LiveScene::OffscreenText *LiveScene::offscreenText(const LiveNode &n) const
+{
+    const LiveGeometry &g = n.geometry;
+    if (g.source != LiveGeometry::V4Text || g.v4Method != 1 || !g.v4Offscreen || g.extrusion)
+        return nullptr;
+    if (std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) { return !f.neutral(); }))
+        return nullptr;
+    const auto t = textLayout(n);
+    if (!t || (t->glyphs.isEmpty() && t->bars.isEmpty()))
+        return nullptr;
+    auto it = m_offscreenTexts.find(&n);
+    if (it == m_offscreenTexts.end() || it->base != t || it->lod != g.v4OffscreenLod || it->blur != g.v4OffscreenBlur || it->colours != g.v4CharColor) {
+        CachedOffscreen c;
+        c.base = t;
+        c.lod = g.v4OffscreenLod;
+        c.blur = g.v4OffscreenBlur;
+        c.colours = g.v4CharColor;
+        const OffscreenTextPicture picture = drawOffscreenText(*t, g.v4OffscreenLod, g.v4OffscreenBlur, g.v4CharColor);
+        if (!picture.image.isNull()) {
+            Mesh m = offscreenTextQuad(picture);
+            if (!picture.coloured && !g.v4CharColor.isEmpty()) {
+                // One colour for every character (TV§7.3): the rectangle's, as the glyphs' is.
+                std::array<float, 4> colour{1, 1, 1, 1};
+                for (const TextGlyph &glyph : t->glyphs) {
+                    const int source = glyph.ch >= 0 && glyph.ch < t->chars.size() ? t->chars[glyph.ch].source : -1;
+                    if (source >= 0 && source < g.v4CharColor.size()) {
+                        colour = g.v4CharColor[source];
+                        break;
+                    }
+                }
+                for (MeshVertex &v : m.vertices) {
+                    v.r = colour[0];
+                    v.g = colour[1];
+                    v.b = colour[2];
+                    v.a = colour[3];
+                }
+                m.vertexTint = true;
+                m.vertexAlpha = colour[3] < 1;
+            }
+            m.note = t->mesh.note;
+            c.text.mesh = std::make_shared<const Mesh>(std::move(m));
+            c.text.image = picture.image;
+            c.text.texelsPerUnit = picture.texelsPerUnit;
+        }
+        it = m_offscreenTexts.insert(&n, std::move(c));
+    }
+    return it->text.mesh ? &it->text : nullptr;
+}
+
+std::shared_ptr<const SharpMesh> LiveScene::sharpText(const LiveNode &n, bool *storeFull) const
+{
+    if (storeFull)
+        *storeFull = false;
+    const LiveGeometry &g = n.geometry;
+    if (g.source != LiveGeometry::V4Text || g.v4Method != 1 || g.extrusion)
+        return nullptr;
+    const auto t = textLayout(n);
+    if (!t || (t->glyphs.isEmpty() && t->bars.isEmpty()))
+        return nullptr;
+    auto it = m_sharpTexts.find(&n);
+    if (it == m_sharpTexts.end() || it->base != t || it->revision != g.charFxRevision) {
+        CachedSharp c;
+        c.base = t;
+        c.revision = g.charFxRevision;
+        bool complete = true;
+        SharpMesh m = sharpQuads(*t, &complete);
+        c.full = !complete;
+        if (complete && m.quadCount() > 0) {
+            // The per-character effects of textMesh(): the record's transform moves the quad and
+            // its two axes; a colour multiplies.
+            if (std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) { return !f.neutral(); })) {
+                Mesh carrier; // the quads' corners as a mesh, for the one implementation of the effects
+                carrier.vertices.reserve(m.vertices.size());
+                for (const SharpVertex &v : std::as_const(m.vertices)) {
+                    MeshVertex x;
+                    x.px = v.px;
+                    x.py = v.py;
+                    x.pz = v.pz;
+                    carrier.vertices.append(x);
+                }
+                bool tinted = false;
+                const Mesh moved = applyCharEffects(carrier, m.vertexChar, t->chars, g.charFx, &tinted);
+                for (qsizetype q = 0; q + 3 < m.vertices.size(); q += 4) {
+                    // The corners are affine images of the box: the axes follow from three of them.
+                    const MeshVertex &a = moved.vertices[q], &b = moved.vertices[q + 1], &c2 = moved.vertices[q + 2];
+                    const double w = double(m.vertices[q + 1].emX) - m.vertices[q].emX, h = double(m.vertices[q + 2].emY) - m.vertices[q].emY;
+                    for (int k = 0; k < 4; ++k) {
+                        SharpVertex &v = m.vertices[q + k];
+                        const MeshVertex &x = moved.vertices[q + k];
+                        v.px = x.px;
+                        v.py = x.py;
+                        v.pz = x.pz;
+                        v.nx = x.nx;
+                        v.ny = x.ny;
+                        v.nz = x.nz;
+                        v.r = x.r;
+                        v.g = x.g;
+                        v.b = x.b;
+                        v.a = x.a;
+                        if (w != 0) {
+                            v.exX = float((b.px - a.px) / w);
+                            v.exY = float((b.py - a.py) / w);
+                            v.exZ = float((b.pz - a.pz) / w);
+                        }
+                        if (h != 0) {
+                            v.eyX = float((c2.px - a.px) / h);
+                            v.eyY = float((c2.py - a.py) / h);
+                            v.eyZ = float((c2.pz - a.pz) / h);
+                        }
+                    }
+                }
+                m.vertexTint = tinted;
+                m.vertexAlpha = moved.vertexAlpha;
+            }
+            if (!g.v4CharColor.isEmpty()) {
+                for (qsizetype v = 0; v < m.vertices.size(); ++v) {
+                    const int laid = m.vertexChar[v];
+                    const int ci = laid >= 0 && laid < t->chars.size() ? t->chars[laid].source : -1;
+                    if (ci < 0 || ci >= g.v4CharColor.size())
+                        continue;
+                    const std::array<float, 4> &c4 = g.v4CharColor[ci];
+                    SharpVertex &x = m.vertices[v];
+                    x.r *= c4[0];
+                    x.g *= c4[1];
+                    x.b *= c4[2];
+                    x.a *= c4[3];
+                    if (x.a < 1)
+                        m.vertexAlpha = true;
+                }
+                m.vertexTint = true;
+            }
+            m.cachedKey = 0;
+            c.mesh = std::make_shared<const SharpMesh>(std::move(m));
+        }
+        it = m_sharpTexts.insert(&n, std::move(c));
+    }
+    if (storeFull)
+        *storeFull = it->full;
+    return it->mesh;
+}
+
+namespace {
+
+// One em of a font asset's file in scene units (RX§1.4.1).
+double emOf(const std::optional<FontAsset> &fa, double fallback)
+{
+    return fa && fa->font && fa->k > 0 ? fa->font->unitsPerEm() * fa->k / fa->unitsPerScene : fallback;
+}
+
+// The texture quads of a laid-out text (TE§3.3): one quad per glyph at its pen position, as a
+// strip of four vertices (STATISTICS: 4 vertices, 1 primitive per glyph), by atlas page.
+QMap<int, std::pair<Mesh, QList<int>>> glyphQuads(const TextGeometry &t, TextureFont &atlas, const std::shared_ptr<Font> &font, double em)
+{
+    QMap<int, std::pair<Mesh, QList<int>>> pages;
+    for (int ci = 0; ci < int(t.chars.size()); ++ci) {
+        const TextChar &c = t.chars[ci];
+        if (c.code <= 0x20)
+            continue;
+        const auto q = atlas.glyph(c.code, font, t.fallbackFont, em);
+        if (!q)
+            continue;
+        auto &[mesh, chars] = pages[q->page];
+        mesh.beginPrimitive(MeshPrimitive::TriangleStrip);
+        for (const size_t k : {size_t(0), size_t(1), size_t(3), size_t(2)}) { // bottom-left, bottom-right, top-left, top-right
+            MeshVertex v;
+            v.px = float(c.x + double(q->position[k][0]) * c.sx * c.size); // the size about the pen origin (TE§7.2)
+            v.py = float(c.y + double(q->position[k][1]) * c.size);
+            v.u = q->uv[k][0];
+            v.v = 1.0f - q->uv[k][1]; // the renderer samples row (1 − v) · height: the stored row v · height
+            mesh.add(v);
+            chars.append(ci);
+        }
+        mesh.endPrimitive();
+    }
+    return pages;
+}
+
+// The colour a character is drawn in when it has one of its own (TE§4.2, §7.2): the
+// character's (its record's bit 0x200 with its 0574), else the text's enabled colour. The
+// colour's alpha is MATERIAL*ALPHA [I: drawn with the colour, as the shadow's is].
+std::optional<std::array<float, 4>> ownCharColor(const LiveGeometry &g, qsizetype ci)
+{
+    if (ci >= 0 && ci < g.charFx.size() && (g.charFx[ci].used & CharFx::UseTextColor))
+        return g.charFx[ci].textColor;
+    if (g.style.colorEnabled)
+        return std::array<float, 4>{float(g.style.color[0]), float(g.style.color[1]), float(g.style.color[2]), float(g.style.color[3])};
+    return std::nullopt;
+}
+
+bool anyOwnCharColor(const LiveGeometry &g)
+{
+    return g.style.colorEnabled
+        || std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) { return f.used & CharFx::UseTextColor; });
+}
+
+// `mesh` split into the characters without and with a colour of their own, the latter with
+// that colour multiplied into the vertex colours. Triangle lists split by triangle, other
+// primitives (a glyph's strip) as a whole.
+std::pair<Mesh, Mesh> splitByColor(const Mesh &mesh, const QList<int> &vertexChar, const LiveGeometry &g)
+{
+    std::pair<Mesh, Mesh> out;
+    const auto colorOf = [&](int vertex) { return ownCharColor(g, vertex < vertexChar.size() ? vertexChar[vertex] : -1); };
+    const auto put = [&](Mesh &to, int vertex, const std::optional<std::array<float, 4>> &c) {
+        MeshVertex v = mesh.vertices[vertex];
+        if (c) {
+            v.r *= (*c)[0];
+            v.g *= (*c)[1];
+            v.b *= (*c)[2];
+            v.a *= std::clamp((*c)[3], 0.0f, 1.0f);
+        }
+        to.vertexAlpha = to.vertexAlpha || v.a < 1;
+        to.add(v);
+    };
+    for (const MeshPrimitive &p : mesh.primitives) {
+        const int step = p.type == MeshPrimitive::Triangles ? 3 : p.count;
+        for (int first = p.first; step > 0 && first + step <= p.first + p.count; first += step) {
+            const auto c = colorOf(first);
+            Mesh &to = c ? out.second : out.first;
+            to.beginPrimitive(p.type);
+            for (int i = 0; i < step; ++i)
+                put(to, first + i, c);
+            to.endPrimitive();
+        }
+    }
+    for (Mesh *m : {&out.first, &out.second}) {
+        m->layoutKnown = mesh.layoutKnown;
+        m->note = mesh.note;
+        m->vertexTint = mesh.vertexTint;
+    }
+    out.second.vertexTint = true; // the colour is in the vertices
+    out.second.vertexMaterial = g.style.lit; // lit: as the material's ambient and diffuse (TE§4.2)
+    return out;
+}
+
+// The bars of the underline (TE§6 [V 2026-12-14]): per line one bar from the pen of its first
+// character to the end of the last one's advance — without the trailing letter spacing —
+// or, with spaces excluded, one bar per run of characters between spaces. One height and one
+// thickness for the whole text: the font file's underline, moved by UNDERLINE and its
+// thickness × UNDERLINE_SIZE (at least 0.1) about its centre; the characters' own positions
+// and sizes do not move it. A vertical text has none [U: not measured].
+struct UnderlineBar {
+    double x0 = 0, x1 = 0, y = 0; // y: the bar's centre
+};
+QList<UnderlineBar> underlineBars(const TextGeometry &t, const ClassicTextStyle &st, double tracking, double *thickness)
+{
+    QList<UnderlineBar> bars;
+    if (st.direction >= 2)
+        return bars;
+    // Without the font file's values [U]: 0.051 em thick, the centre 0.135 em below the baseline.
+    const double base = t.underlineThickness > 0 ? t.underlineThickness : 0.051 * t.emUnits;
+    const double centre = (t.underlineThickness > 0 ? t.underlineCentre : -0.135 * t.emUnits) + st.underlinePosition;
+    *thickness = base * std::max(0.1, st.underlineSize);
+    QMap<int, QList<const TextChar *>> lines;
+    for (const TextChar &c : t.chars)
+        if (c.code != U'\n')
+            lines[c.line].append(&c);
+    for (QList<const TextChar *> line : std::as_const(lines)) {
+        std::stable_sort(line.begin(), line.end(), [](const TextChar *a, const TextChar *b) { return a->x < b->x; });
+        const TextChar *first = nullptr, *last = nullptr;
+        const auto close = [&] {
+            if (first && last->x + last->advance - tracking > first->x)
+                bars.append({first->x, last->x + last->advance - tracking, first->y + centre});
+            first = last = nullptr;
+        };
+        for (const TextChar *c : std::as_const(line)) {
+            if (c->code == U' ' && !st.underlineSpaces) {
+                close();
+                continue;
+            }
+            if (!first)
+                first = c;
+            last = c;
+        }
+        close();
+    }
+    return bars;
+}
+
+// The bars as triangles (Geometry text) …
+Mesh underlineTriangles(const QList<UnderlineBar> &bars, double thickness)
+{
+    Mesh m;
+    m.beginPrimitive(MeshPrimitive::Triangles);
+    for (const UnderlineBar &b : bars) {
+        const double y0 = b.y - thickness / 2, y1 = b.y + thickness / 2;
+        const double q[6][2] = {{b.x0, y0}, {b.x1, y0}, {b.x1, y1}, {b.x0, y0}, {b.x1, y1}, {b.x0, y1}};
+        for (const auto &c : q) {
+            MeshVertex v;
+            v.px = float(c[0]);
+            v.py = float(c[1]);
+            m.add(v);
+        }
+    }
+    m.endPrimitive();
+    m.layoutKnown = false;
+    return m;
+}
+
+// … and as quads of the font's underline strip (Texture text; AD§5.4.1 `04AE`): the strip, four
+// thicknesses high, scaled so that its ink spans the bar.
+// PROVISIONAL: how the engine stretches the strip along the bar is not measured; here the whole
+// quad is scaled in x, its margins with it.
+Mesh underlineQuads(const QList<UnderlineBar> &bars, double thickness, const TextureGlyph &strip, double ink)
+{
+    Mesh m;
+    const double height = double(strip.position[3][1]) - strip.position[0][1];
+    const double fy = height > 0 ? 4 * thickness / height : 1;
+    for (const UnderlineBar &b : bars) {
+        const double fx = ink > 0 ? (b.x1 - b.x0) / ink : 1;
+        m.beginPrimitive(MeshPrimitive::TriangleStrip);
+        for (const size_t k : {size_t(0), size_t(1), size_t(3), size_t(2)}) {
+            MeshVertex v;
+            v.px = float(b.x0 + double(strip.position[k][0]) * fx);
+            v.py = float(b.y + double(strip.position[k][1]) * fy);
+            v.u = strip.uv[k][0];
+            v.v = 1.0f - strip.uv[k][1];
+            m.add(v);
+        }
+        m.endPrimitive();
+    }
+    return m;
+}
+
+} // namespace
+
+std::shared_ptr<const TextDraw> LiveScene::textDraw(const LiveNode &n, bool textAsGeometry) const
+{
+    const LiveGeometry &g = n.geometry;
+    if (g.source != LiveGeometry::ClassicText)
+        return nullptr;
+    const ClassicTextStyle &st = g.style;
+    const QList<codec::AssetId> &refs = referencesOf(n);
+    std::optional<FontAsset> fa;
+    if (m_assets && g.fontRef >= 0 && g.fontRef < refs.size())
+        fa = m_assets->font(refs[g.fontRef]);
+    // Path and Razor draw as Geometry (TE§3.2 [U]); so does Texture without a FONT asset.
+    const bool texture = st.type == ClassicTextStyle::Texture && !textAsGeometry && !g.extrusion && fa && fa->texture;
+    // TE§4.2: a colour of its own (the text's, a character's) and a lit text are drawn in parts too.
+    const bool colored = anyOwnCharColor(g);
+    if (!texture && !st.shadow && !colored && !st.lit && !st.underline)
+        return nullptr;
+    const bool triangles = !texture || st.shadowType != ClassicTextStyle::Texture;
+    const std::shared_ptr<const TextGeometry> t = triangles ? textGeometry(n) : textLayout(n);
+    if (!t)
+        return nullptr;
+    if (auto it = m_textDraws.constFind(&n);
+        it != m_textDraws.cend() && it->base == t.get() && it->revision == g.charFxRevision && it->asGeometry == textAsGeometry)
+        return it->draw;
+
+    auto draw = std::make_shared<TextDraw>();
+    const bool effects = std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) { return !f.neutral(); });
+    // TE§2.2: the shadow is the laid-out text moved by the distance along the direction
+    // (counter-clockwise from +x) and by the z offset, in the text's own space.
+    const double angle = st.shadowDirection * M_PI / 180;
+    const Vec3d offset{st.shadowDistance * std::cos(angle), st.shadowDistance * std::sin(angle), st.shadowZ};
+    // The record's transform (TE§7.3) applies to the text and to its shadow; the shadow's offset
+    // is added after it, in the text's space, and no character scaling or size scales it
+    // (TE§13.1 [V 2026-12-14]).
+    const auto finish = [&](Mesh mesh, const QList<int> &chars, bool shadow) {
+        if (effects) {
+            bool tinted = false;
+            Mesh m = applyCharEffects(mesh, chars, t->chars, g.charFx, &tinted, !shadow);
+            m.vertexTint = tinted;
+            mesh = std::move(m);
+        }
+        if (shadow)
+            for (MeshVertex &v : mesh.vertices) {
+                v.px += float(offset.x);
+                v.py += float(offset.y);
+                v.pz += float(offset.z);
+            }
+        mesh.cachedKey = 0;
+        return mesh;
+    };
+    // The text's own parts: the characters without a colour of their own, then those with one.
+    const auto addText = [&](const Mesh &mesh, const QList<int> &chars, TextPart p) {
+        if (!colored) {
+            p.mesh = std::make_shared<const Mesh>(mesh);
+            draw->parts.append(std::move(p));
+            return;
+        }
+        auto [plain, own] = splitByColor(mesh, chars, g);
+        if (plain.vertexCount() > 0) {
+            p.mesh = std::make_shared<const Mesh>(std::move(plain));
+            draw->parts.append(p);
+        }
+        if (own.vertexCount() > 0) {
+            p.mesh = std::make_shared<const Mesh>(std::move(own));
+            p.colored = true;
+            draw->parts.append(std::move(p));
+        }
+    };
+    // Whether a record moves a character off the text's plane (or may: any transform).
+    const bool moved = std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) {
+        return f.used & (CharFx::UseTransform | CharFx::UseAbsolute | CharFx::UseEffect);
+    });
+    const auto addQuads = [&](const std::shared_ptr<TextureFont> &atlas, const std::shared_ptr<Font> &font, double em, bool shadow,
+                              double anisotropy, double sharpen) {
+        auto pages = glyphQuads(*t, *atlas, font, em);
+        for (auto it = pages.begin(); it != pages.end(); ++it) {
+            TextPart p;
+            p.shadow = shadow;
+            p.planar = !moved;
+            p.atlas = atlas;
+            p.page = it.key();
+            // TE§3.3 [V 2026-12-14]: the filter is off (0, 1) or on (2 and above, one look whatever
+            // the rate — drawn as the default rate 4 [U]); SHARPEN changes no pixel of the measured
+            // frames, so it is stored and answered only.
+            p.anisotropy = anisotropy >= 2 ? 4 : 0;
+            p.lodBias = 0;
+            Q_UNUSED(sharpen);
+            draw->vertices += it->first.vertexCount(); // TE§3.2: 4 vertices, 1 primitive per glyph
+            draw->primitives += it->first.primitiveCount();
+            const Mesh mesh = finish(std::move(it->first), it->second, shadow);
+            if (shadow) {
+                p.mesh = std::make_shared<const Mesh>(mesh);
+                draw->parts.append(std::move(p));
+            } else {
+                addText(mesh, it->second, std::move(p));
+            }
+        }
+    };
+    // The underline (TE§6): bars of the text's layout, drawn with the text and with its shadow;
+    // STATISTICS and the box leave them out.
+    double barThickness = 0;
+    const QList<UnderlineBar> bars = st.underline ? underlineBars(*t, st, g.tracking, &barThickness) : QList<UnderlineBar>();
+    const auto addBars = [&](const std::shared_ptr<TextureFont> &atlas, bool shadow, double anisotropy) {
+        if (bars.isEmpty())
+            return;
+        TextPart p;
+        p.shadow = shadow;
+        p.underline = true;
+        Mesh mesh;
+        double ink = 0;
+        if (const auto strip = atlas ? atlas->underlineStrip(t->emUnits, t->underlineThickness > 0 ? t->underlineThickness : 0.051 * t->emUnits, &ink)
+                                     : std::nullopt) {
+            mesh = underlineQuads(bars, barThickness, *strip, ink);
+            p.atlas = atlas;
+            p.page = strip->page;
+            p.planar = true;
+            p.anisotropy = anisotropy >= 2 ? 4 : 0;
+        } else {
+            mesh = underlineTriangles(bars, barThickness);
+        }
+        if (shadow) {
+            for (MeshVertex &v : mesh.vertices) {
+                v.px += float(offset.x);
+                v.py += float(offset.y);
+                v.pz += float(offset.z);
+            }
+        } else if (st.colorEnabled) {
+            // The text's colour, never a character's (TE§6).
+            for (MeshVertex &v : mesh.vertices) {
+                v.r = float(st.color[0]);
+                v.g = float(st.color[1]);
+                v.b = float(st.color[2]);
+                v.a = float(std::clamp(st.color[3], 0.0, 1.0));
+                mesh.vertexAlpha = mesh.vertexAlpha || v.a < 1;
+            }
+            mesh.vertexTint = true;
+            mesh.vertexMaterial = st.lit;
+            p.colored = true;
+        }
+        p.mesh = std::make_shared<const Mesh>(std::move(mesh));
+        draw->parts.append(std::move(p));
+    };
+    if (st.shadow) {
+        std::optional<FontAsset> sfa = fa;
+        if (m_assets && st.shadowFontRef >= 0 && st.shadowFontRef < refs.size())
+            if (auto own = m_assets->font(refs[st.shadowFontRef]))
+                sfa = own;
+        // The shadow font's shapes at the text's pen positions; a font asset without a file
+        // draws the text's glyphs.
+        const bool ownFile = sfa && sfa->font;
+        const std::shared_ptr<Font> font = ownFile ? sfa->font : t->font;
+        const double em = ownFile ? emOf(sfa, t->emUnits) : t->emUnits;
+        const bool textureShadow = st.shadowType == ClassicTextStyle::Texture && sfa && sfa->texture;
+        if (textureShadow) {
+            addQuads(sfa->texture, font, em, true, st.shadowAnisotropy, st.shadowSharpen);
+        } else {
+            QList<int> chars;
+            Mesh mesh;
+            int vertices = 0, primitives = 0;
+            // The text's own triangles when the shadow has the text's FONT (a variant of the same
+            // base font has the same file and other shapes: an Outline ring, TE§5.4).
+            const bool sameFont = !sfa || !fa || sfa->texture == fa->texture;
+            if (sameFont && font == t->font && t->tessellated) {
+                mesh = t->mesh;
+                chars = t->vertexChar;
+                vertices = t->statVertices;
+                primitives = t->statPrimitives;
+            } else {
+                const std::shared_ptr<TextureFont> stored = sfa ? sfa->texture : nullptr;
+                mesh = textTriangles(*t, font, em, &chars, stored, st.detail, stored ? stored->outlineWidth() : 0, &vertices, &primitives);
+            }
+            if (mesh.vertexCount() > 0) {
+                TextPart p;
+                p.shadow = true;
+                p.mesh = std::make_shared<const Mesh>(finish(std::move(mesh), chars, true));
+                draw->parts.append(std::move(p));
+                draw->vertices += vertices; // TE§2.2: a Geometry shadow counts its glyphs again
+                draw->primitives += primitives;
+            }
+        }
+        addBars(textureShadow ? sfa->texture : nullptr, true, st.shadowAnisotropy);
+        // TE§2.3 [V 2026-12-14]: the stored colour and alpha once the colour is enabled; before
+        // that 0.8 grey (pixel 204), whatever colour is stored.
+        if (st.shadowColorEnabled)
+            draw->shadowColor = st.shadowColor;
+        else
+            draw->shadowColor = {0.8, 0.8, 0.8, 1};
+        draw->shadowOwnColor = st.shadowColorEnabled;
+        draw->shadowLit = st.shadowLit;
+    }
+    if (texture) {
+        addQuads(fa->texture, t->font, t->emUnits, false, st.anisotropy, st.sharpen);
+    } else if (auto mesh = textMesh(n); mesh && mesh->vertexCount() > 0) {
+        // TE§3.2: what the FONT's stored meshes count; an extruded text counts its own mesh.
+        draw->vertices += g.extrusion ? mesh->vertexCount() : t->statVertices;
+        draw->primitives += g.extrusion ? mesh->primitiveCount() : t->statPrimitives;
+        TextPart p;
+        if (!colored) {
+            p.mesh = mesh;
+            draw->parts.append(std::move(p));
+        } else {
+            // The character of each vertex, as textMesh() has them.
+            const QList<int> *groups = &t->vertexChar;
+            if (g.extrusion)
+                extruded(n, std::shared_ptr<const Mesh>(t, &t->mesh), &t->vertexChar, &groups);
+            addText(*mesh, *groups, std::move(p));
+        }
+    }
+    addBars(texture ? fa->texture : nullptr, false, st.anisotropy);
+    // Draw merging: the cost of texture text on the OpenGL fallback is the number of draw items,
+    // and a text with a Texture shadow of its own font is two items of the same atlas page and
+    // blend state. They become one mesh — the shadow's quads first, so the text stays over its
+    // shadow — when the shadow is one part, flat (not lit) and not in front of the text
+    // (z offset ≤ 0; in front of the text a Texture shadow still never covers it, TE§2.3, which
+    // takes a shadow item that writes no depth: two items).
+    // A character moved in depth by its record could lie behind another's shadow: two items then.
+    if (st.shadow && !draw->shadowLit && st.shadowZ <= 0 && !moved) {
+        qsizetype shadowAt = -1, shadows = 0, textAt = -1;
+        for (qsizetype i = 0; i < draw->parts.size(); ++i)
+            if (draw->parts[i].shadow) {
+                ++shadows;
+                shadowAt = i;
+            }
+        if (shadows == 1 && draw->parts[shadowAt].atlas) {
+            const TextPart &sh = draw->parts[shadowAt];
+            for (qsizetype i = 0; i < draw->parts.size() && textAt < 0; ++i) {
+                const TextPart &p = draw->parts[i];
+                if (!p.shadow && !p.underline && p.atlas == sh.atlas && p.page == sh.page && p.anisotropy == sh.anisotropy && p.lodBias == sh.lodBias)
+                    textAt = i;
+            }
+        }
+        if (textAt >= 0) {
+            const TextPart &sh = draw->parts[shadowAt], &tx = draw->parts[textAt];
+            Mesh m;
+            const auto append = [&](const Mesh &from, bool shadow) {
+                for (const MeshPrimitive &p : from.primitives) {
+                    m.beginPrimitive(p.type);
+                    for (int i = p.first; i < p.first + p.count; ++i) {
+                        MeshVertex v = from.vertices[i];
+                        if (shadow) {
+                            v.nx = v.ny = v.nz = 0; // Mesh::vertexFlat
+                            v.r = float(draw->shadowColor[0]);
+                            v.g = float(draw->shadowColor[1]);
+                            v.b = float(draw->shadowColor[2]);
+                            v.a = float(std::clamp(draw->shadowColor[3], 0.0, 1.0));
+                        }
+                        m.vertexAlpha = m.vertexAlpha || v.a < 1;
+                        m.add(v);
+                    }
+                    m.endPrimitive();
+                }
+            };
+            append(*sh.mesh, true);
+            append(*tx.mesh, false);
+            m.vertexFlat = true;
+            m.vertexMaterial = tx.mesh->vertexMaterial;
+            m.vertexTint = tx.mesh->vertexTint;
+            m.layoutKnown = tx.mesh->layoutKnown;
+            m.note = tx.mesh->note;
+            TextPart both = tx;
+            both.mesh = std::make_shared<const Mesh>(std::move(m));
+            both.withShadow = true;
+            draw->merged.append(std::move(both));
+            for (qsizetype i = 0; i < draw->parts.size(); ++i)
+                if (i != shadowAt && i != textAt)
+                    draw->merged.append(draw->parts[i]);
+        }
+    }
+    CachedTextDraw cached;
+    cached.base = t.get();
+    cached.revision = g.charFxRevision;
+    cached.asGeometry = textAsGeometry;
+    cached.draw = draw;
+    m_textDraws.insert(&n, cached);
+    return draw;
+}
+
+void LiveScene::textStatistics(const LiveNode &n, int *vertices, int *primitives) const
+{
+    *vertices = *primitives = 0;
+    if (const auto draw = textDraw(n)) {
+        *vertices = draw->vertices;
+        *primitives = draw->primitives;
+    } else if (const auto mesh = textMesh(n)) {
+        // TE§3.2: the FONT's stored meshes count as the engine counts them.
+        const auto t = n.geometry.extrusion ? nullptr : textGeometry(n);
+        *vertices = t ? t->statVertices : mesh->vertexCount();
+        *primitives = t ? t->statPrimitives : mesh->primitiveCount();
+    }
 }
 
 bool LiveScene::setCharFx(LiveNode &n, int index, quint32 fields, const CharFx &fx, quint32 usedClear)
@@ -2320,6 +3439,10 @@ bool LiveScene::setCharFx(LiveNode &n, int index, quint32 fields, const CharFx &
     if (c == before)
         return false;
     ++g.charFxRevision;
+    if (c.size != before.size || c.kerning != before.kerning) { // TE§7.2: a new layout
+        m_texts.remove(&n);
+        m_textBoxes.remove(&n);
+    }
     return true;
 }
 
@@ -2328,6 +3451,10 @@ bool LiveScene::resetCharFx(LiveNode &n)
     LiveGeometry &g = n.geometry;
     if (g.charFx.isEmpty())
         return false;
+    if (!sameCharLayout(g.charFx, {})) {
+        m_texts.remove(&n);
+        m_textBoxes.remove(&n);
+    }
     g.charFx.clear();
     ++g.charFxRevision;
     return true;
@@ -2573,6 +3700,22 @@ std::optional<StageBinding> LiveScene::shaderStage(const LiveNode &n)
     return b;
 }
 
+QHash<QString, double> LiveScene::shaderSavedNumbers(const LiveNode &n, const CameraParams &camera)
+{
+    QHash<QString, double> out;
+    if (!n.shader)
+        return out;
+    const std::optional<CameraParams> before = m_camera;
+    m_camera = camera;
+    n.shader->savedNumbers.clear();
+    const bool on = shaderStage(n).has_value();
+    m_camera = before;
+    if (on)
+        for (auto it = n.shader->savedNumbers.cbegin(); it != n.shader->savedNumbers.cend(); ++it)
+            out.insert(n.shader->pluginClass().params[size_t(it.key())].name, it.value());
+    return out;
+}
+
 // The draw-time hooks of a node: its own function plugins, then (ABI 1.1,
 // OBC_CLASS_ADJUST_CHILDREN) those of its parent that ask for every child (SK-Q16).
 template<typename F> void LiveScene::forHooks(const LiveNode &n, F &&call)
@@ -2691,8 +3834,9 @@ BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured) const
         if (textMeasured)
             *textMeasured = true;
         auto it = m_textBoxes.constFind(&n);
-        if (it == m_textBoxes.cend()) {
-            BoundingBox b = measureText(textOptions(g, referencesOf(n), m_assets));
+        if (it == m_textBoxes.cend() || it->revision != g.charFxRevision) {
+            // A V4 text: the box its RENDERING*BOUNDING_BOX*TYPE selects (TV§5.9).
+            BoundingBox b = measureTextBox(textOptions(g, referencesOf(n), m_assets));
             if (g.extrusion && b.valid) {
                 // The layout box grown by the extruded outline (PB4A§1.3: left / right /
                 // bottom by the bevel, the top only where the glyphs reach above it).
@@ -2702,9 +3846,89 @@ BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured) const
                         unite(b, m->bounds());
                 }
             }
-            it = m_textBoxes.insert(&n, b);
+            // The characters' own boxes (TE§7.3, §2.2): from the pen origin (or the ink's left
+            // edge left of it) to the ink's right edge, the line box × the character's size high.
+            // With a character moved by its record the text's box is these boxes — transformed
+            // where a record moves one — united with each line's end, and no longer the layout
+            // box: the place a moved character left is not part of it (TE§13.1 [V 2026-12-14],
+            // vectors `char_transform.box_union`). The shadow adds every character's box moved by
+            // its offset — which is why its x max ends at the last glyph's ink and not at the
+            // pen's end (the sweep: `H` 30.3625 + dx against the text's 35.6375).
+            const bool classic = g.source == LiveGeometry::ClassicText;
+            const bool shadow = classic && g.style.shadow;
+            const bool transforms = std::any_of(g.charFx.cbegin(), g.charFx.cend(), [](const CharFx &f) {
+                return f.used & (CharFx::UseTransform | CharFx::UseAbsolute | CharFx::UseEffect);
+            });
+            if (b.valid && (shadow || transforms)) {
+                const auto t = textLayout(n);
+                // The shadow font's own line box and ring (TE§5.4, §13.1: an Outline variant as
+                // shadow font makes the shadow's box that font's).
+                double shadowBottom = t ? t->lineBottom : 0, shadowTop = t ? t->lineTop : 0, shadowRing = 0, textRing = 0;
+                if (shadow && t && m_assets) {
+                    const QList<codec::AssetId> &refs = referencesOf(n);
+                    std::optional<FontAsset> fa, sfa;
+                    if (g.fontRef >= 0 && g.fontRef < refs.size())
+                        fa = m_assets->font(refs[g.fontRef]);
+                    if (g.style.shadowFontRef >= 0 && g.style.shadowFontRef < refs.size())
+                        sfa = m_assets->font(refs[g.style.shadowFontRef]);
+                    textRing = fa && fa->texture ? fa->texture->outlineWidth() : 0;
+                    shadowRing = textRing;
+                    if (sfa && sfa->texture && (!fa || sfa->texture != fa->texture)) {
+                        shadowRing = sfa->texture->outlineWidth();
+                        if (const auto box = sfa->texture->storedBox(); box && (*box)[3] > (*box)[1]) {
+                            shadowBottom = std::min(shadowBottom, double((*box)[1]));
+                            shadowTop = std::max(shadowTop, double((*box)[3]));
+                        } else {
+                            shadowBottom += textRing - shadowRing;
+                            shadowTop += shadowRing - textRing;
+                        }
+                    }
+                }
+                BoundingBox own, cast; // the characters' boxes: the text's, the shadow's
+                if (t) {
+                    for (qsizetype i = 0; i < t->chars.size(); ++i) {
+                        const TextChar &c = t->chars[i];
+                        if (!c.ink.valid)
+                            continue;
+                        Mat4d m;
+                        const bool moved = i < g.charFx.size() && charMatrix(g.charFx[i], c, &m);
+                        const auto add = [&](BoundingBox &to, double grow, double bottom, double top) {
+                            const double x0 = c.x + std::min(0.0, c.ink.min[0] - grow * c.size) * c.sx, x1 = c.x + (c.ink.max[0] + grow * c.size) * c.sx;
+                            const double y0 = c.y + bottom * c.size, y1 = c.y + top * c.size;
+                            for (const Vec3d &corner : {Vec3d{x0, y0, 0}, Vec3d{x1, y0, 0}, Vec3d{x0, y1, 0}, Vec3d{x1, y1, 0}}) {
+                                const Vec3d p = moved ? m.mapPoint(corner) : corner;
+                                to.add(p.x, p.y, p.z);
+                            }
+                        };
+                        add(own, 0, t->lineBottom, t->lineTop);
+                        if (shadow)
+                            add(cast, shadowRing - textRing, shadowBottom, shadowTop);
+                    }
+                }
+                if (transforms && own.valid && t) {
+                    BoundingBox u = own;
+                    for (const BoundingBox &end : t->lineEnds)
+                        unite(u, end);
+                    if (g.extrusion) // the extruded depth stays
+                        u.add(u.min[0], u.min[1], b.min[2]);
+                    b = u;
+                }
+                if (shadow && cast.valid) {
+                    // TE§7.3: the offset is added after the character's transform; no scaling or
+                    // size scales it.
+                    const double angle = g.style.shadowDirection * M_PI / 180;
+                    const double dx = g.style.shadowDistance * std::cos(angle), dy = g.style.shadowDistance * std::sin(angle);
+                    for (auto *corner : {&cast.min, &cast.max}) {
+                        (*corner)[0] += dx;
+                        (*corner)[1] += dy;
+                        (*corner)[2] += g.style.shadowZ;
+                    }
+                    unite(b, cast);
+                }
+            }
+            it = m_textBoxes.insert(&n, CachedTextBox{b, g.charFxRevision});
         }
-        return it.value();
+        return it->box;
     }
     if (!n.assetChildren.isEmpty()) {
         // A merged / imported tree (AD§3.4: BOUNDING_BOX of the geometry container).
@@ -2762,6 +3986,19 @@ BoundingBox LiveScene::box(const LiveNode &n, const LiveNode *exclude, bool *tex
             continue;
         unite(b, transformBox(box(*k, exclude, textMeasured), k->localMatrix()));
     }
+    return b;
+}
+
+BoundingBox LiveScene::measuredBox(const LiveNode &n) const
+{
+    // As box(), but a classic text without a font has no box of its own: the engine draws
+    // nothing for it (OBC draws it with a host font) [V m01_bbox a6_text_nofont].
+    BoundingBox b;
+    if (n.active && !(n.geometry.source == LiveGeometry::ClassicText && n.geometry.fontRef < 0))
+        b = geometryBox(n);
+    for (const LiveNode *k : n.children)
+        if (k->active)
+            unite(b, transformBox(measuredBox(*k), k->localMatrix()));
     return b;
 }
 
@@ -3656,9 +4893,12 @@ void LiveScene::orphanSubtree(LiveNode &n)
         m_skinPoses.remove(k);
         m_models.remove(k);
         m_texts.remove(k);
+        m_textDraws.remove(k);
         m_textBoxes.remove(k);
         m_extruded.remove(k);
         m_textMeshes.remove(k);
+        m_sharpTexts.remove(k);
+        m_offscreenTexts.remove(k);
         k->functions.clear();
         k->shader.reset();
         k->geometry.instance.reset();

@@ -82,6 +82,12 @@ struct FieldDef {
     bool invert = false;            // read and write inverted ("Specify Viewport" = !INHERIT)
     bool stripNewline = false;      // classic text: one trailing '\n'
     QString pre;                    // sent before each SET, relative to the object ("*EDITOR*SELECT ALL")
+    bool emptyIsMixed = false;      // a GET that answers nothing means "the values differ": a style of a V4
+                                    // text over a selection that is not uniform (TV§3.1) — shown as mixed
+    QString argument;               // sent after GET and before the value of a SET: the position of a classic
+                                    // text's kerning (`PROP*KERNING GET 1.2`, `PROP*KERNING SET 1.2 5`)
+    bool argumentLast = false;      // the argument follows the value of a SET: the face index of a V4 text's font
+                                    // effect (`FONT_EFFECT*/0*BOLD GET 0`, `… SET 0.1 0 0`, TV§8)
     UndoScope undo = UndoScope::Object;
     QString undoPath;               // UndoScope::Custom
     bool readOnly = false;
@@ -120,6 +126,9 @@ struct FieldDef {
     FieldDef &undoAt(UndoScope s, const QString &p = {}) { undo = s; undoPath = p; return *this; }
     FieldDef &scaled(double s) { scale = s; return *this; }
     FieldDef &before(const QString &cmd) { pre = cmd; return *this; }
+    FieldDef &mixedWhenEmpty() { emptyIsMixed = true; return *this; }
+    FieldDef &withArgument(const QString &a) { argument = a; return *this; }
+    FieldDef &withArgumentLast(const QString &a) { argument = a; argumentLast = true; return *this; }
     FieldDef &inverted() { invert = true; return *this; }
     FieldDef &invertedRead() { invertRead = true; return *this; }
     FieldDef &stripTrailingNewline() { stripNewline = true; return *this; }
@@ -154,6 +163,10 @@ struct Target {
     QString object;
 };
 
+// What a field with FieldDef::emptyIsMixed holds after an empty reply.
+struct MixedReply {
+};
+
 struct FieldValue {
     bool available = false; // false: the engine answered ERROR for every target (hide the field)
     bool mixed = false;     // targets differ (multi-selection, ui §1.3)
@@ -178,6 +191,12 @@ public:
     void addField(const FieldDef &f);
     const QList<FieldDef> &fields() const { return m_fields; }
     const FieldDef *field(const QString &key) const;
+    // Changes a field's argument (FieldDef::argument); the value read for the old one is dropped.
+    // The caller refreshes.
+    void setFieldArgument(const QString &key, const QString &argument);
+    // Changes what is sent before a field's SET (FieldDef::pre): the selection a style of a V4
+    // text acts on. Values already read stay.
+    void setFieldPre(const QString &key, const QString &pre);
 
     void setTargets(const QList<Target> &targets);
     const QList<Target> &targets() const { return m_targets; }

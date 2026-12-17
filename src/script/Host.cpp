@@ -195,6 +195,18 @@ QList<Holder *> Host::holdersOf(qint64 scene)
     return out;
 }
 
+void Host::stubUsed(const MemberInfo *m, const Instance *inst)
+{
+    if (!inst)
+        inst = m_current;
+    const qint64 owner = inst && inst->holder ? inst->holder->owner : 0;
+    if (!m || m_stubsLogged.contains({owner, m->id}))
+        return;
+    m_stubsLogged.insert({owner, m->id});
+    qCInfo(lcScript).noquote() << QString::fromUtf8(m_model->describe(owner)) + QStringLiteral(": ") + QString::fromUtf8(m->qualified)
+                                      + QStringLiteral(" is not implemented in OBC, it answers its default");
+}
+
 Instance *Host::instanceOf(qint64 owner)
 {
     Holder *h = m_holders.value(owner);
@@ -375,9 +387,10 @@ void Host::cancel(Holder &h)
 
 void Host::compileAll(qint64 scene, const std::function<QByteArray(qint64)> &source, QList<Holder *> *changed)
 {
+    // VR§3.2 [V m03_compile_all]: a RUNNING holder is left alone (instance, values, old code).
     QList<Holder *> hs;
     for (Holder *h : holdersOf(scene))
-        if (!h->sceneScript)
+        if (!h->sceneScript && !(h->instance && h->status == Status::Running))
             hs << h;
     std::sort(hs.begin(), hs.end(), [](const Holder *a, const Holder *b) { return a->order < b->order; });
     QList<Holder *> started;
@@ -554,6 +567,12 @@ Value Host::call(Instance &inst, const Proc *proc, const QList<Value> &args, boo
     if (!inst.alive)
         return {};
     std::shared_ptr<Instance> keep = inst.holder && inst.holder->instance.get() == &inst ? inst.holder->instance : nullptr;
+    struct Current {
+        Instance *&at;
+        Instance *was;
+        ~Current() { at = was; }
+    } current{m_current, m_current};
+    m_current = &inst;
     Exec &x = *m_exec;
     const bool outermost = x.depth == 0;
     if (outermost)
@@ -1189,42 +1208,32 @@ void Host::channelCreated(Holder &h, const QByteArray &name)
             p->animatedFresh = true;
 }
 
-void Host::animatedValues(const QList<AnimatedValue> &values)
+bool Host::animatedValue(qint64 owner, const QByteArray &name, double value, Notify notify)
 {
-    // All values first, then the callbacks of the changed ones (VR§5.3).
-    QList<QPair<qint64, QByteArray>> changedList;
-    for (const AnimatedValue &a : values) {
-        Instance *inst = instanceOf(a.owner);
-        if (!inst)
-            continue;
-        Parameter *p = inst->param(a.name);
-        if (!p)
-            continue;
-        Value nv;
-        if (p->isFloat())
-            nv = Value::fromDouble(double(float(a.value)));
-        else if (p->isInt())
-            nv = Value::fromInt(qint32(std::lround(a.value)));
-        else if (p->kind == Parameter::Bool)
-            nv = Value::fromBool(a.value != 0);
-        else
-            continue;
-        // VR§5.3: the first evaluation after a channel was created calls the
-        // callback even when the value did not change (c04 f01 "Cv=0@x50").
-        if (p->value.sameAs(nv) && !p->animatedFresh)
-            continue;
+    Instance *inst = instanceOf(owner);
+    Parameter *p = inst ? inst->param(name) : nullptr;
+    if (!p)
+        return false;
+    Value nv;
+    if (p->isFloat())
+        nv = Value::fromDouble(double(float(value)));
+    else if (p->isInt())
+        nv = Value::fromInt(qint32(std::lround(value)));
+    else if (p->kind == Parameter::Bool)
+        nv = Value::fromBool(value != 0);
+    else
+        return false;
+    // VR§5.3: the first evaluation after a channel was created calls the callback even when the
+    // value did not change (c04 f01 "Cv=0@x50"); a key edit always calls it (VR§5.4).
+    const bool call = notify == Notify::Always || (notify == Notify::IfChanged && (!p->value.sameAs(nv) || p->animatedFresh));
+    if (notify != Notify::Never)
         p->animatedFresh = false;
-        p->value = nv;
-        changedList << qMakePair(a.owner, a.name);
-    }
-    for (const auto &c : std::as_const(changedList)) {
-        Instance *inst = instanceOf(c.first);
-        if (!inst)
-            continue;
-        std::shared_ptr<Instance> keep = inst->holder->instance;
-        if (inst->param(c.second))
-            changed(*inst, c.second);
-    }
+    p->value = nv;
+    if (!call)
+        return false;
+    std::shared_ptr<Instance> keep = inst->holder->instance;
+    changed(*inst, name);
+    return true;
 }
 
 bool Host::invoke(Holder &h, const QByteArray &procName, const QList<QByteArray> &args, QByteArray *reply)

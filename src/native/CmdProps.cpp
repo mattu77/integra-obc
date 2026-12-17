@@ -4,6 +4,7 @@
 #include "Elements.h"
 #include "Model.h"
 #include "Props.h"
+#include "SceneMirror.h"
 #include "Templates.h"
 
 #include "render/RenderMath.h"
@@ -185,6 +186,19 @@ render::Mat4d localMatrixOf(const Element *cIn)
     const int order = int(getU32(kid(c, 0x034E), 0));
     return render::localMatrix(vec(getVec(t.pos, 3)), vec(getVec(t.rot, 3)), vec(getVec(t.scale, 3, {1, 1, 1, 0})),
                                vec(getVec(t.center, 3)), render::RotationOrder(std::clamp(order, 0, 5)));
+}
+
+ContainerFrame containerFrame(Runtime &rt, Scene &s, const Container &k)
+{
+    ContainerFrame f;
+    SceneMirror &m = rt.mirror(s);
+    f.box = m.measuredBox(k.handle);
+    f.world = m.worldMatrix(k.handle);
+    for (const Container *p = &k; p; p = p->parent) {
+        const auto sc = getVec(tfOf(const_cast<Element *>(&p->get().el)).scale, 3, {1, 1, 1, 0});
+        f.scaling = {f.scaling.x * sc[0], f.scaling.y * sc[1], f.scaling.z * sc[2]};
+    }
+    return f;
 }
 
 render::Mat4d Commands::worldMatrixOf(const Container &k)
@@ -394,11 +408,22 @@ Reply Commands::transformation(Container &k, ParsedCommand &c, int first)
         // X-12: world values from the live model (X5); SETs convert back into parent space.
         const render::Mat4d wm = worldMatrixOf(k);
         const int axis = steps.value(1) == QLatin1String("X") ? 0 : steps.value(1) == QLatin1String("Y") ? 1 : steps.value(1) == QLatin1String("Z") ? 2 : -1;
+        // W_POSITION is the world image of −centre, W·f with f the stored centre 0290 (QUESTIONS
+        // `af_x2_ref_center`: 7 for position 67, centre 30; m01_bbox a5).
+        const auto fc = getVec(tfOf(rd).center, 3);
+        const render::Vec3d fw{fc[0], fc[1], fc[2]};
+        const auto pc = getVec(tfOf(rd).pos, 3);
+        const render::Vec3d posOffset = localMatrixOf(rd).mapPoint(fw) - render::Vec3d{pc[0], pc[1], pc[2]}; // local·f − position
+        if (get && steps.size() == 1 && base == QLatin1String("POSITION")) {
+            // The vector form (GET) [V script/vectors/measured m01_bbox a2–a5].
+            const render::Vec3d p = wm.mapPoint(fw);
+            return ok(fmt::fixedList({float(p.x), float(p.y), float(p.z)}));
+        }
         if (axis < 0 || steps.size() != 2)
             return fail(why::invalidCommand(v));
         double val = 0;
         if (base == QLatin1String("POSITION")) {
-            const render::Vec3d p = wm.mapPoint({0, 0, 0});
+            const render::Vec3d p = wm.mapPoint(fw);
             val = axis == 0 ? p.x : axis == 1 ? p.y : p.z;
         } else if (base == QLatin1String("SCALING")) {
             const render::Vec3d a = wm.mapVector({axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0, axis == 2 ? 1.0 : 0.0});
@@ -421,10 +446,11 @@ Reply Commands::transformation(Container &k, ParsedCommand &c, int first)
             Element *e = tfOf(&k.mutValues().el).*member;
             auto cur = getVec(e, 3, defv);
             if (base == QLatin1String("POSITION")) {
-                render::Vec3d wp = wm.mapPoint({0, 0, 0});
+                render::Vec3d wp = wm.mapPoint(fw);
                 (axis == 0 ? wp.x : axis == 1 ? wp.y : wp.z) = target;
                 const render::Mat4d parent = k.parent ? worldMatrixOf(*k.parent) : render::Mat4d::identity();
-                const render::Vec3d lp = parent.inverted().mapPoint(wp);
+                // The position that puts W·f there.
+                const render::Vec3d lp = parent.inverted().mapPoint(wp) - posOffset;
                 cur = {float(lp.x), float(lp.y), float(lp.z), 0};
             } else if (base == QLatin1String("SCALING")) {
                 cur[size_t(axis)] = val != 0 ? float(cur[size_t(axis)] * target / val) : float(target);

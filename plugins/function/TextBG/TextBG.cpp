@@ -92,7 +92,6 @@ public:
             break;
         case 1:
             target = ctx.parent(self);
-            ctx.approximate("TextBG with a PARENT target (not probed, PL-Q6)");
             break;
         case 2:
             target = uint32_t(index + 1) < ctx.siblingCount(self) ? ctx.sibling(self, uint32_t(index + 1)) : OBCNode{0};
@@ -101,28 +100,32 @@ public:
             target = ctx.containerParam(P_m_pszContainer);
             break;
         }
-        if (!target.h)
-            return OBC_OK;
         if (p.f(P_m_bEnableSubstring) != 0)
             ctx.approximate("TextBG substring option ignored (PL-Q6)");
 
-        // T: the target's box in the background's parent space (position +
-        // (box − centre) × scaling); for a PARENT target its own space. The
-        // background's own subtree is left out [I].
-        const OBCBox tb = ctx.box(target, self);
+        // T: the target's box. PARENT: the parent's OWN geometry box (plugin geometry, image
+        // quad, text) in its own space — never its subtree, never its scaling (PTX§3.1 [V]); a
+        // parent with neither geometry nor image: nothing is written at all [V]. PREV / NEXT /
+        // OTHER: the target's box in the background's parent space (position + (box − centre)
+        // × scaling) [V]. No target: a box of size 0 at the origin (PTX§3.1 `km_def` [V]).
         double lo[2] = {0, 0}, hi[2] = {0, 0};
-        if (which == 1) {
-            if (tb.valid)
-                for (int k = 0; k < 2; ++k) {
-                    lo[k] = tb.min[k];
-                    hi[k] = tb.max[k];
-                }
-        } else {
+        bool marginsOnly = false; // a hidden target: margins only, whatever Keep Margins [V PTX§3]
+        if (which == 1 && target.h) {
+            const OBCBox tb = ctx.geometryBox(target);
+            if (!tb.valid)
+                return OBC_OK;
+            for (int k = 0; k < 2; ++k) {
+                lo[k] = tb.min[k];
+                hi[k] = tb.max[k];
+            }
+        } else if (target.h) {
+            const OBCBox tb = ctx.box(target, self);
             const OBCVec3 ps = ctx.position(target), s = ctx.scaling(target), c = ctx.center(target);
             const double pp[2] = {ps.x, ps.y}, ss[2] = {s.x, s.y}, cc[2] = {c.x, c.y};
             for (int k = 0; k < 2; ++k) {
                 if (!tb.valid) { // a hidden target without children: margins only, around its position
                     lo[k] = hi[k] = pp[k];
+                    marginsOnly = true;
                     continue;
                 }
                 const double a = pp[k] + ss[k] * (tb.min[k] - cc[k]), b = pp[k] + ss[k] * (tb.max[k] - cc[k]);
@@ -130,14 +133,23 @@ public:
                 hi[k] = std::max(a, b);
             }
         }
-        if (!tb.valid && p.f(P_m_bHideOnEmpty) != 0 && p.f(P_m_bKeepMargins) == 0)
-            ctx.approximate("TextBG Hide On Empty without Keep Margins (not probed)");
         const bool hp = p.f(P_m_bHighPrecision) != 0;
         auto margin = [&](uint32_t f, uint32_t i) { return hp ? p.f(f) : double(int(p.i(i))); };
         const double L = margin(P_m_fLeftMargin, P_m_iLeftMargin), R = margin(P_m_fRightMargin, P_m_iRightMargin),
                      B = margin(P_m_fBottomMargin, P_m_iBottomMargin), U = margin(P_m_fTopMargin, P_m_iTopMargin);
-        const double width = hi[0] - lo[0] + 2 * (L + R), height = hi[1] - lo[1] + 2 * (B + U);
+        // A box of width 0 (an empty text, no target): 2·(L + R) with Always Keep Margins, else
+        // 0.005; the height keeps the normal formula (PTX§3.1 [V]). A hidden target (no box at
+        // all) gave the margins with Keep Margins on (PTX§3 `tbg_t_hidden` [V]); its probe scene
+        // stores Keep Margins 0 (the first-save oddity), so it keeps the margins either way [I].
+        const double tw = hi[0] - lo[0];
+        const double width = tw != 0 || marginsOnly ? tw + 2 * (L + R) : p.f(P_m_bKeepMargins) != 0 ? 2 * (L + R) : 0.005;
+        const double height = hi[1] - lo[1] + 2 * (B + U);
         const double cx = (lo[0] + hi[0]) / 2 + (R - L), cy = (lo[1] + hi[1]) / 2 + (U - B);
+        // Hide On Empty: hidden exactly when the target is a text whose string is empty (a space
+        // is not empty); no target and other targets: shown (PTX§3.1 [V]). Without Hide On Empty
+        // ACTIVE is left alone.
+        if (p.f(P_m_bHideOnEmpty) != 0)
+            ctx.setActive(self, !(target.h && ctx.hasText(target) && ctx.text(target).empty()));
         const int dir = int(p.i(P_m_iDirection));
         const bool doX = dir == 0 || dir == 2, doY = dir == 1 || dir == 2;
         OBCVec3 pos = ctx.position(self);

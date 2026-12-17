@@ -9,6 +9,7 @@
 
 #include "codec/GeometryData.h"
 #include "codec/LiveChannels.h"
+#include "render/Geometry.h"
 #include "render/RenderMath.h"
 
 #include <QImage>
@@ -36,6 +37,17 @@ std::shared_ptr<ContainerData> freshContainer(Runtime &rt);
 Container *copySubtree(Runtime &rt, Scene &dst, const Container &src, Container *parent, int index);
 QString treeRows(Runtime &rt, const Scene &s, const QList<Container *> &roots, bool all, bool details, bool label, bool openAlways);
 render::Mat4d localMatrixOf(const Element *container);
+// A container's measured frame (script/object-model.md VO§2.2.1): box(c), its local box (own
+// geometry if active ∪ the active children's boxes through their local matrices, empty: invalid),
+// W(c), its world matrix (the centres included), and Π(c), the product of the scalings of the
+// container and its ancestors. One implementation for `#c*BOUNDING_BOX GET` and the script members;
+// always from the live model (deviation D7).
+struct ContainerFrame {
+    render::BoundingBox box;
+    render::Mat4d world = render::Mat4d::identity();
+    render::Vec3d scaling{1, 1, 1};
+};
+ContainerFrame containerFrame(Runtime &rt, Scene &s, const Container &k);
 QString channelClassOf(Runtime &rt, Handle channel);
 QString keyClassOf(Runtime &rt, Handle key);
 QString v4LightClassName(quint32 classId); // "SpotLight" … (R4L§7)
@@ -47,8 +59,9 @@ void dropChannels(Runtime &rt, Container &k, const QString &owner);
 void cacheItem(Runtime &rt, const codec::AssetItem &it);
 // An icon unit stream with its JPEG replaced by `image` (CmdArchive.cpp).
 QByteArray iconStreamWith(const QByteArray &stream, const QImage &image);
-// A TransparentIcon unit stream with its pixels replaced by `image` (RGBA, scaled to the unit's size).
-QByteArray transparentIconStreamWith(const QByteArray &stream, const QImage &image);
+// A TransparentIcon unit stream with its pixels replaced by `image` (RGBA, scaled to the unit's
+// size, or with `ownSize` the unit takes the image's size).
+QByteArray transparentIconStreamWith(const QByteArray &stream, const QImage &image, bool ownSize = false);
 // The classic material slot with the default material (CmdSlots.cpp).
 bool installClassicMaterial(Runtime &rt, Container &k);
 // The value (0410) of container slot `key` for writing (CmdSlots.cpp). A saved
@@ -212,7 +225,8 @@ private:
     Reply importerGroup(ParsedCommand &c);                             // CmdFonts.cpp (AD§5.5)
     Reply importTaskObject(Handle h, ParsedCommand &c, int first);     // CmdFonts.cpp
     Reply fontImport(ParsedCommand &c);                                // CmdFonts.cpp: FONT IMPORT (AD§5.3, §5.4)
-    Reply fontLibraryGroup(ParsedCommand &c);                          // CmdFonts.cpp: FONT_LIBRARY*FONT_FACE SEARCH (AD§5.2)
+    Reply fontLibraryGroup(ParsedCommand &c);                          // CmdFonts.cpp: FONT_LIBRARY … (AD§5.2, TV§3.5)
+    Reply fontFaceObject(const codec::AssetId &id, ParsedCommand &c, int first); // CmdFonts.cpp: FONT_FACE*<uuid>*… (TV§3.5)
     Reply fbxTaskObject(Handle h, ParsedCommand &c, int first);        // CmdFbxImport.cpp (FX§1.2)
     Reply fbxImport(FbxImportTask task, const QString &wireFile, bool sceneImportRoute); // FX§1.2, §1.3
     Reply databaseGroup(ParsedCommand &c, Interpreter::Outcome *async);
@@ -297,6 +311,10 @@ public:
     Reply liveImageObject(int channel, ParsedCommand &c, int first);      // #h of a channel's image
     // `#c*IMAGE SET` (imageSet: TARGET → TEXTURE, refused for a DVE) or `#c*TEXTURE*IMAGE SET`.
     Reply assignLiveTexture(Container &k, int channel, bool imageSet);
+    // `IMAGE SET BUILT_IN*IMAGE*DYNAMIC_TEXTURE` / `…*DYNAMIC_SCENE` (dynamic-texture.md DT§1) and
+    // `#c*TEXTURE*IMAGE*DYNAMIC*…` (DT§2; nullopt: not such a property).
+    Reply assignDynamicTexture(Container &k, bool scene);
+    std::optional<Reply> dynamicTextureProps(Container &k, const QString &prop, ParsedCommand &c);
     // A V4 slot value made the Live form (LI§3.2); `refused`: the channel is a DVE.
     bool writeLiveSlot(Container &k, Element *slotValue, int channel, bool *refused);
     std::optional<Reply> liveTextureRead(Container &k, const QString &prop);
@@ -371,8 +389,13 @@ public:
     Handle imageHandle(Scene &s, const codec::AssetId &id);
     Handle fontHandle(Scene &s, const codec::AssetId &id);
     int referenceIndex(Scene &s, const codec::AssetId &id);
-    Reply assignFontFace(Container &k, ParsedCommand &c); // R2k
+    Reply assignFontFace(Container &k, ParsedCommand &c, int first, int end); // R2k; records [first, end), end < 0: the whole text
+    Reply textFaceList(Scene &s, const codec::Element *table); // CmdFonts.cpp: #c*GEOM*FONT_FACE LIST (TV§3.2)
     Reply assignClassicFont(Handle container, const codec::AssetId &id); // MA-1 (CmdPlugin.cpp)
+    // Classic text effects (CmdClassicText.cpp; text-effects.md TE§2–§8): the properties below
+    // `#c*GEOM*` of a classic text; nullopt: not one of them.
+    std::optional<Reply> classicText(Container &k, ParsedCommand &c, const QStringList &steps);
+    Reply assignClassicShadowFont(Handle container, const codec::AssetId &id); // DROP_SHADOW*FONT SET (TE§2.1)
     void loadingInformation(const codec::AssetId &id, const char *kind);
     Reply assignSubscene(Handle container, const codec::AssetId &id);
     Reply assignGeometry(Handle container, const codec::AssetId &id);        // CmdGeometry.cpp
@@ -389,6 +412,10 @@ public:
     // definition as the reference <0004 [i]> into s.references; false when
     // the container's definition is local or edited.
     bool materialReferenceValue(Scene &s, const Container &k, codec::Element *slotValue);
+    // A save's form of a shader instance `inst` (0A80, of the saved copy) of container `k`
+    // (PSH§2.4 [V]): a container reference that names no container is written empty, and a hosted
+    // class's save-time numbers (PARM.set_saved_number: SoftMask's tracked centre) replace the values.
+    void shaderSaveValues(Scene &s, Container &k, codec::Element *inst);
     Reply saveMaterialAsset(Container &k, const QString &target, bool definition);
     std::optional<Reply> customGeometry(Container &k, ParsedCommand &c, int first);
     // Merge / split (CmdMerge.cpp; merge-split-geometry.md MS§3, §4) and the geometry

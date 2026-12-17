@@ -176,8 +176,9 @@ PluginsDock::PluginsDock(QWidget *parent)
     m_kind->addItem(theme::icon(QStringLiteral("function-plugin")), tr("Container"),
                     int(PluginInfo::Kind::ContainerFunction));
     m_kind->addItem(theme::icon(QStringLiteral("scene")), tr("Scene"), int(PluginInfo::Kind::SceneFunction));
-    // Shader and renderer-shader plugins are not listed: OBC Editor cannot add them anywhere
-    // (OBC: removed, user decision 2026-11-20).
+    // Classic shader plugins (`#c*SHADER SET`, PSH§2.5). Renderer-shader plugins are not listed:
+    // the kind is reserved, nothing attaches one (specs/plugins/sdk/README.md).
+    m_kind->addItem(theme::icon(QStringLiteral("shader-plugin")), tr("Shader"), int(PluginInfo::Kind::Shader));
     m_kind->addItem(theme::icon(QStringLiteral("image-plugin")), tr("Image"), int(PluginInfo::Kind::Image));
     m_kind->addItem(theme::icon(QStringLiteral("alpha")), tr("Built-in"), int(PluginInfo::Kind::BuiltIn));
     m_kind->addItem(theme::icon(QStringLiteral("material")), tr("Material"), int(PluginInfo::Kind::MaterialDefinition));
@@ -252,10 +253,10 @@ void PluginsDock::retryIcons()
 }
 
 namespace {
-// Shader plugins cannot be added to anything in OBC Editor: not listed.
+// Renderer-shader plugins cannot be added to anything (the kind is reserved): not listed.
 bool listed(const PluginInfo &p)
 {
-    return p.kind != PluginInfo::Kind::Shader && p.kind != PluginInfo::Kind::RendererShader;
+    return p.kind != PluginInfo::Kind::RendererShader;
 }
 } // namespace
 
@@ -331,7 +332,7 @@ QPixmap PluginsDock::fallbackIcon(const PluginInfo &p) const
             {QStringLiteral("EXTRUSION"), QStringLiteral("extrusion")},
             {QStringLiteral("GLOW"), QStringLiteral("glow")}, {QStringLiteral("CLIPPER_TARGET"), QStringLiteral("clipper")},
             {QStringLiteral("LOOK_AT"), QStringLiteral("look-at")}, {QStringLiteral("PRIORITY"), QStringLiteral("zsort")},
-            {QStringLiteral("WINDOW_MASK"), QStringLiteral("window-mask")}, {QStringLiteral("INSTANCING_PLUGIN"), QStringLiteral("instancing")},
+            {QStringLiteral("WINDOW_MASK"), QStringLiteral("window-mask")}, {QStringLiteral("MASK_SOURCE"), QStringLiteral("mask-source")}, {QStringLiteral("MASK_TARGET"), QStringLiteral("mask-target")}, {QStringLiteral("INSTANCING_PLUGIN"), QStringLiteral("instancing")},
             {QStringLiteral("INSTANCING_PRODUCER_PLUGIN"), QStringLiteral("instancing")}, {QStringLiteral("PROJECTOR"), QStringLiteral("projector")},
             {QStringLiteral("PROJECTION_TARGET"), QStringLiteral("projector")}, {QStringLiteral("VIRTUAL_WINDOW"), QStringLiteral("virtual-window")},
                 {QStringLiteral("SHADOW_CASTER"), QStringLiteral("shadow-caster")}, {QStringLiteral("SHADOW_RECEIVER"), QStringLiteral("shadow-receiver")}};

@@ -1098,40 +1098,135 @@ QList<FieldDef> sceneSettingsFields()
     return f;
 }
 
+static QList<FieldDef> textV4BaseFields(const QString &selectAll);
+
 QList<FieldDef> textV4Fields()
 {
     const QString selectAll = QStringLiteral("*EDITOR*SELECT ALL");
+    QList<FieldDef> fields = textV4BaseFields(selectAll);
+    const auto list = [](std::initializer_list<double> values) { return QVariant::fromValue(QList<double>(values)); };
+    // TV§10 (M8), "Font Effects": per face of the text Bold, Shear, Offset and Scale, two
+    // numbers each in em (TV§8). `FONT_EFFECT*/<face>*BOLD GET <face>`, `… SET <x> <y> <face>`;
+    // a face the text does not have answers an error, and its rows are not shown.
+    for (int face = 0; face < kTextV4EffectFaces; ++face) {
+        const QString base = QStringLiteral("FONT_EFFECT*/%1*").arg(face), index = QString::number(face);
+        const QString of = kTextV4EffectFaces > 1 ? QStringLiteral(" (Face %1)").arg(face + 1) : QString();
+        fields << FieldDef::floats(base + QStringLiteral("BOLD"), QStringLiteral("Font Effect Bold") + of, 2, list({0, 0})).withArgumentLast(index)
+               << FieldDef::floats(base + QStringLiteral("SHEAR"), QStringLiteral("Font Effect Shear") + of, 2, list({0, 0})).withArgumentLast(index)
+               << FieldDef::floats(base + QStringLiteral("OFFSET"), QStringLiteral("Font Effect Offset") + of, 2, list({0, 0})).withArgumentLast(index)
+               << FieldDef::floats(base + QStringLiteral("SCALE"), QStringLiteral("Font Effect Scale") + of, 2, list({1, 1})).withArgumentLast(index);
+    }
+    // TV§10 (M8), "Sharp": Draw as Texture with its level of detail and blur (TV§7.1).
+    fields << FieldDef::boolean(QStringLiteral("RENDERING*RAZOR*OFFSCREEN*ENABLE"), QStringLiteral("Draw as Texture"), false)
+           << FieldDef::number(QStringLiteral("RENDERING*RAZOR*OFFSCREEN*LOD"), QStringLiteral("Level of Details"), 4.0)
+           << FieldDef::number(QStringLiteral("RENDERING*RAZOR*OFFSCREEN*BLUR"), QStringLiteral("Blur"), 0.0);
+    // TV§10 (M4), "Geometry": the text's own extrusion (its other properties answer only
+    // while it is on, TV§14.1 A) and the texture coordinates (TV§7.2).
+    const QString ex = QStringLiteral("RENDERING*GEOMETRY*EXTRUSION*");
+    fields << FieldDef::boolean(ex + QStringLiteral("ACTIVE"), QStringLiteral("Extrusion"), false)
+           << FieldDef::enumeration(ex + QStringLiteral("BTYPE"), QStringLiteral("Extrusion Type"),
+                                    items({{"TYPE1", "Type 1"}, {"TYPE2", "Type 2"}, {"TYPE3", "Type 3"}, {"TYPE4", "Type 4"}, {"TYPE5", "Type 5"},
+                                           {"TYPE6", "Type 6"}, {"TYPE7", "Type 7"}, {"TYPE8", "Type 8"}, {"TYPE9", "Type 9"}}),
+                                    QStringLiteral("TYPE1"))
+           << FieldDef::number(ex + QStringLiteral("DEPTH"), QStringLiteral("Extrusion Depth"), 10.0)
+           << FieldDef::number(ex + QStringLiteral("BSIZE"), QStringLiteral("Extrusion Size"), 0.0)
+           << FieldDef::number(ex + QStringLiteral("SHADING_ANGLE"), QStringLiteral("Extrusion Shading Angle"), 30.0)
+           << FieldDef::boolean(ex + QStringLiteral("BACKFACE"), QStringLiteral("Visualise Backface"), true)
+           << FieldDef::enumeration(QStringLiteral("TEXGEN*MODE"), QStringLiteral("Cubic Mode"), items({{"OFF", "Off"}, {"CUBIC", "Cubic"}}), QStringLiteral("OFF"))
+           << FieldDef::floats(QStringLiteral("TEXGEN*CUBIC*SCALING"), QStringLiteral("Texture Scaling"), 3, list({1, 1, 1}))
+           << FieldDef::floats(QStringLiteral("TEXGEN*CUBIC*TRANSLATION"), QStringLiteral("Texture Translation"), 3, list({0, 0, 0}))
+           << FieldDef::floats(QStringLiteral("TEXGEN*CUBIC*ROTATION"), QStringLiteral("Texture UV Rotation"), 3, list({0, 0, 0}));
+    return fields;
+}
+
+static QList<FieldDef> textV4BaseFields(const QString &selectAll)
+{
     return {
         FieldDef::rawString(QStringLiteral("UTF8_TEXT"), QStringLiteral("Text")),
         // Engine 600 <-> guide "60.0": shown as value / 10 ([I] M4-G9).
         [&] {
             FieldDef f = FieldDef::integer(QStringLiteral("EDITOR*FONT_SIZE"), QStringLiteral("Font Size"), 60.0, 0, 10000)
                              .scaled(0.1)
-                             .before(selectAll);
+                             .before(selectAll)
+                             .mixedWhenEmpty();
             f.integerDisplay = false;
             return f;
         }(),
-        FieldDef::color(QStringLiteral("EDITOR*COLOR"), QStringLiteral("Text Color"), rgba(1, 1, 1)).before(selectAll),
+        FieldDef::color(QStringLiteral("EDITOR*COLOR"), QStringLiteral("Text Color"), rgba(1, 1, 1)).before(selectAll).mixedWhenEmpty(),
+        // TV§10 (M7): the styles of the selected characters. A GET over characters that differ
+        // answers nothing (TV§3.1): shown as mixed. The selection itself, to follow the renderer's.
+        FieldDef::enumeration(QStringLiteral("EDITOR*MODIFIER"), QStringLiteral("Modifier"),
+                              items({{"NONE", "None"}, {"SUBSCRIPT", "Subscript"}, {"SUPERSCRIPT", "Superscript"}}), QStringLiteral("NONE"))
+            .before(selectAll)
+            .mixedWhenEmpty(),
+        FieldDef::boolean(QStringLiteral("EDITOR*UNDERLINE"), QStringLiteral("Underline"), false).before(selectAll).mixedWhenEmpty(),
+        FieldDef::number(QStringLiteral("EDITOR*UNDERLINE*THICKNESS_REL"), QStringLiteral("Underline Thickness Relative"), 0.08).before(selectAll).mixedWhenEmpty(),
+        FieldDef::number(QStringLiteral("EDITOR*UNDERLINE*THICKNESS_ABS"), QStringLiteral("Underline Thickness Absolute"), 0.0).before(selectAll).mixedWhenEmpty(),
+        FieldDef::number(QStringLiteral("EDITOR*UNDERLINE*OFFSET_REL"), QStringLiteral("Underline Offset Relative"), 0.0).before(selectAll).mixedWhenEmpty(),
+        FieldDef::number(QStringLiteral("EDITOR*UNDERLINE*OFFSET_ABS"), QStringLiteral("Underline Offset Absolute"), 0.0).before(selectAll).mixedWhenEmpty(),
+        FieldDef::enumeration(QStringLiteral("UNDERLINE*POSITIONING"), QStringLiteral("Underline Position"),
+                              items({{"BASELINE", "Baseline"}, {"HALF_DESCENDER", "Half Descender"}, {"DESCENDER", "Descender"}}),
+                              QStringLiteral("HALF_DESCENDER")),
+        FieldDef::text(QStringLiteral("EDITOR*SELECT"), QStringLiteral("Selection")),
         FieldDef::enumeration(QStringLiteral("LAYOUT*HORIZONTAL*ALIGNMENT*HORIZONTAL"), QStringLiteral("Horizontal Alignment"),
                               items({{"LEFT", "Left"}, {"CENTER", "Center"}, {"RIGHT", "Right"}}), QStringLiteral("LEFT")),
         FieldDef::enumeration(QStringLiteral("LAYOUT*HORIZONTAL*ALIGNMENT*VERTICAL"), QStringLiteral("Vertical Alignment"),
                               items({{"TOP", "Top"}, {"MIDDLE", "Middle"}, {"BOTTOM", "Bottom"}}), QStringLiteral("TOP")),
+        // TV§14.1 A: each orientation has its own alignment pair (a vertical text: RIGHT / TOP fresh).
+        FieldDef::enumeration(QStringLiteral("LAYOUT*VERTICAL*ALIGNMENT*HORIZONTAL"), QStringLiteral("Horizontal Alignment (Vertical Text)"),
+                              items({{"LEFT", "Left"}, {"CENTER", "Center"}, {"RIGHT", "Right"}}), QStringLiteral("RIGHT")),
+        FieldDef::enumeration(QStringLiteral("LAYOUT*VERTICAL*ALIGNMENT*VERTICAL"), QStringLiteral("Vertical Alignment (Vertical Text)"),
+                              items({{"TOP", "Top"}, {"MIDDLE", "Middle"}, {"BOTTOM", "Bottom"}}), QStringLiteral("TOP")),
         FieldDef::enumeration(QStringLiteral("WRAPPING*MODE"), QStringLiteral("Wrapping"),
                               items({{"NONE", "None"}, {"WORD", "Word"}, {"SPACE", "Space"}, {"ANY", "Any"}}),
                               QStringLiteral("NONE")),
+        // TV§10: percent fields show the stored value × 100.
         FieldDef::number(QStringLiteral("LINE_HEIGHT*SCALE"), QStringLiteral("Line Height %"), 1.0).scaled(100),
+        FieldDef::number(QStringLiteral("LINE_HEIGHT*EXTEND_REL"), QStringLiteral("Line Height Relative"), 0.0),
         FieldDef::number(QStringLiteral("LINE_HEIGHT*EXTEND_ABS"), QStringLiteral("Leading"), 0.0),
         FieldDef::number(QStringLiteral("TEXT_BOX*WIDTH"), QStringLiteral("Text Box Width"), 0.0, 0),
         FieldDef::number(QStringLiteral("TEXT_BOX*HEIGHT"), QStringLiteral("Text Box Height"), 0.0, 0),
+        FieldDef::enumeration(QStringLiteral("TEXT_BOX*ADJUSTMENT"), QStringLiteral("Text Box Adjustment"),
+                              items({{"NONE", "None"}, {"ALIGNMENT", "Alignment"}, {"FIRST_LINE", "First Line"}}), QStringLiteral("FIRST_LINE")),
+        // TV§10 (M6): the orientation, and the direction that belongs to each one.
+        FieldDef::enumeration(QStringLiteral("LAYOUT"), QStringLiteral("Orientation"), items({{"HORIZONTAL", "Horizontal"}, {"VERTICAL", "Vertical"}}),
+                              QStringLiteral("HORIZONTAL")),
+        FieldDef::enumeration(QStringLiteral("LAYOUT*HORIZONTAL*SCRIPT_DIRECTION"), QStringLiteral("Script Direction"),
+                              items({{"LEFT_TO_RIGHT", "Left to right"}, {"RIGHT_TO_LEFT", "Right to left"}}), QStringLiteral("LEFT_TO_RIGHT")),
+        // A text made vertical has its columns right to left (what LAYOUT SET VERTICAL writes).
+        FieldDef::enumeration(QStringLiteral("LAYOUT*VERTICAL*COLUMN_PROGRESSION"), QStringLiteral("Column Order"),
+                              items({{"LEFT_TO_RIGHT", "Left to right"}, {"RIGHT_TO_LEFT", "Right to left"}}), QStringLiteral("RIGHT_TO_LEFT")),
+        // Letter spacing is a style of the characters: select all first, like the size and the colour.
+        FieldDef::number(QStringLiteral("EDITOR*LETTER_SPACING*SCALE"), QStringLiteral("Letter Spacing %"), 1.0).scaled(100).before(selectAll).mixedWhenEmpty(),
+        FieldDef::number(QStringLiteral("EDITOR*LETTER_SPACING*EXTEND_REL"), QStringLiteral("Letter Spacing Relative"), 0.0).before(selectAll).mixedWhenEmpty(),
+        FieldDef::number(QStringLiteral("EDITOR*LETTER_SPACING*EXTEND_ABS"), QStringLiteral("Letter Spacing Absolute"), 0.0).before(selectAll).mixedWhenEmpty(),
+        // TV§10 (M5): automatic font size (the sizes shown as value / 10, like the font size) and tabs.
+        FieldDef::boolean(QStringLiteral("AUTO_FONT_SIZE*ACTIVE"), QStringLiteral("Automatic Font Size"), false),
+        [] {
+            FieldDef f = FieldDef::integer(QStringLiteral("AUTO_FONT_SIZE*MIN_SIZE"), QStringLiteral("Automatic Font Size Minimum"), 10.0, 0, 10000).scaled(0.1);
+            f.integerDisplay = false;
+            return f;
+        }(),
+        [] {
+            FieldDef f = FieldDef::integer(QStringLiteral("AUTO_FONT_SIZE*MAX_SIZE"), QStringLiteral("Automatic Font Size Maximum"), 60.0, 0, 10000).scaled(0.1);
+            f.integerDisplay = false;
+            return f;
+        }(),
+        FieldDef::enumeration(QStringLiteral("WHITESPACE*TAB_MODE"), QStringLiteral("Tab Mode"),
+                              items({{"TAB_STOP", "Tab Stop"}, {"SPACE", "Space"}, {"GLYPH", "Glyph"}}), QStringLiteral("TAB_STOP")),
+        FieldDef::number(QStringLiteral("WHITESPACE*TAB_STOP_WIDTH"), QStringLiteral("Tab Stop Width"), 240.0, 0),
         FieldDef::enumeration(QStringLiteral("RENDERING*METHOD"), QStringLiteral("Rendering Method"),
-                              items({{"GEOMETRY", "Geometry"}, {"RAZOR", "Razor"}}), QStringLiteral("RAZOR")),
+                              items({{"GEOMETRY", "Geometry"}, {"RAZOR", "Sharp"}}), QStringLiteral("RAZOR")),
+        FieldDef::enumeration(QStringLiteral("RENDERING*BOUNDING_BOX*TYPE"), QStringLiteral("Bounding Box"),
+                              items({{"TYPOGRAPHIC", "Typographic"}, {"GEOMETRIC", "Geometric"}, {"TEXT_BOX", "Text Box"}}),
+                              QStringLiteral("TYPOGRAPHIC")),
         FieldDef::fontSlot(QStringLiteral("EDITOR*FONT_FACE"), QStringLiteral("Font")).before(selectAll),
     };
 }
 
-QList<FieldDef> classicTextFields()
+QList<FieldDef> classicTextFields(bool effects)
 {
-    return {
+    QList<FieldDef> f{
         FieldDef::rawString(QStringLiteral("TEXT"), QStringLiteral("Text")).stripTrailingNewline(),
         FieldDef::enumeration(QStringLiteral("ORIENTATION"), QStringLiteral("Horizontal Orientation"),
                               items({{"LEFT", "Left"},
@@ -1145,7 +1240,8 @@ QList<FieldDef> classicTextFields()
                               items({{"TOP", "Top"}, {"FIRST_LINE", "First Line"}, {"CENTER", "Center"}, {"BOTTOM", "Bottom"}}),
                               QStringLiteral("FIRST_LINE")),
         FieldDef::fontSlot(QStringLiteral("FONT"), QStringLiteral("Font")),
-        FieldDef::number(QStringLiteral("KERNING"), QStringLiteral("Kerning"), 0.0),
+        // TE§9: "Kerning" is the kerning at the cursor (PROP*KERNING); KERNING is the letter spacing.
+        FieldDef::number(QStringLiteral("KERNING"), QStringLiteral("Letter Spacing"), 0.0),
         FieldDef::number(QStringLiteral("WORD_SPACING"), QStringLiteral("Word Spacing"), 0.0),
         FieldDef::number(QStringLiteral("LINE_SPACING"), QStringLiteral("Leading"), 0.0),
         FieldDef::boolean(QStringLiteral("TBOX*STATE"), QStringLiteral("Active"), false),
@@ -1154,6 +1250,64 @@ QList<FieldDef> classicTextFields()
         FieldDef::number(QStringLiteral("TBOX*WIDTH"), QStringLiteral("Width"), 500.0, 0),
         FieldDef::number(QStringLiteral("TBOX*HEIGHT"), QStringLiteral("Height"), 500.0, 0),
     };
+    if (!effects)
+        return f;
+    // The tabs of the Classic Text Editor (specs/render/text-effects.md TE§9). The labels are
+    // the rows'; the undo labels name the group where a label alone would not tell.
+    const pv::EnumItems types = items({{"NONE", "Geometry"}, {"T", "Texture"}, {"PATH", "Path"}, {"VECTTEX", "Sharp"}});
+    // "Anisotropic: mip-map or a filter rate" (TE§9); the value is a number (TE§3.1).
+    const pv::EnumItems rates = items({{"0", "Mip-Map"}, {"2", "2X"}, {"4", "4X"}, {"8", "8X"}, {"16", "16X"}});
+    const auto grey = [](double v, double a) { return QVariant::fromValue(QList<double>{v, v, v, a}); };
+    const QString sh = QStringLiteral("DROP_SHADOW*");
+    f << FieldDef::rawString(QStringLiteral("CHAR"), QStringLiteral("Justification Char"))
+      // Basic
+      << FieldDef::boolean(QStringLiteral("USEUNDER_LINE"), QStringLiteral("Underline"), false)
+      << FieldDef::number(QStringLiteral("PROP*KERNING"), QStringLiteral("Kerning"), 0.0).withArgument(QStringLiteral("1.0"))
+      << FieldDef::boolean(QStringLiteral("USEFIXED"), QStringLiteral("Fixed"), false).undoAs(QStringLiteral("Fixed Letter Spacing"))
+      << FieldDef::enumeration(QStringLiteral("UNDERLINE_TYPE"), QStringLiteral("Include Space"),
+                               items({{"INCLUDE_SPACE", "Include Space"}, {"EXCLUDE_SPACE", "Exclude Space"}}), QStringLiteral("EXCLUDE_SPACE"))
+             .undoAs(QStringLiteral("Underline Include Space"))
+      << FieldDef::number(QStringLiteral("UNDERLINE"), QStringLiteral("Position"), 0.0).undoAs(QStringLiteral("Underline Position"))
+      << FieldDef::number(QStringLiteral("UNDERLINE_SIZE"), QStringLiteral("Width"), 1.0, 0.1).undoAs(QStringLiteral("Underline Width"))
+      << FieldDef::boolean(QStringLiteral("MATERIAL*COLOR_ENABLE"), QStringLiteral("Colored"), false)
+      << FieldDef::boolean(QStringLiteral("MATERIAL*ENLIGHTED"), QStringLiteral("Lighted"), false)
+      << FieldDef::color(QStringLiteral("MATERIAL*COLOR"), QStringLiteral("Color"), grey(1, 1)).undoAs(QStringLiteral("Text Color"))
+      << FieldDef::enumeration(QStringLiteral("TEXT_TYPE"), QStringLiteral("Type"), types, QStringLiteral("NONE")).undoAs(QStringLiteral("Text Type"))
+      << FieldDef::enumeration(QStringLiteral("DETAIL"), QStringLiteral("Detail"),
+                               items({{"AUTO", "Auto"}, {"1", "1"}, {"2", "2"}, {"3", "3"}, {"4", "4"}, {"5", "5"}, {"6", "6"}}),
+                               QStringLiteral("AUTO"))
+      << FieldDef::number(QStringLiteral("SHARPEN"), QStringLiteral("Sharpen"), 0.0)
+      << FieldDef::enumeration(QStringLiteral("ANISOTROPY"), QStringLiteral("Anisotropic"), rates, QStringLiteral("4"))
+      // Shadow
+      << FieldDef::boolean(QStringLiteral("DROP_SHADOW"), QStringLiteral("Shadow"), false)
+      << FieldDef::fontSlot(sh + QStringLiteral("FONT"), QStringLiteral("Font")).undoAs(QStringLiteral("Shadow Font"))
+      << FieldDef::number(sh + QStringLiteral("DIRECTION"), QStringLiteral("Direction"), 320.0, 0, 360).undoAs(QStringLiteral("Shadow Direction"))
+      << FieldDef::number(sh + QStringLiteral("DISTANCE"), QStringLiteral("Distance"), 10.0, 0).undoAs(QStringLiteral("Shadow Distance"))
+      << FieldDef::number(sh + QStringLiteral("Z_OFFSET"), QStringLiteral("Z-Offset"), -0.5).undoAs(QStringLiteral("Shadow Z-Offset"))
+      << FieldDef::number(sh + QStringLiteral("MATERIAL*ALPHA"), QStringLiteral("Alpha"), 100.0, 0, 100).undoAs(QStringLiteral("Shadow Alpha"))
+      << FieldDef::boolean(sh + QStringLiteral("MATERIAL*COLOR_ENABLE"), QStringLiteral("Color"), false).undoAs(QStringLiteral("Shadow Colored"))
+      << FieldDef::color(sh + QStringLiteral("MATERIAL*COLOR"), QStringLiteral("Color"), grey(0.8, 1)).undoAs(QStringLiteral("Shadow Color"))
+      << FieldDef::boolean(sh + QStringLiteral("MATERIAL*ENLIGHTED"), QStringLiteral("Lighted"), false).undoAs(QStringLiteral("Shadow Lighted"))
+      << FieldDef::enumeration(sh + QStringLiteral("TEXT_TYPE"), QStringLiteral("Type"), types, QStringLiteral("T")).undoAs(QStringLiteral("Shadow Type"))
+      << FieldDef::number(sh + QStringLiteral("SHARPEN"), QStringLiteral("Sharpen"), 0.0).undoAs(QStringLiteral("Shadow Sharpen"))
+      << FieldDef::enumeration(sh + QStringLiteral("ANISOTROPY"), QStringLiteral("Anisotropic"), rates, QStringLiteral("4"))
+             .undoAs(QStringLiteral("Shadow Anisotropic"))
+      // Special
+      << FieldDef::enumeration(QStringLiteral("TEXT_DIRECTION"), QStringLiteral("Direction"),
+                               items({{"LEFT_TO_RIGHT", "Left to Right"},
+                                      {"RIGHT_TO_LEFT", "Right to Left"},
+                                      {"TOP_TO_BOTTOM", "Downwards"},
+                                      {"BOTTOM_TO_TOP", "Upwards"}}),
+                               QStringLiteral("LEFT_TO_RIGHT"))
+             .undoAs(QStringLiteral("Text Direction"));
+    return f;
+}
+
+QString classicTextPosition(const QString &text, int cursor)
+{
+    const QString before = text.left(std::clamp(cursor, 0, int(text.size())));
+    const qsizetype lineStart = before.lastIndexOf(u'\n') + 1;
+    return QStringLiteral("%1.%2").arg(before.count(u'\n') + 1).arg(before.mid(lineStart).toUcs4().size());
 }
 
 QList<FieldDef> containerFields()
@@ -1262,6 +1416,8 @@ EditorKind classify(const ContainerData::Property &p)
     }
     if (k == QLatin1String("FUNCTION"))
         return EditorKind::FunctionPlugin;
+    if (k == QLatin1String("SHADER") && p.typeId.startsWith(QLatin1String("BUILT_IN*SHADER*")))
+        return EditorKind::ShaderPlugin; // `{BUILT_IN*SHADER*SoftMask SHADER #c*SHADER}` (PSH§2.5)
     if (k == QLatin1String("SCRIPT"))
         return EditorKind::Script; // `{SCRIPT SCRIPT #c*SCRIPT {ICON …}}` (M6§8.1)
     if (k == QLatin1String("MATERIAL"))
@@ -1352,6 +1508,7 @@ QString editorKindName(EditorKind k)
     case EditorKind::TextClassic: return QStringLiteral("Classic Text");
     case EditorKind::GeometryPlugin: return QStringLiteral("Geometry");
     case EditorKind::FunctionPlugin: return QStringLiteral("Function");
+    case EditorKind::ShaderPlugin: return QStringLiteral("Shader");
     case EditorKind::Script: return QStringLiteral("Script");
     case EditorKind::None: break;
     }
@@ -1393,9 +1550,20 @@ TreeItem iconItemFor(const ContainerData::Property &p, const QList<TreeItem> &ro
         want = TreeItem::Kind::BuiltIn;
         name = p.kind;
     }
+    // The shader's class is in the type id (`BUILT_IN*SHADER*SoftMask`): its class icon.
+    const QString shader = p.kind == QLatin1String("SHADER") && p.typeId.startsWith(QLatin1String("BUILT_IN*SHADER*")) ? p.typeId.mid(16) : QString();
     for (const TreeItem &i : rowItems)
-        if (i.kind == want && (name.isEmpty() || i.name == name))
-            return i;
+        if (i.kind == want && (name.isEmpty() || i.name == name)) {
+            TreeItem out = i;
+            if (!shader.isEmpty())
+                out.cls = shader;
+            return out;
+        }
+    if (!shader.isEmpty()) {
+        TreeItem out = TreeItem::fromToken(p.location);
+        out.cls = shader;
+        return out;
+    }
     if (!p.icon.isEmpty() && p.icon.contains(u'#'))
         return TreeItem::fromToken(p.icon);
     return TreeItem::fromToken(p.location);

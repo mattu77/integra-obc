@@ -1,6 +1,7 @@
-<!-- ImageMask: an icon drawn for OBC (SK§8.2) -->
+<!-- ImageMask: an icon drawn for OBC (SK§8.2): a picture (hills and sun) cut into the object: its bright parts show, the rest is masked away -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="8" y="12" width="48" height="40" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-  <path d="M12 46 L26 30 L36 40 L44 32 L52 46 Z" fill="currentColor"/>
-  <circle cx="44" cy="22" r="4" fill="currentColor"/>
+  <rect x="8" y="12" width="48" height="40" rx="3" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-dasharray="5 5"/>
+  <path d="M8 49 L8 42 L22 26 L33 38 L41 30 L56 46 L56 49 A3 3 0 0 1 53 52 L11 52 A3 3 0 0 1 8 49 Z" fill="currentColor" fill-opacity="0.85"/>
+  <circle cx="44" cy="21" r="5" fill="currentColor" fill-opacity="0.85"/>
+  <path d="M8 42 L22 26 L33 38 L41 30 L56 46" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 </svg>

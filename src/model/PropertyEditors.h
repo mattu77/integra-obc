@@ -78,7 +78,15 @@ QList<FieldDef> sceneLightFields();        // P§8.1, object #S*LIGHT<n>
 QList<FieldDef> v4LightFields();           // P§8.2, object #c*LIGHT
 QList<FieldDef> sceneSettingsFields();     // P§9, object #S
 QList<FieldDef> textV4Fields();            // P§10.1, object #c*GEOM
-QList<FieldDef> classicTextFields();       // P§10.2, object #c*GEOM
+// The faces of a V4 text whose font effects have rows (TV§10 "Font Effects"): the first four.
+inline constexpr int kTextV4EffectFaces = 4;
+// P§10.2 and, with `effects`, the tabs of the Classic Text Editor (render/text-effects.md
+// TE§9), object #c*GEOM. Without: the fields a classic text has in a V4 scene, where the
+// effects are not drawn.
+QList<FieldDef> classicTextFields(bool effects = true);
+// The `<line>.<column>` position (TE§7.1: line from 1, column from 0, in characters) of the
+// cursor at UTF-16 index `cursor` of `text`.
+QString classicTextPosition(const QString &text, int cursor);
 QList<FieldDef> containerFields();         // NAME, GUI_COLOR_INDEX (object #c)
 
 // Image maps of the V4 materials, in UI order (ui §6.2).
@@ -143,6 +151,7 @@ enum class EditorKind {
     TextClassic,
     GeometryPlugin,
     FunctionPlugin,
+    ShaderPlugin, // a classic shader plugin (`#c*SHADER`, specs/plugins/shaders.md): the generated page
     Script, // a container's script parameters (script/sg.md VSG§5)
     None, // generic "no editor yet" page with the on/off switch
 };

@@ -1,5 +1,8 @@
 #include "OwnTemplates.h"
 
+#include "ClassicText.h"
+#include "V4Text.h"
+
 #include "Elements.h"
 
 #include "codec/AssetData.h"
@@ -150,11 +153,7 @@ constexpr quint16 GeometryConst051D = 0x051D, GeometryConst0528 = 0x0528, Geomet
 constexpr quint16 LodTable = 0x0521, LodFirst = 0x051F, LodSecond = 0x0520, GeometryFlags = 0x1820;
 constexpr quint16 PluginInstance = 0x0524, PluginName = 0x0623, PluginParameters = 0x0624, PluginActive = 0x0621;
 constexpr quint16 FunctionList = 0x04E0, FunctionItems = 0x04E1;
-constexpr quint16 V4Text = 0x20F3, V4TextProperties = 0x20F4, V4TextStyle = 0x20F5;
-constexpr quint16 ClassicText = 0x0550, ClassicTextString = 0x056E, ClassicTextOrientation = 0x0557;
-// Spacing of a classic text (specs/render/text-spacing.md RTS§1).
-constexpr quint16 ClassicLineSpacing = 0x0556, ClassicDefaultRecord = 0x0555, ClassicRecord = 0x0558;
-constexpr quint16 ClassicKerning = 0x0566, ClassicWordSpacing = 0x056B;
+constexpr quint16 V4Text = 0x20F3; // its table: V4Text.h
 
 // Built-in properties (S§9).
 constexpr quint16 TextureObject = 0x0770, TexMapping = 0x077F, TexEnvironment = 0x0776, TexQuality = 0x077B, TexWrap = 0x0780;
@@ -551,77 +550,33 @@ Element pluginGeometry(const QString &pluginName, std::vector<Element> channels 
     return geometryHolder(QStringLiteral("Plugin"), kKindPlugin, pluginInstance(id::PluginInstance, pluginName, false, std::move(channels)));
 }
 
-// One character style of a V4 text (S§8.6): schema, face index, font size, colour.
-constexpr quint32 kTextSchemaKey = 0xFFFF, kTextSchema = 0x00053001;
-constexpr quint32 kStyleFace = 1, kStyleFontSize = 2, kStyleColor = 0x3001;
-constexpr quint32 kDefaultFontSize = 600;
-
-Element textStyle()
-{
-    Element s(id::V4TextStyle);
-    s.appendChild(entry(kTextSchemaKey, u32Bytes(kTextSchema)));
-    s.appendChild(entry(kStyleFace, u16Bytes(0)));
-    s.appendChild(entry(kStyleFontSize, u32Bytes(kDefaultFontSize)));
-    s.appendChild(entry(kStyleColor, f32Bytes({1, 1, 1, 1})));
-    return s;
-}
-
-// A V4 text (S§8.6, specs/render/text-fix.md §1): the text, the faces it uses (none: the
-// default font), one style record per character + 1, the editor's style, and the layout
-// keys the renderer reads.
+// A V4 text (S§8.6, specs/render/text-v4.md TV§2.1): the complete table of the 5.3.0 schema
+// with the fresh values, no face (the default font), one style record per character + 1.
 Element v4TextGeometry(const QString &string)
 {
-    constexpr quint32 kText = 1, kFaces = 2, kEditorStyle = 4, kRecords = 8;
-    constexpr quint32 kBoxWidth = 0x1001, kBoxHeight = 0x1002, kBoxAdjustment = 0x1003, kWrapping = 0x1101;
-    constexpr quint32 kLayout2001 = 0x2001, kLayout2002 = 0x2002; // the LAYOUT pair: 1 / 3 HORIZONTAL, 3 / 2 VERTICAL
-    constexpr quint32 kHorizontalAlignment = 0x2003, kVerticalAlignment = 0x2004;
-    constexpr quint32 kRenderingMethod = 0x3001, kLineHeightScale = 0x4001;
-    constexpr quint8 kAlignLeft = 1, kAlignTop = 1, kWrapNone = 1, kAdjustFirstLine = 3, kMethodRazor = 1;
-
-    Element props(id::V4TextProperties);
-    props.appendChild(entry(kTextSchemaKey, u32Bytes(kTextSchema)));
-    props.appendChild(entry(kText, stringBytes(string)));
-    props.appendChild(entry(kFaces, wrap(id::Value, listCount(0))));
-    props.appendChild(entry(kEditorStyle, wrap(id::Value, textStyle())));
-    const quint32 records = quint32(string.toUcs4().size()) + 1;
-    Element items(id::ListItems);
-    for (quint32 i = 0; i < records; ++i)
-        items.appendChild(textStyle());
-    Element list(id::List);
-    list.appendChild(listCount(records));
-    list.appendChild(std::move(items));
-    props.appendChild(entry(kRecords, wrap(id::Value, std::move(list))));
-    props.appendChild(entry(kBoxWidth, f32Bytes({0})));
-    props.appendChild(entry(kBoxHeight, f32Bytes({0})));
-    props.appendChild(entry(kBoxAdjustment, byte(kAdjustFirstLine)));
-    props.appendChild(entry(kWrapping, byte(kWrapNone)));
-    props.appendChild(entry(kLayout2001, byte(1)));
-    props.appendChild(entry(kLayout2002, byte(3)));
-    props.appendChild(entry(kHorizontalAlignment, byte(kAlignLeft)));
-    props.appendChild(entry(kVerticalAlignment, byte(kAlignTop)));
-    props.appendChild(entry(kRenderingMethod, byte(kMethodRazor)));
-    props.appendChild(entry(kLineHeightScale, f32Bytes({1})));
-
     Element table(id::V4Text);
-    table.appendChild(entry(1, wrap(id::Value, std::move(props))));
+    table.appendChild(entry(1, wrap(id::Value, v4text::freshTable(string))));
     appendTrailer(table);
     return geometryHolder(QStringLiteral("Text"), kKindV4Text, std::move(table));
 }
 
-// A classic text (S§8.2 "Further kinds", specs/render/text.md §1.1, text-spacing.md RTS§1):
-// the string with its trailing line feed, the line spacing, the orientation pair and the
-// default character record with the kerning and the word spacing.
+// A classic text (S§8.2 "Further kinds", specs/render/text.md §1.1, text-spacing.md RTS§1,
+// text-effects.md TE§1): the string with its trailing line feed, the spacing and text box
+// values, the character record at the cursor with both `055C` entries, and the rendering
+// values of TE§1.1 at their defaults (ClassicText.cpp).
 Element classicTextGeometry(const QString &string)
 {
-    constexpr quint32 kHorizontalLeft = 1, kVerticalFirstLine = 6;
-    Element body(id::ClassicText);
-    body.appendChild(text(id::ClassicTextString, string + u'\n'));
-    body.appendChild(f32(id::ClassicLineSpacing, 0));
-    body.appendChild(Element::leaf(id::ClassicTextOrientation, u32Bytes(kHorizontalLeft) + u32Bytes(kVerticalFirstLine)));
-    Element record(id::ClassicRecord);
-    record.appendChild(f32(id::ClassicKerning, 0));
-    record.appendChild(f32(id::ClassicWordSpacing, 0));
-    body.appendChild(wrap(id::ClassicDefaultRecord, std::move(record)));
+    Element body = ctext::defaultBody(string);
+    // The text's own material (TE§4.1): the classic defaults, unlit.
+    Element material = classicMaterial();
+    if (Element *lit = material.child(id::Lit))
+        lit->setPayload(byte(0));
+    Element holder(ctext::OwnMaterial);
+    Element one = u32(id::Box, 0);
+    one.appendChild(std::move(material));
+    holder.appendChild(std::move(one));
+    const int cursor = body.childIndex(ctext::CursorRecord);
+    body.insertChild(body.partOfChild(cursor + 1), std::move(holder));
     return geometryHolder(QStringLiteral("Text"), kKindClassicText, std::move(body));
 }
 
@@ -1071,11 +1026,11 @@ Element sceneCamera(int number)
 {
     constexpr float kDistance = 500;       // the camera looks at the origin from z = 500
     constexpr float kVerticalFov = 45;     // ZOOM, degrees
-    constexpr float kOutputAspect = 16.0f / 9.0f;
-    constexpr float kDegrees = float(M_PI / 180);
     // S§10: the first value is the horizontal angle derived from the vertical one, kept for
-    // the default camera only.
-    const float horizontalFov = number == 1 ? 2 * std::atan(std::tan(kVerticalFov * kDegrees / 2) * kOutputAspect) / kDegrees : 0.0f;
+    // the default camera only. A new scene stores 72.73436 (FE 77 91 42, ES§2 [V]) — one unit in
+    // the last place above the float derivation the save writes for 16:9 (FD 77 91 42, RQ§3);
+    // ASPECT_CONFIG keeps the stored value, so the template holds the engine's bytes.
+    const float horizontalFov = number == 1 ? 72.73436f : 0.0f;
     // Cameras 2, 3 and 4 stand beside the default one (100 left, 100 right, 200 right) and
     // are panned by a tenth of the offset; the others share the default position.
     const float offset = number == 2 ? -100 : number == 3 ? 100 : number == 4 ? 200 : 0;
@@ -1222,6 +1177,18 @@ void appendSettings(Element &parent, codec::SceneSettingKey::Where where, bool t
             have->setPayload(merged);
         } else {
             parent.appendChild(Element::leaf(quint16(key.id), payload));
+        }
+    }
+    // A new scene stores 0691 = 0x2110: besides the named bits, 0x2000 and 0x0010 are set
+    // (specs/format/scene-data.md; their meaning is not known).
+    if (where == codec::SceneSettingKey::Where::Globals && !table) {
+        if (Element *flags = parent.child(id::GlobalFlags)) {
+            QByteArray merged = flags->payload();
+            if (merged.size() >= 2) {
+                merged[0] = char(merged[0] | 0x10);
+                merged[1] = char(merged[1] | 0x20);
+                flags->setPayload(merged);
+            }
         }
     }
 }

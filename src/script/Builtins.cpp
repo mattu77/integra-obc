@@ -1022,7 +1022,7 @@ Value shmMethod(Frame &f, const MemberInfo *m, Value *a, int)
 }
 
 // --- base members implemented here ------------------------------------------------------------------
-Value bVizId(Frame &, const Value &o) { return Value::fromInt(qint32(o.obj().handle)); }
+Value bVizId(Frame &f, const Value &o) { return Value::fromInt(qint32(f.inst->host->model()->vizId(o.obj()))); }
 Value bValid(Frame &f, const Value &o) { return Value::fromBool(!o.obj().isNull() && f.inst->host->model()->valid(o.obj())); }
 
 // --- parameters (VR§5) and the other host procedures ----------------------------------------------
@@ -1213,8 +1213,9 @@ Value fSendCommand(Frame &f, const MemberInfo *, Value *a, int n)
     return Value::fromString(f.inst->host->model()->sendCommand(sarg(a, n - 1), !unused));
 }
 
-Value fFalse(Frame &, const MemberInfo *m, Value *, int)
+Value fFalse(Frame &f, const MemberInfo *m, Value *, int)
 {
+    f.inst->host->stubUsed(m, f.inst);
     return defaultValue(m->type); // sandbox (VR§10) and input stubs (S3)
 }
 

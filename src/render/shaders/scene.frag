@@ -11,6 +11,12 @@ layout(location = 2) in vec3 vNormal;
 layout(location = 3) in vec3 vWorldPos;
 layout(location = 4) in vec3 vTangent;
 layout(location = 5) in vec4 vColorBack; // V3 two-sided lighting: lit with −N (PRX§1.3)
+layout(location = 8) in vec3 vReflect;   // classic CUBE mapping: the reflection vector (scene.vert)
+#ifdef OBC_SHARP
+// Sharp text (specs/render/text-v4.md TV§7.1): the variants scene_sharp / scene_sharp_ext.
+layout(location = 6) in vec2 vEm;          // the fragment's place in the glyph, em units
+layout(location = 7) flat in vec2 vRecord; // column and row of the glyph's record in the curve texture
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
@@ -140,6 +146,134 @@ layout(binding = 16) uniform sampler2D shadowAtlas;
 layout(binding = 18) uniform sampler2D shadowTrans;
 #endif
 
+#ifdef OBC_SHARP
+// The curve store of Sharp text (SharpText.h, SharpGlyphs): RGBA32F, 1024 texels per row.
+layout(binding = 19) uniform sampler2D sharpCurves;
+
+vec4 sharpTexel(int i)
+{
+    return texelFetch(sharpCurves, ivec2(i & 1023, i >> 10), 0);
+}
+
+// The root classes of a curve against the ray from the pixel (Lengyel 2017): bit 0 the root
+// t1 counts, bit 1 the root t2; from the signs of the three ordinates.
+int sharpRoots(float y1, float y2, float y3)
+{
+    int shift = (y1 > 0.0 ? 2 : 0) + (y2 > 0.0 ? 4 : 0) + (y3 > 0.0 ? 8 : 0);
+    return (0x2E74 >> shift) & 3;
+}
+
+// One ray of sharpCoverage(): along x (`vertical` false) or along y, through `o` — the middle of
+// the pixel's chord on the ray, as (along, across) the ray's axis — over the curves of its band
+// (`band`: the record's band entry); `scale` = 1 / the chord's length. x: the signed share of
+// the chord inside the outline, y: how near the crossings are to the chord's middle (0 … 1).
+vec2 sharpRay(int L, int band, vec2 o, float scale, bool vertical)
+{
+    vec4 entry = sharpTexel(L + 2 + band);
+    int first = L + int(entry.x + 0.5), count = int(entry.y + 0.5);
+    float cov = 0.0, wgt = 0.0;
+    for (int i = 0; i < count; ++i) {
+        vec4 c12 = sharpTexel(first + 2 * i);
+        vec2 c3 = sharpTexel(first + 2 * i + 1).xy;
+        vec2 q1 = vertical ? c12.yx : c12.xy, q2 = vertical ? c12.wz : c12.zw, q3 = vertical ? c3.yx : c3.xy;
+        vec2 p1 = q1 - o, p2 = q2 - o, p3 = q3 - o;
+        if (max(max(p1.x, p2.x), p3.x) * scale < -0.5)
+            break; // sorted by falling largest coordinate along the ray: the rest is behind the pixel
+        int code = sharpRoots(p1.y, p2.y, p3.y);
+        if (code == 0)
+            continue;
+        vec2 a = q1 - 2.0 * q2 + q3, b = q1 - q2;
+        float t1, t2;
+        if (abs(a.y) < 1.0 / 65536.0) {
+            t1 = t2 = p1.y * 0.5 / b.y;
+        } else {
+            float d = sqrt(max(b.y * b.y - a.y * p1.y, 0.0)), ra = 1.0 / a.y;
+            t1 = (b.y - d) * ra;
+            t2 = (b.y + d) * ra;
+        }
+        float r1 = ((a.x * t1 - b.x * 2.0) * t1 + p1.x) * scale, r2 = ((a.x * t2 - b.x * 2.0) * t2 + p1.x) * scale;
+        if ((code & 1) != 0) {
+            cov += clamp(r1 + 0.5, 0.0, 1.0);
+            wgt = max(wgt, clamp(1.0 - abs(r1) * 2.0, 0.0, 1.0));
+        }
+        if (code > 1) {
+            cov -= clamp(r2 + 0.5, 0.0, 1.0);
+            wgt = max(wgt, clamp(1.0 - abs(r2) * 2.0, 0.0, 1.0));
+        }
+    }
+    // Seen along y the outline turns the other way.
+    return vec2(vertical ? -cov : cov, wgt);
+}
+
+// The pixel in the glyph's plane is the parallelogram of a (one pixel step along the screen's
+// x, em units) and b (one along its y) about its centre; both as (along, across) a ray's axis.
+// The ray `across` from the centre meets it in a chord: x its middle along the axis, y its
+// length (0: the ray misses the pixel).
+vec2 sharpChord(vec2 a, vec2 b, float across)
+{
+    // The points u·a + v·b, |u|, |v| ≤ ½, with u·a.y + v·b.y = across: u = u0 + t·b.y, v = v0 − t·a.y.
+    float n = max(a.y * a.y + b.y * b.y, 1e-30);
+    float u0 = across * a.y / n, v0 = across * b.y / n;
+    float t0 = -1e30, t1 = 1e30;
+    if (abs(b.y) > 1e-30) {
+        float lo = (-0.5 - u0) / b.y, hi = (0.5 - u0) / b.y;
+        t0 = max(t0, min(lo, hi));
+        t1 = min(t1, max(lo, hi));
+    } else if (abs(u0) > 0.5) {
+        t1 = t0;
+    }
+    if (abs(a.y) > 1e-30) {
+        float lo = (-0.5 - v0) / -a.y, hi = (0.5 - v0) / -a.y;
+        t0 = max(t0, min(lo, hi));
+        t1 = min(t1, max(lo, hi));
+    } else if (abs(v0) > 0.5) {
+        t1 = t0;
+    }
+    float det = b.y * a.x - a.y * b.x;
+    return vec2(u0 * a.x + v0 * b.x + det * (t0 + t1) * 0.5, t1 > t0 ? abs(det) * (t1 - t0) : 0.0);
+}
+
+// The coverage of this pixel by its glyph, from the outline's quadratic curves (TV§7.1):
+// SHARP_RAYS rays along each em axis, spread evenly over the pixel. A ray cuts a chord from the
+// pixel; every crossing of the outline counts by its place on the chord — the share of the
+// chord inside the glyph, exactly — and the rays are summed by chord length. The two axes'
+// results are weighted by how near their crossings are. The CPU copy of this function is
+// SharpGlyphs::coverage (SharpText.cpp).
+const int SHARP_RAYS = 4;
+float sharpCoverage()
+{
+    int L = int(vRecord.y + 0.5) * 1024 + int(vRecord.x + 0.5);
+    vec4 box = sharpTexel(L);
+    vec4 head = sharpTexel(L + 1);
+    int bandsH = int(head.x + 0.5), bandsV = int(head.y + 0.5);
+    vec2 a = dFdx(vEm), b = dFdy(vEm); // one pixel step along the screen's x and y, em units
+    vec2 extent = abs(a) + abs(b);     // the pixel's size along the em axes
+    vec2 size = max(box.zw - box.xy, vec2(1e-9));
+    vec3 x = vec3(0.0), y = vec3(0.0); // coverage, nearness, chord length — summed
+    for (int ray = 0; ray < SHARP_RAYS; ++ray) {
+        float offset = (float(ray) + 0.5) / float(SHARP_RAYS) - 0.5;
+        // A ray along x, across the pixel's height.
+        vec2 chord = sharpChord(a, b, offset * extent.y);
+        if (chord.y > 0.0) {
+            float ry = vEm.y + offset * extent.y;
+            int band = clamp(int(floor((ry - box.y) / size.y * float(bandsH))), 0, bandsH - 1);
+            x += vec3(sharpRay(L, band, vec2(vEm.x + chord.x, ry), 1.0 / chord.y, false), 1.0) * chord.y;
+        }
+        // A ray along y, across its width.
+        chord = sharpChord(a.yx, b.yx, offset * extent.x);
+        if (chord.y > 0.0) {
+            float rx = vEm.x + offset * extent.x;
+            int band = clamp(int(floor((rx - box.x) / size.x * float(bandsV))), 0, bandsV - 1);
+            y += vec3(sharpRay(L, bandsH + band, vec2(vEm.y + chord.x, rx), 1.0 / chord.y, true), 1.0) * chord.y;
+        }
+    }
+    x.xy /= max(x.z, 1e-30);
+    y.xy /= max(y.z, 1e-30);
+    float cov = max(abs(x.x * x.y + y.x * y.y) / max(x.y + y.y, 1.0 / 65536.0), min(abs(x.x), abs(y.x)));
+    return clamp(cov, 0.0, 1.0);
+}
+#endif
+
 const float V4Gamma = 2.2; // see Shading.h
 const float Pi = 3.14159265358979;
 // The residual specular of a dielectric (REFRACTIVE_INDEX 0): ≤ 19/255 on the
@@ -150,8 +284,8 @@ const float DielectricF0 = 0.0003;
 // The stage hook of the plugin SDK (SKA§10.2, stage template version 1): a
 // shader plugin's stage function is composed in where OBC_STAGE_FUNCTION is
 // marked (one pipeline variant per stage class, SKM§3.5); without a stage the
-// hook compiles to nothing. u.stageInfo = (unused, frame width, frame height,
-// y up in the framebuffer).
+// hook compiles to nothing. u.stageInfo = (1 when the item's texture is an image, not a
+// glyph atlas; frame width, frame height, y up in the framebuffer).
 #ifdef OBC_STAGE
 struct ObcStageIn {
     vec4 color;      // the fragment colour after texturing, before blending (PL§3.4)
@@ -180,6 +314,16 @@ vec3 obc_stage_light_direction(int k) { return u.lightDir[k].xyz; }
 vec3 obc_stage_light_color(int k) { return u.lightColor[k].rgb; }
 vec4 obc_stage_material(int k) { return k == 0 ? u.ambient : k == 1 ? u.diffuse : k == 2 ? u.specular : u.emission; }
 float obc_stage_shininess() { return u.params.x; }
+// Template version 3 (ABI 1.18, SKA§30): the texel hook. A stage source that defines
+// OBC_STAGE_TEXEL also implements obc_stage_texel: the texturing step hands it the texel it is
+// about to use and takes the returned one instead, before the texture environment combines it
+// with the lit / material colour. Without an image texture (also a text's glyph atlas, which
+// only supplies coverage) the hook gets white with image = 0 and its result multiplies the colour.
+struct ObcStageTexel {
+    vec4 texel;  // the container's image texture at st, straight rgba; (1, 1, 1, 1) when image is 0
+    vec2 st;     // the lookup's coordinate: obc_stage_texture(st) is the texel of an image
+    float image; // 1: the container draws an image texture; 0: none (or a glyph atlas)
+};
 vec4 obc_stage(ObcStageIn i);
 // @OBC_STAGE_FUNCTION@
 #endif
@@ -595,12 +739,38 @@ vec4 tsSample(vec4 r, vec2 q, ivec2 wrap, bool linear)
 float tsChannel(vec4 t, int c) { return c < 4 ? t[c] : (c == 4 ? 0.0 : 1.0); }
 #endif
 
+// A glyph atlas of classic texture text (specs/render/text-effects.md TE§3.3): mip-mapped,
+// with an anisotropic filter of rate u.texRow0.w (ANISOTROPY; below 2: plain mip selection)
+// and the level bias u.texRow1.w (SHARPEN). The taps lie along the longer axis of the
+// footprint, each at the level of the shorter one; their count depends on the uniform only.
+vec4 glyphTexel(vec2 st)
+{
+    float bias = u.texRow1.w;
+    int taps = int(min(u.texRow0.w, 16.0) + 0.5);
+    if (taps < 2)
+        return texture(tex, st, bias);
+    vec2 dx = dFdx(st), dy = dFdy(st);
+    float lx = length(dx), ly = length(dy);
+    vec2 major = lx > ly ? dx : dy;
+    float n = clamp(max(lx, ly) / max(min(lx, ly), 1e-9), 1.0, float(taps));
+    vec2 span = major * (1.0 - 1.0 / n);
+    float level = bias - log2(n);
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 16; ++i)
+        if (i < taps)
+            sum += texture(tex, st + span * ((float(i) + 0.5) / float(taps) - 0.5), level);
+    return sum / float(taps);
+}
+
 void main()
 {
-    if (u.counts.w > 0.5) { // edge-mask pass: a flat id colour
+    if (u.counts.w > 0.5 && u.counts.w < 1.5) { // edge-mask pass: a flat id colour
         fragColor = u.idColor;
         return;
     }
+    // A Mask Source (render/masks.md RK§1.3, u.counts.w = 2): only its coverage counts, where
+    // its final alpha reaches the threshold (the end of main); both faces, not clipped.
+    bool maskSource = u.counts.w > 1.5;
     // B4f: clipper planes and the Window Mask rectangle (PB4F§2, §7).
     for (int i = 0; i < int(u.b4f.x + 0.5); ++i)
         if (dot(u.clipPlanes[i].xyz, vWorldPos) + u.clipPlanes[i].w < 0.0)
@@ -608,6 +778,13 @@ void main()
     if (u.b4f.y > 0.5 && (gl_FragCoord.x < u.screenRect.x || gl_FragCoord.x >= u.screenRect.z
                           || gl_FragCoord.y < u.screenRect.y || gl_FragCoord.y >= u.screenRect.w))
         discard;
+#ifdef OBC_SHARP
+    // Sharp text: the glyph's coverage of this pixel multiplies the alpha (TV§7.1); a pixel
+    // the glyph does not reach is not drawn (no colour, no key, no depth).
+    float sharp = sharpCoverage();
+    if (sharp < 1.0 / 510.0)
+        discard;
+#endif
     if (u.b4f.z > 0.5) { // a Glow splat: additive colour, alpha kept (PB4F§1)
         fragColor = vec4(u.glowColor.rgb, 0.0);
         return;
@@ -615,7 +792,7 @@ void main()
     // Back faces are culled by winding (PRX§1.5, u.extra.x); a drawn back face (Expert
     // BACKSIDE) of a V3 item with two-sided lighting shows the colour lit with −N.
     bool frontFace = gl_FrontFacing == (u.extra.x >= 0.0);
-    if (u.extra.x != 0.0 && (int(abs(u.extra.x) + 0.5) - 1) % 2 == 1 && !frontFace)
+    if (!maskSource && u.extra.x != 0.0 && (int(abs(u.extra.x) + 0.5) - 1) % 2 == 1 && !frontFace)
         discard;
     vec4 c = abs(u.extra.x) > 2.5 && !frontFace ? vColorBack : vColor;
     bool v4 = u.flags.x > 0.5;
@@ -653,24 +830,90 @@ void main()
     }
     // Texel (s, t) with t from the bottom (textures.md §1); the image is stored top-down.
     vec2 st = vec2(vTex.x, 1.0 - vTex.y);
+    if (int(u.flags.w + 0.5) == 6 && !v4) {
+        // Classic CUBE (RT§2.6, RD-D1 [I]): the image on every face of a cube map indexed by the
+        // reflection vector, the OpenGL face rule with t flipped.
+        vec3 r = vReflect;
+        vec3 a = abs(r);
+        float sc, tc, ma;
+        if (a.x >= a.y && a.x >= a.z) {
+            ma = a.x;
+            sc = r.x > 0.0 ? -r.z : r.z;
+            tc = -r.y;
+        } else if (a.y >= a.z) {
+            ma = a.y;
+            sc = r.x;
+            tc = r.y > 0.0 ? r.z : -r.z;
+        } else {
+            ma = a.z;
+            sc = r.z > 0.0 ? r.x : -r.x;
+            tc = -r.y;
+        }
+        ma = max(ma, 1e-6);
+        vec2 f = vec2(0.5 * (sc / ma + 1.0), 0.5 * (tc / ma + 1.0));
+        st = vec2(f.x, f.y); // t flipped: the image's rows from the top = the GL t
+    }
     if (u.flags.y > 0.5) {
-        vec4 t = texture(tex, st);
+        vec4 t;
+        if (u.texRow0.w > 0.5 || u.texRow1.w != 0.0)
+            t = glyphTexel(st); // texture text (TE§3.3)
+        else
+            t = texture(tex, st);
+#ifdef OBC_STAGE_TEXEL
+        {
+            // The stage's texel hook (SKA§30): an image's texel goes through it; under a glyph
+            // atlas the hook's answer to white multiplies the colour and the coverage follows.
+            ObcStageTexel ti;
+            ti.st = st;
+            ti.image = u.stageInfo.x;
+            if (ti.image > 0.5) {
+                ti.texel = t;
+                t = obc_stage_texel(ti);
+            } else {
+                ti.texel = vec4(1.0);
+                c *= obc_stage_texel(ti);
+            }
+        }
+#endif
         if (v4) {
             if (kind < 2 || u.stageB.z > 0.5)
                 t.rgb = pow(t.rgb, vec3(V4Gamma)); // image colours are sRGB-like (RT§3.2; BASE_COLOR_SRGB, R4M§2.1)
             c *= t;
         } else {
             int env = int(u.flags.z + 0.5);
-            if (env == 1)
+            int format = int(u.constColor.w + 0.5);
+            if (format == 1) {
+                // An alpha image (RT§2.5.1): the colour stays, the alpha by the environment.
+                c.a = env == 1 ? c.a : env == 5 ? t.a : c.a * t.a;
+            } else if (format == 2 && env == 1) {
+                // DECAL with a luminance(-alpha) image: the material unchanged (RT§2.5.1).
+            } else if (env == 1)
                 c = vec4(c.rgb * (1.0 - t.a) + t.rgb * t.a, c.a);              // DECAL
             else if (env == 2)
                 c = vec4(c.rgb * (1.0 - t.rgb) + u.constColor.rgb * t.rgb, c.a * t.a); // BLEND
             else if (env == 3)
                 c = vec4(min(c.rgb + t.rgb, vec3(1.0)), c.a * t.a);              // ADD
+            else if (env == 4)
+                c = vec4(clamp(c.rgb + t.rgb - 0.5, 0.0, 1.0), c.a * t.a);      // ADD_SIGNED
+            else if (env == 5)
+                c = t;                                                           // REPLACE, INTERPOLATE
             else
                 c *= t;                                                          // MODULATE
         }
     }
+#ifdef OBC_STAGE_TEXEL
+    else {
+        ObcStageTexel ti;
+        ti.st = st;
+        ti.image = 0.0;
+        ti.texel = vec4(1.0);
+        c *= obc_stage_texel(ti);
+    }
+    // The classic texture environment's result is clamped once, here (PSH§1.2 [V]: no clamp
+    // between the hook's steps nor before the multiplication by the colour).
+    if (!v4)
+        c = clamp(c, 0.0, 1.0);
+#endif
     // Texture Slot layers (PTS§5) [D/I]: per slot the texel S at its own UV
     // (texgen, UV transform, wrap, filters), swizzle, sRGB, premultiply; C =
     // mode(T, S) per channel; T = mix(T, C, factor); the alpha likewise.
@@ -951,6 +1194,14 @@ void main()
     float a = clamp(c.a * u.params.y, 0.0, 1.0);
     if (a > 0.9995) // interpolated vertex alpha of an opaque item is not exactly 1
         a = 1.0;
+#ifdef OBC_SHARP
+    a *= sharp;
+#endif
+    // A Mask Source fragment below the alpha threshold does not mask (RK§1.3, measured): V3 —
+    // a mask from 0.0022 (none at 0.00215; the constant leaves room for the float product);
+    // V4 — any alpha above 0 masks: 1e-6 does, 1e-8 (which reads back 0.000000) does not.
+    if (maskSource && a < (v4 ? 5e-7 : 0.002199))
+        discard;
     if (v4)
         fragColor = vec4(c.rgb * a, a); // premultiplied linear; the output pass encodes it (R4T§5)
     else

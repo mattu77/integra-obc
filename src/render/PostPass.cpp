@@ -1544,7 +1544,7 @@ bool ssrSurface(const DrawItem &i)
     // An item without colour (Key DRAW_RGB off) is not in the picture: it hides no surface from SSR.
     if (i.maskSource || !i.drawColour || !i.depthWrite || !i.gbufferWrite || i.wireframe || i.glowSplat || i.material.kind == MaterialInfo::Invisible)
         return false;
-    if (!i.transparent)
+    if (!i.transparent || i.sharpOpaque) // a Sharp text is blended at its edges only
         return true;
     // Blended by alpha or alpha Fresnel, but with a whole surface: not cut out by a texture or
     // by vertices (the pre-pass has no coverage), and not faded out altogether.

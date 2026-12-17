@@ -56,6 +56,14 @@ struct Mesh {
     bool vertexColors = false;   // the vertex colour replaces the material colour
     bool vertexAlpha = false;    // some vertex alpha < 1
     bool vertexTint = false;     // the vertex colour multiplies the material in V4 too (TFx per-character colour / alpha)
+    // Vertices with a zero normal are drawn in their vertex colour alone, unlit, whatever the
+    // item's material (classic pipeline): the shadow's quads of a text drawn with its shadow as
+    // one item (TE§14, draw merging).
+    bool vertexFlat = false;
+    // The vertex colour is the classic material's ambient and diffuse colour of a lit item (and
+    // its alpha the vertex alpha): a lit classic text in a colour of its own, whose specular
+    // term the colour does not tint (TE§4.2).
+    bool vertexMaterial = false;
     bool layoutKnown = true;     // false: counts / layout not specified (R-P1, R-P3)
     QString note;                // why the geometry is approximate, if it is
 
@@ -66,7 +74,7 @@ struct Mesh {
     // The box of the vertices of each bone (skinnedBounds), made once; not copied.
     mutable std::shared_ptr<const QList<BoundingBox>> boneBoxes;
     Mesh() = default;
-    Mesh(const Mesh &o) : vertices(o.vertices), primitives(o.primitives), tangents(o.tangents), skinBones(o.skinBones), skinWeights(o.skinWeights), vertexColors(o.vertexColors), vertexAlpha(o.vertexAlpha), vertexTint(o.vertexTint), layoutKnown(o.layoutKnown), note(o.note) {}
+    Mesh(const Mesh &o) : vertices(o.vertices), primitives(o.primitives), tangents(o.tangents), skinBones(o.skinBones), skinWeights(o.skinWeights), vertexColors(o.vertexColors), vertexAlpha(o.vertexAlpha), vertexTint(o.vertexTint), vertexFlat(o.vertexFlat), vertexMaterial(o.vertexMaterial), layoutKnown(o.layoutKnown), note(o.note) {}
     Mesh &operator=(const Mesh &o)
     {
         vertices = o.vertices;
@@ -77,6 +85,8 @@ struct Mesh {
         vertexColors = o.vertexColors;
         vertexAlpha = o.vertexAlpha;
         vertexTint = o.vertexTint;
+        vertexFlat = o.vertexFlat;
+        vertexMaterial = o.vertexMaterial;
         layoutKnown = o.layoutKnown;
         note = o.note;
         cachedKey = 0;

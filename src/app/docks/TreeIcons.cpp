@@ -110,6 +110,9 @@ QString EngineIconCache::keyFor(const TreeItem &item)
     case TreeItem::Kind::Function:
         return QStringLiteral("BUILT_IN*FUNCTION*") + item.name;
     case TreeItem::Kind::BuiltIn:
+        // A classic shader: its class icon, once the class is known (TreeItem::cls).
+        if (item.isShader())
+            return item.cls.isEmpty() ? QString() : QStringLiteral("BUILT_IN*SHADER*") + item.cls;
         return item.name;
     case TreeItem::Kind::Subscene:
         return QStringLiteral("SUBSCENE");
@@ -140,6 +143,8 @@ QString EngineIconCache::fallbackFor(const TreeItem &item)
     case TreeItem::Kind::Animation:
         return QStringLiteral("gear");
     case TreeItem::Kind::BuiltIn:
+        if (item.isShader())
+            return QStringLiteral("shader-plugin");
         if (item.name == QLatin1String("ALPHA"))
             return QStringLiteral("alpha");
         if (item.name == QLatin1String("EXPERT"))
@@ -157,7 +162,7 @@ QString EngineIconCache::fallbackFor(const TreeItem &item)
             static const QHash<QString, QString> b4f = {
                 {QStringLiteral("GLOW"), QStringLiteral("glow")}, {QStringLiteral("CLIPPER_TARGET"), QStringLiteral("clipper")},
                 {QStringLiteral("LOOK_AT"), QStringLiteral("look-at")}, {QStringLiteral("PRIORITY"), QStringLiteral("zsort")},
-                {QStringLiteral("WINDOW_MASK"), QStringLiteral("window-mask")}, {QStringLiteral("INSTANCING_PLUGIN"), QStringLiteral("instancing")},
+                {QStringLiteral("WINDOW_MASK"), QStringLiteral("window-mask")}, {QStringLiteral("MASK_SOURCE"), QStringLiteral("mask-source")}, {QStringLiteral("MASK_TARGET"), QStringLiteral("mask-target")}, {QStringLiteral("INSTANCING_PLUGIN"), QStringLiteral("instancing")},
                 {QStringLiteral("INSTANCING_PRODUCER_PLUGIN"), QStringLiteral("instancing")}, {QStringLiteral("PROJECTOR"), QStringLiteral("projector")},
                 {QStringLiteral("PROJECTION_TARGET"), QStringLiteral("projector")}, {QStringLiteral("VIRTUAL_WINDOW"), QStringLiteral("virtual-window")},
                 {QStringLiteral("SHADOW_CASTER"), QStringLiteral("shadow-caster")}, {QStringLiteral("SHADOW_RECEIVER"), QStringLiteral("shadow-receiver")}};

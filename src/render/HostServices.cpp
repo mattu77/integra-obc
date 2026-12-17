@@ -624,6 +624,23 @@ public:
         out->forward = v3(m.mapVector({0, 0, -1}).normalized());
         return OBC_OK;
     }
+    // SCEN version 11 (ABI 1.17, SKA§29).
+    static double frameAspect(OBCCtx *c)
+    {
+        return ok(c) ? hc(c).scene->camera().aspect : 16.0 / 9.0;
+    }
+    static OBCResult framePosition(OBCCtx *c, const OBCVec3 *world, double *out)
+    {
+        if (!ok(c) || !world || !out)
+            return OBC_ERR_INVALID_ARG;
+        bool inFront = true;
+        const Vec3d ndc = hc(c).scene->camera().projectNdc({world->x, world->y, world->z}, &inFront);
+        if (!inFront || !std::isfinite(ndc.x) || !std::isfinite(ndc.y))
+            return OBC_ERR_GENERIC;
+        out[0] = (ndc.x + 1.0) * 0.5;
+        out[1] = (1.0 - ndc.y) * 0.5;
+        return OBC_OK;
+    }
     static obc_bool hasMaterial(OBCCtx *c, OBCNode nh)
     {
         LiveNode *n = ok(c) ? node(c, nh) : nullptr;
@@ -1071,6 +1088,24 @@ public:
         return c && index < c->params.size() ? c->params[index].type : 0u;
     }
 
+    // PARM version 3 (ABI 1.17, SKA§29).
+    static OBCResult setSavedNumber(OBCCtx *c, uint32_t index, double v, obc_bool on)
+    {
+        if (!ok(c) || !c->instance)
+            return OBC_ERR_STALE_HANDLE;
+        InstanceRecord &p = *c->instance;
+        if (index >= p.count())
+            return OBC_ERR_INVALID_ARG;
+        const uint32_t type = p.pluginClass().params[index].type;
+        if (type != OBC_PARAM_FLOAT && type != OBC_PARAM_SLIDER_FLOAT && type != OBC_PARAM_INT && type != OBC_PARAM_BOOL)
+            return OBC_ERR_TYPE;
+        if (on)
+            p.savedNumbers.insert(int(index), v);
+        else
+            p.savedNumbers.remove(int(index));
+        return OBC_OK;
+    }
+
     static void guiRefresh(OBCCtx *) {} // the renderer shows no plugin pages
 
     static obc_bool isAnimated(OBCCtx *c, OBCInstance i, uint32_t index)
@@ -1097,7 +1132,7 @@ public:
     {
         if (!n || !n->geometry.isText())
             return nullptr;
-        auto t = hc(c).scene->textGeometry(*n);
+        auto t = hc(c).scene->textLayout(*n);
         // The text a classic record set was computed for: its measurement gates the run like a
         // measured box (PMS§3), so a scene as loaded draws its stored records (PB4A§2.2).
         if (n->geometry.storedCharFx)
@@ -1687,7 +1722,7 @@ const double *geomTriangulate(OBCMeshBuilder *b, const double *xy, uint32_t poin
 using H = HostServices;
 
 const OBCSceneApi g_scene = {
-    sizeof(OBCSceneApi), 10,
+    sizeof(OBCSceneApi), 11,
     H::getTransform, H::getActive, H::geometryBox, H::box, H::worldMatrix, H::hasText, H::text, H::geometryInfo, H::geometryParams,
     H::geometryParam, H::parent, H::childCount, H::child, H::rootCount, H::root, H::index, H::siblingCount, H::sibling, H::name,
     H::treePath, H::findByName, H::findByPath, H::containerParam, H::functionInstance, H::shaderInstance, H::sceneInstance,
@@ -1702,12 +1737,14 @@ const OBCSceneApi g_scene = {
     H::instanceLocation, // version 8 (ABI 1.11)
     H::createNode, H::setClassicText, // version 9 (ABI 1.14)
     H::setSkin, // version 10 (ABI 1.16)
+    H::frameAspect, H::framePosition, // version 11 (ABI 1.17)
 };
 
 const OBCParamApi g_params = {
-    sizeof(OBCParamApi), 2, H::block, H::blockOf, H::setNumber, H::setColor, H::setParamText, H::setContainer,
+    sizeof(OBCParamApi), 3, H::block, H::blockOf, H::setNumber, H::setColor, H::setParamText, H::setContainer,
     H::findClass, H::paramIndex, H::paramCount, H::guiRefresh, H::isAnimated,
     H::paramType, // version 2 (ABI 1.13)
+    H::setSavedNumber, // version 3 (ABI 1.17)
 };
 
 const OBCGeomApi g_geom = {

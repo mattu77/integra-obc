@@ -12,7 +12,11 @@ add_library(obcrender STATIC
     Extrusion.cpp       Extrusion.h
     CustomGeometry.cpp  CustomGeometry.h
     Font.cpp            Font.h
+    Bidi.cpp            Bidi.h
     TextGeometry.cpp    TextGeometry.h
+    SharpText.cpp       SharpText.h
+    OffscreenText.cpp   OffscreenText.h
+    TextTexture.cpp     TextTexture.h
     AssetLibrary.cpp    AssetLibrary.h
     Plugin.cpp          Plugin.h
     HostServices.cpp    HostServices.h
@@ -58,6 +62,39 @@ if(OBC_FREETYPE_FOUND)
     endif()
 else()
     message(STATUS "obcrender: FreeType not found, fonts are read with QRawFont")
+endif()
+
+# OpenType shaping of V4 text (specs/render/text-v4.md TV§4.3, §5.1): HarfBuzz shapes from the
+# font file's bytes (its own OpenType functions, no FreeType binding). Without it — the option
+# off, or the library not found — V4 text is laid out by advances and the `kern` table without
+# ligatures and reported approximate. Only obcrender links it (the editor asks the renderer).
+option(OBC_TEXT_SHAPING "Shape V4 text with HarfBuzz (GPOS kerning, ligatures, marks)" ON)
+set(OBC_HAVE_HARFBUZZ OFF)
+if(OBC_TEXT_SHAPING)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(OBC_HARFBUZZ QUIET IMPORTED_TARGET harfbuzz)
+    endif()
+    if(OBC_HARFBUZZ_FOUND)
+        target_link_libraries(obcrender PRIVATE PkgConfig::OBC_HARFBUZZ)
+        set(OBC_HAVE_HARFBUZZ ON)
+        message(STATUS "obcrender: V4 text shaping with HarfBuzz ${OBC_HARFBUZZ_VERSION}")
+    else()
+        # A HarfBuzz built with CMake installs a package config instead of (or besides) the .pc file.
+        find_package(harfbuzz CONFIG QUIET)
+        if(TARGET harfbuzz::harfbuzz)
+            target_link_libraries(obcrender PRIVATE harfbuzz::harfbuzz)
+            set(OBC_HAVE_HARFBUZZ ON)
+            message(STATUS "obcrender: V4 text shaping with HarfBuzz ${harfbuzz_VERSION} (CMake package)")
+        endif()
+    endif()
+    if(NOT OBC_HAVE_HARFBUZZ)
+        message(STATUS "obcrender: HarfBuzz not found: V4 text without OpenType shaping (no GPOS kerning, no ligatures; reported approximate)")
+    endif()
+else()
+    message(STATUS "obcrender: OBC_TEXT_SHAPING is off: V4 text without OpenType shaping (no GPOS kerning, no ligatures; reported approximate)")
+endif()
+if(OBC_HAVE_HARFBUZZ)
+    target_compile_definitions(obcrender PRIVATE OBC_HAVE_HARFBUZZ=1)
 endif()
 
 # GLSL 440 sources → .qsb with SPIR-V, GLSL (GL 2.1 / 3.2 / 3.3, GLES 3.0), HLSL and
@@ -127,6 +164,35 @@ qt_add_shaders(obcrender "obcrender_scene_ext"
         shaders/scene.frag
     OUTPUTS
         shaders/scene_ext.frag.qsb
+)
+# Sharp text (render/text-v4.md TV§7.1): the colour pass with one quad per glyph whose
+# coverage comes from the outline curves (SharpText.h); plain and extended.
+qt_add_shaders(obcrender "obcrender_scene_sharp_vert"
+    PREFIX "/obcrender"
+    GLSL "120,150,300es,330"
+    HLSL 50
+    MSL 12
+    DEFINES OBC_SHARP
+    FILES shaders/scene.vert
+    OUTPUTS shaders/scene_sharp.vert.qsb
+)
+qt_add_shaders(obcrender "obcrender_scene_sharp"
+    PREFIX "/obcrender"
+    GLSL "120,150,300es,330"
+    HLSL 50
+    MSL 12
+    DEFINES OBC_SHARP
+    FILES shaders/scene.frag
+    OUTPUTS shaders/scene_sharp.frag.qsb
+)
+qt_add_shaders(obcrender "obcrender_scene_sharp_ext"
+    PREFIX "/obcrender"
+    GLSL "120,150,300es,330"
+    HLSL 50
+    MSL 12
+    DEFINES "OBC_SHARP;OBC_EXTENDED"
+    FILES shaders/scene.frag
+    OUTPUTS shaders/scene_sharp_ext.frag.qsb
 )
 # The pre-pass with the material target of SSR (R4P§2).
 qt_add_shaders(obcrender "obcrender_prepass_ssr"

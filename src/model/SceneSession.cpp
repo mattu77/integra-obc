@@ -137,6 +137,13 @@ void SceneSession::sendTreeRead(std::function<void()> after)
             return;
         }
         const bool reset = m_model->setRows(parseTreeGetEx(r.payload));
+        // The tree names a classic shader as `#c*SHADER` only: its class (for the icon) is read
+        // per container, on every read, since a SET, an undo or a copy may have replaced it.
+        for (int h : m_model->shaderHandles())
+            m_link->send(cmd::shaderGet(h), this, [this, gen, h](const EngineReply &g) {
+                if (gen == m_generation && g.ok())
+                    m_model->setShaderClass(h, cmd::shaderClassOf(g.payload));
+            });
         // Drop selected handles that no longer exist.
         QList<int> kept;
         for (int h : std::as_const(m_selection))

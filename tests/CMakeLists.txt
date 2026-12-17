@@ -102,9 +102,133 @@ target_link_libraries(tst_ref_keep PRIVATE obcnative Qt6::Test Qt6::Gui)
 target_compile_options(tst_ref_keep PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 add_test(NAME tst_ref_keep COMMAND tst_ref_keep)
 set_tests_properties(tst_ref_keep PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# V4 text, milestone M1 (specs/render/text-v4.md): the stored table, font faces in the link
+# list, vertical metrics, letter spacing, bounding box types and the commands. Synthetic scenes
+# and the free DejaVu Sans only.
+add_executable(tst_text_v4 tst_text_v4.cpp TextV4TestUtil.h)
+target_link_libraries(tst_text_v4 PRIVATE obcnative Qt6::Test Qt6::Gui)
+target_compile_options(tst_text_v4 PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_text_v4 COMMAND tst_text_v4)
+set_tests_properties(tst_text_v4 PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# V4 text M2, renderer (render/text-v4.md TV§3.5, §4.4): the font library commands, the face
+# object's properties, a text whose face or font file is missing, a character the face lacks.
+add_executable(tst_text_v4_faces tst_text_v4_faces.cpp TextV4TestUtil.h)
+target_link_libraries(tst_text_v4_faces PRIVATE obcnative Qt6::Test Qt6::Gui)
+target_compile_options(tst_text_v4_faces PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_text_v4_faces COMMAND tst_text_v4_faces)
+set_tests_properties(tst_text_v4_faces PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# V4 text, milestones M5 and M6 (specs/render/text-v4.md §5.6–5.8): automatic font size, tabs,
+# vertical orientation with column progression, script direction with bidirectional text, their
+# commands, and both rendering methods drawing these layouts. DejaVu Sans only.
+obc_add_render_test(tst_text_v4_layout obcnative)
+target_sources(tst_text_v4_layout PRIVATE TextV4TestUtil.h)
+target_include_directories(tst_text_v4_layout PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# V4 text M3 (render/text-v4.md TV§5.1, §7.1, §7.3): shaping, the Sharp method's curve store and
+# drawing, the text colour with a V4 material. DejaVu Sans only; also through Vulkan.
+obc_add_render_test(tst_text_v4_sharp obcnative)
+target_sources(tst_text_v4_sharp PRIVATE TextV4TestUtil.h)
+target_include_directories(tst_text_v4_sharp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME tst_text_v4_sharp_vulkan COMMAND tst_text_v4_sharp)
+set_tests_properties(tst_text_v4_sharp_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# V4 text M8 and the rest of M4 (render/text-v4.md TV§7.1, §7.2, §8): font effects, Draw as
+# Texture, Cubic texture coordinates. DejaVu Sans only; also through Vulkan.
+obc_add_render_test(tst_text_v4_effects obcnative)
+target_sources(tst_text_v4_effects PRIVATE TextV4TestUtil.h)
+target_include_directories(tst_text_v4_effects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_text_v4_effects_vulkan COMMAND tst_text_v4_effects)
+set_tests_properties(tst_text_v4_effects_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
 # The orthogonal camera on the native interpreter (render/camera.md RC§5): VIEW switch,
 # projection, frustum save / load round trip, the rendered frame.
 obc_add_render_test(tst_ortho_camera obcnative)
+# The classic SoftMask shader plugin as measured (plugins/shaders.md PSH§2): frames of V3 scenes
+# against the law evaluated on the CPU, screen space, descendants, trackedObject, SHADER*ACTIVE
+# (0336), the commands and the stored form. Its expectations are the law's own; also on the
+# OpenGL and Vulkan backends.
+obc_add_render_test(tst_softmask obcnative)
+target_sources(tst_softmask PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_softmask PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_softmask_opengl COMMAND tst_softmask)
+set_tests_properties(tst_softmask_opengl PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=opengl")
+add_test(NAME tst_softmask_vulkan COMMAND tst_softmask)
+set_tests_properties(tst_softmask_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# Mask Source / Mask Target and the V4 Masking built-in as measured (render/masks.md RK): frames
+# of V3 and V4 scenes against the rule of the layers evaluated on the CPU, the source's alpha
+# threshold, inheritance, the layer budget, the per-sample edge, the editor's view, the Masking
+# weights, the commands and the stored form. Its expectations are the rule's own; also on the
+# OpenGL and Vulkan backends.
+obc_add_render_test(tst_masks obcnative)
+target_sources(tst_masks PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_masks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_masks_opengl COMMAND tst_masks)
+set_tests_properties(tst_masks_opengl PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=opengl")
+add_test(NAME tst_masks_vulkan COMMAND tst_masks)
+set_tests_properties(tst_masks_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# Window Mask as measured (plugins/window-mask.md PWM): the rectangle's law (separate truncation,
+# the bottom anchor, single precision, degenerate sizes), what is clipped (own geometry and the
+# subtree, nesting replaces), tracking in V3 and V4 with its fallbacks, Mask Source / Target
+# inside the window, the whole-pixel edge, the commands and the stored form with the V3
+# write-back. Its expectations are the law's own; also on the OpenGL and Vulkan backends.
+obc_add_render_test(tst_window_mask obcnative)
+target_sources(tst_window_mask PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_window_mask PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_window_mask_opengl COMMAND tst_window_mask)
+set_tests_properties(tst_window_mask_opengl PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=opengl")
+add_test(NAME tst_window_mask_vulkan COMMAND tst_window_mask)
+set_tests_properties(tst_window_mask_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# TextBG with the PARENT target and empty targets as measured (plugins/text-functions.md
+# PTX§3.1): the parent's own box, the image quad, the group parent, the empty classic text,
+# Hide On Empty, no target; results read from the scene mirror after its function pass.
+obc_add_render_test(tst_textbg_parent obcnative)
+target_sources(tst_textbg_parent PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_textbg_parent PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# The Noggi crop against alignment and stretch as measured (render/geometry-plugins.md RP§1.1):
+# the result's box and the box of its pixels, V3 and V4.
+obc_add_render_test(tst_noggi_crop obcnative)
+target_sources(tst_noggi_crop PRIVATE NoggiCropTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_noggi_crop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Scene background, render sequence and camera aspect as measured (render/render-sequence.md RQ§2,
+# §3): fill and key per render sequence in V3 and V4, the background image's key, the camera
+# aspect's projection, stored fields and icon size.
+obc_add_render_test(tst_render_sequence obcnative)
+target_sources(tst_render_sequence PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_render_sequence PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# A classic texture's alpha in V3 scenes (render/textures.md RT§2.5): every environment, with and
+# without material, the image quad, texture position, an image with a few transparent texels.
+obc_add_render_test(tst_texture_alpha_v3 obcnative)
+target_sources(tst_texture_alpha_v3 PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_texture_alpha_v3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Alpha, luminance and luminance-alpha images (render/textures.md RT§2.5.1): decoding and the
+# environment table of their format.
+obc_add_render_test(tst_image_formats obcnative)
+target_sources(tst_image_formats PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_image_formats PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+obc_add_render_test(tst_dynamic_texture obcnative)
+target_sources(tst_dynamic_texture PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_dynamic_texture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+obc_add_render_test(tst_merged_materials obcnative)
+target_sources(tst_merged_materials PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_merged_materials PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# The classic FilterColorBalance and FilterBlur shader plugins as measured (plugins/shaders.md
+# PSH§1, plugins/b4g.md PB4G§2.1): frames of V3 scenes against the laws evaluated on the CPU
+# (generated textures only), the texture-sample operand, descendants, the commands and the stored
+# forms; also on the OpenGL and Vulkan backends.
+foreach(t tst_filtercolorbalance tst_filterblur)
+    obc_add_render_test(${t} obcnative)
+    target_sources(${t} PRIVATE ShaderFilterTestUtil.h SoftMaskTestUtil.h)
+    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+    set_tests_properties(${t} PROPERTIES TIMEOUT 300)
+    add_test(NAME ${t}_opengl COMMAND ${t})
+    set_tests_properties(${t}_opengl PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=opengl")
+    add_test(NAME ${t}_vulkan COMMAND ${t})
+    set_tests_properties(${t}_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+endforeach()
+# The classic LINEAR tile of a non-square image (RT§2.2, R-T4) and the unlit classic material's
+# stored colour (RM§3, S§9.1), as measured on 2026-12-16; generated images only.
+obc_add_render_test(tst_classic_tile_unlit obcnative)
+target_sources(tst_classic_tile_unlit PRIVATE ShaderFilterTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_classic_tile_unlit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_classic_tile_unlit_opengl COMMAND tst_classic_tile_unlit)
+set_tests_properties(tst_classic_tile_unlit_opengl PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=opengl")
 # Ray-traced reflections (render/v4/rt-reflections.md, an OBC extension): on the default
 # backend (the ray-traced cases skip without such a device), and the fallback on OpenGL.
 obc_add_render_test(tst_rt_reflections)
@@ -176,6 +300,54 @@ target_link_libraries(tst_control_gui PRIVATE obccontrolui)
 target_sources(tst_control_web PRIVATE ${PROJECT_SOURCE_DIR}/resources/control.qrc)
 set_target_properties(tst_control_web PROPERTIES AUTORCC ON)
 target_compile_definitions(tst_control_gui PRIVATE OBC_VERSION="${PROJECT_VERSION}")
+# The Classic Text Editor's tabs (render/text-effects.md TE§9): the editor's real form on the
+# native interpreter in process, a private in-memory store, the free DejaVu Sans.
+obc_add_test(tst_classic_text_editor obcnativetesting Qt6::Widgets Qt6::Svg)
+target_sources(tst_classic_text_editor PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/app/props/ClassicTextEditor.cpp ${PROJECT_SOURCE_DIR}/src/app/props/PropWidgets.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/props/EditorForm.cpp ${PROJECT_SOURCE_DIR}/src/app/props/KeyButton.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/TreeIcons.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
+    ${PROJECT_SOURCE_DIR}/resources/icons.qrc ${PROJECT_SOURCE_DIR}/resources/renderer.qrc)
+target_include_directories(tst_classic_text_editor PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/app/props)
+target_compile_options(tst_classic_text_editor PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+set_target_properties(tst_classic_text_editor PROPERTIES AUTORCC ON)
+set_tests_properties(tst_classic_text_editor PROPERTIES TIMEOUT 300)
+# The V4 text editor's rows of milestone M1 (render/text-v4.md TV§10), the same way.
+obc_add_test(tst_text_v4_editor obcnativetesting Qt6::Widgets Qt6::Svg)
+target_sources(tst_text_v4_editor PRIVATE TextV4TestUtil.h
+    ${PROJECT_SOURCE_DIR}/src/app/props/TextV4Editor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/props/ClassicTextEditor.cpp ${PROJECT_SOURCE_DIR}/src/app/props/PropWidgets.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/props/EditorForm.cpp ${PROJECT_SOURCE_DIR}/src/app/props/KeyButton.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/TreeIcons.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
+    ${PROJECT_SOURCE_DIR}/resources/icons.qrc ${PROJECT_SOURCE_DIR}/resources/renderer.qrc)
+target_include_directories(tst_text_v4_editor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/app/props)
+target_compile_options(tst_text_v4_editor PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+set_target_properties(tst_text_v4_editor PROPERTIES AUTORCC ON)
+set_tests_properties(tst_text_v4_editor PROPERTIES TIMEOUT 300)
+# Classic shader plugins in the editor (specs/ui/scene-tree.md §3.5, plugins/shaders.md PSH§2.5):
+# the Plugins panel's Shader tab, drops on the tree, the overlay, replace, undo, delete, the row's
+# class icon and the icon's menu.
+add_executable(tst_shader_editor tst_shader_editor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/docks/TreeIcons.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/PluginsDock.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/docks/PluginOverlay.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/SceneTreeDock.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp
+    ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
+set_target_properties(tst_shader_editor PROPERTIES AUTORCC ON)
+target_include_directories(tst_shader_editor PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(tst_shader_editor PRIVATE obccore obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
+add_test(NAME tst_shader_editor COMMAND tst_shader_editor)
+set_tests_properties(tst_shader_editor PROPERTIES TIMEOUT 120
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-shader-editor-xdg;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-shader-editor-xdg;XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-shader-editor-xdg")
+# VizScript runtime rules measured in 2026-12 (object-model.md VO§2.2.1, §2.5.1; runtime.md VR§3.2,
+# §4.6, §5.3–5.4): bounding boxes, key edits, COMPILE_ALL, geometry callbacks; built-in geometry only.
+obc_add_test(tst_script_rules obcnativetesting)
+target_compile_options(tst_script_rules PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+set_tests_properties(tst_script_rules PROPERTIES TIMEOUT 120
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
 if(NOT OBC_PRIVATE_TESTS)
     obc_tests_after_plugins()
     return()
@@ -202,6 +374,13 @@ obc_add_test(tst_db_daemon obcdb)
 target_compile_definitions(tst_db_daemon PRIVATE OBC_DB_EXE="$<TARGET_FILE:obc-db>")
 add_dependencies(tst_db_daemon obc-db)
 set_tests_properties(tst_db_daemon PROPERTIES TIMEOUT 180)
+# A second obc-db that differs in its version text only: the "update" that
+# restartRunsTheFileOnDisk puts in the place of the running server's file.
+add_executable(obc-db-restart-probe ${PROJECT_SOURCE_DIR}/src/db/main.cpp)
+target_link_libraries(obc-db-restart-probe PRIVATE obcdb)
+target_compile_definitions(obc-db-restart-probe PRIVATE OBC_VERSION="0.0.0-restart-probe")
+target_compile_definitions(tst_db_daemon PRIVATE OBC_DB_PROBE_EXE="$<TARGET_FILE:obc-db-restart-probe>")
+add_dependencies(tst_db_daemon obc-db-restart-probe)
 # The web interface in a headless Qt WebEngine (skipped when WebEngine is not installed).
 find_package(Qt6 QUIET COMPONENTS WebEngineWidgets)
 if(TARGET Qt6::WebEngineWidgets)
@@ -211,6 +390,10 @@ if(TARGET Qt6::WebEngineWidgets)
 endif()
 # Font import through the hub store (QUESTIONS "font import") against an in-process obc-db.
 obc_add_test(tst_font_import_hub obcdb obcnative)
+# The native ARCHIVE IMPORT through the protocol against `obc-db import-via` of the same
+# archive, each into its own in-process OBC Database (ST§8.2): the stored result is equal.
+obc_add_test(tst_archive_import_hub obcdb obcnative)
+set_tests_properties(tst_archive_import_hub PROPERTIES TIMEOUT 300)
 # OBC Control's scene picker and database login against an in-process OBC Database
 # (specs/control/README.md CT§6); private: the DbTestUtil fixture reads specs/.
 obc_add_test(tst_control_picker obcdb obccontrolui)
@@ -246,7 +429,8 @@ set_tests_properties(tst_db_perf PROPERTIES TIMEOUT 300)
 obc_add_test(tst_db_tray obcdb obcdbtraylogic)
 target_compile_definitions(tst_db_tray PRIVATE
     OBC_DB_EXE="$<TARGET_FILE:obc-db>" OBC_DB_TRAY_EXE="$<TARGET_FILE:obc-db-tray>")
-add_dependencies(tst_db_tray obc-db obc-db-tray)
+add_dependencies(tst_db_tray obc-db obc-db-tray obc-db-restart-probe)
+target_compile_definitions(tst_db_tray PRIVATE OBC_DB_PROBE_EXE="$<TARGET_FILE:obc-db-restart-probe>")
 set_tests_properties(tst_db_tray PROPERTIES TIMEOUT 240)
 if(OBC_BUILD_TOOLS)
     obc_add_test(tst_db_client obcdb)
@@ -505,6 +689,74 @@ set_tests_properties(tst_r2i_vulkan PROPERTIES TIMEOUT 300
 # tst_render_plugin_frames skips without a QRhi backend (README.md, "Plugins").
 obc_add_render_test(tst_render_plugins)
 obc_add_render_test(tst_render_plugin_frames)
+# SoftMask against the V3 measurements of 2026-12-15 (plugins/shaders.md PSH§2, vectors/numeric/
+# softmask.json): the 89 cases' alpha grids and ramps, screen space, tracking, commands, the
+# stored order; with OBC_SOFTMASK_USER_DB also the user's stored scenes (read only).
+find_package(Qt6 REQUIRED COMPONENTS Sql)
+obc_add_render_test(tst_softmask_vectors obcnative Qt6::Sql)
+target_sources(tst_softmask_vectors PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_softmask_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+set_tests_properties(tst_softmask_vectors PROPERTIES TIMEOUT 600)
+# Mask Source / Mask Target and Masking against the measurements of 2026-12-16 (render/masks.md
+# RK§1, §7, vectors/numeric/masks.json): the 308 probed cases, coverage, edge sweeps, alpha
+# thresholds, the Masking table; with OBC_MASKS_USER_DB also the user's stored scenes (read only).
+obc_add_render_test(tst_masks_vectors obcnative Qt6::Sql)
+target_sources(tst_masks_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_masks_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+set_tests_properties(tst_masks_vectors PROPERTIES TIMEOUT 600)
+add_test(NAME tst_masks_vectors_vulkan COMMAND tst_masks_vectors)
+set_tests_properties(tst_masks_vectors_vulkan PROPERTIES TIMEOUT 600 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# Window Mask against the measurements of 2026-12-16 (plugins/window-mask.md PWM, vectors/numeric/
+# window_mask.json): the 438 cases with their probes and rectangles, the tracked boxes, the stored
+# floats of the V3 write-back, the 73 command replies; with OBC_WM_USER_DB also the stored scenes
+# of a store that use a Window Mask (read only).
+obc_add_render_test(tst_window_mask_vectors obcnative Qt6::Sql)
+target_sources(tst_window_mask_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_window_mask_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+set_tests_properties(tst_window_mask_vectors PROPERTIES TIMEOUT 900)
+add_test(NAME tst_window_mask_vectors_vulkan COMMAND tst_window_mask_vectors)
+set_tests_properties(tst_window_mask_vectors_vulkan PROPERTIES TIMEOUT 900 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# TextBG PARENT against the measurements of 2026-12-16 (plugins/text-functions.md PTX§3.1 step 6,
+# vectors/numeric/textbg_parent.json): the recipes replayed, the background against `stored`.
+obc_add_render_test(tst_textbg_parent_vectors obcnative)
+target_sources(tst_textbg_parent_vectors PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_textbg_parent_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# The Noggi crop against the measurements of 2026-12-16 (render/geometry-plugins.md RP§1.1 step 5).
+obc_add_render_test(tst_noggi_crop_vectors obcnative)
+target_sources(tst_noggi_crop_vectors PRIVATE NoggiCropTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_noggi_crop_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Scene background, render sequence and camera aspect against the measurements of 2026-12-16
+# (render/render-sequence.md RQ§4 step 9).
+obc_add_render_test(tst_render_sequence_vectors obcnative)
+target_sources(tst_render_sequence_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_render_sequence_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Classic texture mappings and environments against the measurements of 2026-12-16/17
+# (render/textures.md RT§2.7 item 5).
+obc_add_render_test(tst_texture_mapping_env_vectors obcnative)
+target_sources(tst_texture_mapping_env_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_texture_mapping_env_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Alpha, luminance and luminance-alpha images against the measurements of 2026-12-17
+# (render/textures.md RT§2.5.1).
+obc_add_render_test(tst_image_formats_vectors obcnative)
+target_sources(tst_image_formats_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_image_formats_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Dynamic texture against the measurements of 2026-12-17 (render/dynamic-texture.md DT§5 item 5).
+obc_add_render_test(tst_dynamic_texture_vectors obcnative)
+target_sources(tst_dynamic_texture_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_dynamic_texture_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Materials inside merged / referenced geometry (render/materials-lighting.md ML§5a.1).
+obc_add_render_test(tst_merged_materials_vectors obcnative)
+target_sources(tst_merged_materials_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_merged_materials_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# FilterColorBalance and FilterBlur against the V3 measurements of 2026-12-16 (PSH§1, PB4G§2.1,
+# vectors/numeric/filtercolorbalance.json, filterblur.json): every measured case; with
+# OBC_FILTER_USER_DB also the user's stored scenes that use them (read only).
+foreach(t tst_filtercolorbalance_vectors tst_filterblur_vectors)
+    obc_add_render_test(${t} obcnative Qt6::Sql)
+    target_sources(${t} PRIVATE ShaderFilterTestUtil.h SoftMaskTestUtil.h ShaderFilterVectorsUtil.h)
+    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+    set_tests_properties(${t} PROPERTIES TIMEOUT 600)
+endforeach()
 
 # Native backend (specs/native): the differential harness and its offline corpus run.
 add_library(obcnativediff STATIC NativeScriptRunner.cpp NativeScriptRunner.h BlobCompare.cpp BlobCompare.h)
@@ -597,6 +849,11 @@ target_compile_options(tst_script_objects PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>
 obc_add_test(tst_script_census obcnativetesting)
 target_compile_options(tst_script_census PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 set_tests_properties(tst_script_census PROPERTIES TIMEOUT 900)
+# The measurements of 2026-12-17 (script/vectors/measured): boxes, keyframes, re-evaluation,
+# COMPILE_ALL, geometry callbacks, replayed through the native interpreter.
+obc_add_test(tst_script_measured_vectors obcnative Qt6::Gui)
+target_compile_options(tst_script_measured_vectors PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+set_tests_properties(tst_script_measured_vectors PROPERTIES TIMEOUT 300)
 
 # Video output O1 (specs/output/testing.md OX§2, §4): the 6100 framing with a
 # stub executor, the program clock, the program frame against OffscreenRenderer,
@@ -718,6 +975,25 @@ obc_add_render_test(tst_r2k obcnative)
 obc_add_render_test(tst_font_import obcnative obcnativetesting obccore)
 # Text fixes (specs/render/text-fix.md): V4 alignment / colour keys, classic 0557 and font slot.
 obc_add_render_test(tst_text_fix obcnative)
+# Classic text effects (specs/render/text-effects.md): stored fields and commands (the 70 vector
+# cases), texture text, drop shadow.
+obc_add_render_test(tst_text_effects obcnative)
+target_sources(tst_text_effects PRIVATE TextEffectsTestUtil.h)
+target_include_directories(tst_text_effects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+find_package(Qt6 REQUIRED COMPONENTS Sql) # the read-only store check (tools/obcrender/StoreAssets.h)
+obc_add_render_test(tst_text_effects_render obcnative Qt6::Sql)
+target_sources(tst_text_effects_render PRIVATE TextEffectsTestUtil.h)
+target_include_directories(tst_text_effects_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tools/obcrender)
+# V4 text M1 against the vectors of specs/render/text-v4.md and, read-only, the user's store
+# (skipped without it): byte-exact texts and intact link lists through a load and a save.
+obc_add_render_test(tst_text_v4_private obcnative Qt6::Sql)
+target_sources(tst_text_v4_private PRIVATE TextV4TestUtil.h)
+target_include_directories(tst_text_v4_private PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tools/obcrender)
+set_tests_properties(tst_text_v4_private PROPERTIES TIMEOUT 900)
+# The same frames through Vulkan (skipped without a display / Vulkan driver).
+add_test(NAME tst_text_effects_render_vulkan COMMAND tst_text_effects_render)
+set_tests_properties(tst_text_effects_render_vulkan PROPERTIES TIMEOUT 300
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
 obc_add_render_test(tst_screen_transform obcnative)
 # IMAGE EXPORT (specs/protocol/image-export.md): the encoders and the command.
 obc_add_render_test(tst_image_export obcnative)

@@ -116,6 +116,20 @@ QByteArray ViaUnit::bytes() const
     return b;
 }
 
+void ViaUnit::setBytes(const QByteArray &bytes)
+{
+    fragments.clear();
+    size = quint32(bytes.size());
+    if (bytes.size() <= MaxFragment) {
+        if (!bytes.isEmpty())
+            fragments.append({0, bytes, 0});
+        return;
+    }
+    fragments.reserve((bytes.size() + MaxFragment - 1) / MaxFragment);
+    for (qsizetype at = 0; at < bytes.size(); at += MaxFragment)
+        fragments.append({quint16(fragments.size()), bytes.mid(at, MaxFragment), 0});
+}
+
 qsizetype ViaUnit::dataSize() const
 {
     qsizetype n = 0;

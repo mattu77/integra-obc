@@ -33,6 +33,12 @@ CameraParams CameraParams::fromScene(const codec::SceneCamera &c, const codec::S
         p.nearPlane = g.cameraNear.value;
     if (g.cameraFar.present())
         p.farPlane = g.cameraFar.value;
+    // The scene's camera aspect (RQ§3).
+    if (const SceneAspect a = sceneAspect(g); a.aspect > 0) {
+        p.aspect = a.aspect;
+        if (a.verticalCut)
+            p.fovy = cutFovy(p.fovy);
+    }
     auto num = [&](const char *prop, double def) {
         const codec::SceneSetting *s = c.setting(QString::fromLatin1(prop));
         return s ? s->value[0] : def;
@@ -56,6 +62,30 @@ CameraParams CameraParams::fromScene(const codec::SceneCamera &c, const codec::S
 Mat4d CameraParams::cameraToWorld() const
 {
     return Mat4d::translation(position) * Mat4d::rotationY(pan) * Mat4d::rotationX(tilt) * Mat4d::rotationZ(-twist);
+}
+
+CameraParams::SceneAspect CameraParams::sceneAspect(const codec::SceneGlobals &g)
+{
+    SceneAspect a;
+    const codec::SceneSetting *mode = g.setting(QStringLiteral("CAMERA_ASPECT"));
+    switch (mode ? int(mode->value[0]) : 0) {
+    case 1: a.aspect = 4.0 / 3.0; break;                   // ASPECT_4X3
+    case 2: a.aspect = 16.0 / 9.0; break;                  // ASPECT_16X9_HORIZONTAL
+    case 3: a.aspect = 16.0 / 9.0, a.verticalCut = true; break; // ASPECT_16X9_VERTICAL
+    case 4: {                                              // ASPECT_USER
+        const codec::SceneSetting *user = g.setting(QStringLiteral("USER_ASPECT"));
+        const double v = user ? user->value[0] : (g.aspect.present() ? double(g.aspect.value) : 4.0 / 3.0);
+        a.aspect = v > 0 && std::isfinite(v) ? v : 4.0 / 3.0;
+        break;
+    }
+    default: break; // ASPECT_CONFIG, ASPECT_FORMAT: the format's (16:9 measured)
+    }
+    return a;
+}
+
+double CameraParams::cutFovy(double fovy)
+{
+    return 2.0 * std::atan(std::tan(radians(fovy) / 2.0) * 0.75) * 180.0 / M_PI;
 }
 
 Mat4d CameraParams::viewMatrix() const

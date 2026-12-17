@@ -4,7 +4,7 @@
 # packaging/build-arch.sh builds it in a container for the release.
 pkgbase=integra-obc
 pkgname=(integra-obc integra-obc-sdk)
-pkgver=0.1.15
+pkgver=0.1.16
 pkgrel=1
 pkgdesc='OBC Editor, OBC Renderer, OBC Database and OBC Control: scene editor, renderer, asset database and operator panel for broadcast graphics'
 arch=(x86_64)
@@ -13,7 +13,7 @@ license=(GPL-3.0-only)
 _adstag=v5.1.1
 makedepends=(cmake ninja git mingw-w64-gcc vulkan-headers
              qt6-base qt6-svg qt6-shadertools qt6-wayland ffmpeg vulkan-icd-loader
-             wayland libdrm mesa freetype2 fontconfig zlib)
+             wayland libdrm mesa freetype2 fontconfig harfbuzz zlib)
 source=("$pkgbase::git+$url.git#tag=v$pkgver"
         "qtads::git+https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System.git#tag=$_adstag")
 sha256sums=('SKIP' 'SKIP')
@@ -29,7 +29,7 @@ build() {
 
 package_integra-obc() {
     depends=(qt6-base qt6-svg qt6-shadertools qt6-wayland ffmpeg vulkan-icd-loader
-             wayland libdrm mesa freetype2 fontconfig zlib gcc-libs glibc hicolor-icon-theme)
+             wayland libdrm mesa freetype2 fontconfig harfbuzz zlib gcc-libs glibc hicolor-icon-theme)
     for c in obc-renderer obc-editor obc-db obc-control plugins; do
         DESTDIR="$pkgdir" cmake --install build --component "$c" --strip
     done

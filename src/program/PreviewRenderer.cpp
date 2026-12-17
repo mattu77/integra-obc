@@ -168,6 +168,7 @@ QImage PreviewRenderer::render(const PreviewRequest &r, QString *error)
         eo.waitForEnvironment = true; // offscreen: complete image-based lighting
         eo.camera = l.camera;
         eo.directorTimes = &l.times;
+        eo.outputSize = r.renderSize; // Window Mask pixels (PWM§3)
         const render::EvaluatedScene evaluated = render::SceneEvaluator::evaluate(live, eo);
         render::RenderOptions ro;
         ro.size = size;

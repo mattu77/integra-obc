@@ -95,6 +95,8 @@ public:
     // The container's geometry plus its active children, in its own space
     // (the PL§3.3 box); invalid when empty.
     render::BoundingBox subtreeBox(qint64 handle);
+    // The box of VO§2.2.1 (BOUNDING_BOX GET, the script members): classic texts without a font left out.
+    render::BoundingBox measuredBox(qint64 handle);
     // Containers, vertices and primitives of the subtree (STATISTICS / INFO_STATE).
     struct Stats {
         int containers = 0, vertices = 0, primitives = 0;

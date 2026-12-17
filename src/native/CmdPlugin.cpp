@@ -2,12 +2,14 @@
 // plugin instances; live or opaque, the parameters are data with the
 // catalogue's types and clamps (scene-runtime.md NR§9).
 #include "Catalog.h"
+#include "ClassicText.h"
 #include "Commands.h"
 #include "Elements.h"
 #include "Format.h"
 #include "Model.h"
 #include "Props.h"
 #include "SceneMirror.h"
+#include "V4Text.h"
 
 #include "pluginhost/InstanceRecord.h"
 #include "render/LiveScene.h"
@@ -120,7 +122,11 @@ const PluginClass *Commands::pluginClassOf(Element *c, const QString &slot)
 
 Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int first)
 {
-    const QStringList steps = c.steps.mid(first);
+    const Handle kh0 = k.handle;
+    QStringList steps = c.steps.mid(first);
+    // `#c*SHADER*DATA*<param>` is the parameter itself (PSH§1.5, PB4G§2.1.3 [V]).
+    if (slot == QLatin1String("SHADER") && steps.size() == 2 && steps.first() == QLatin1String("DATA"))
+        steps.removeFirst();
     const QString prop = steps.join(u'*');
     const QString &v = c.verb;
     const bool get = v == QLatin1String("GET");
@@ -156,7 +162,9 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
     }
     if (steps.first() == QLatin1String("ANIMATION"))
         return animationOf(k, slot, c, first);
-    if (prop == QLatin1String("DATA") && v == QLatin1String("GET_WITH_ESCAPED_CHARS")) {
+    // `DATA GET` on a shader: the same list with the strings as they are, an empty one `{}` (PSH§2.5 [V]).
+    const bool plainData = prop == QLatin1String("DATA") && get && slot == QLatin1String("SHADER");
+    if (prop == QLatin1String("DATA") && (v == QLatin1String("GET_WITH_ESCAPED_CHARS") || plainData)) {
         // Q-01: one group per descriptor entry, two spaces apart, trailing space.
         QStringList groups;
         auto valueOf = [&](const QString &name, const QString &type) -> QString {
@@ -172,7 +180,16 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
                 const auto col = byteColor(val);
                 return fmt::fixedList({col[0], col[1], col[2], col[3]});
             }
-            return escaped(getString(val));
+            QString text = getString(val);
+            if (type == QLatin1String("CONTAINER") && !text.isEmpty()) {
+                // As GET answers it: the handle of the container the stored tree path names (PSH§2.5 [V]).
+                Scene *s = m_rt.scene(k.scene);
+                if (Container *t = s ? m_rt.resolveRef(*s, &k, text) : nullptr)
+                    text = loc(t->handle);
+            }
+            if (plainData)
+                return text.isEmpty() ? QStringLiteral("{}") : text;
+            return escaped(text);
         };
         if (cls && !cls->params.isEmpty()) {
             // The flags of a hosted geometry class that states them (OBCCallbacks.gui_status: 2DRibbon's
@@ -252,6 +269,9 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
     if (!sp && !d)
         return fail(why::invalidCommand(v));
     const QString type = d ? d->type : typeName(sp->type);
+    // A shader's hidden uniforms (kinds 18 … 26, name + type only) are no properties (PSH§2.5 [V]).
+    if (!d && slot == QLatin1String("SHADER") && type == QLatin1String("UNKNOWN"))
+        return fail(why::invalidCommand(v));
     // FieldRenamer's rename (specs/plugins/c3.md PC3§10; OBC-internal verbs): `field_id SET_QUIET v`
     // stores the id without notifying the plugin and remembers the id it is registered with its
     // ControlObject under; `field_id GET_REGISTERED` answers that id (the current one when none is
@@ -331,9 +351,16 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
             wval = p.value;
     if (!wval)
         return fail(why::invalidCommand(v));
+    const QByteArray before = wval->payload();
     const bool numeric = type == QLatin1String("FLOAT") || type == QLatin1String("SLIDER_FLOAT") || type == QLatin1String("INT") || type == QLatin1String("RADIO")
                       || type == QLatin1String("BOOL") || type == QLatin1String("LIST");
-    if (numeric && c.raw.trimmed().isEmpty() && d) {
+    // A shader's hidden choice (no descriptor entry: FilterColorBalance Mode, PSH§1.3) from its loaded class.
+    const pluginhost::ClassRecord *hiddenClass = !d && slot == QLatin1String("SHADER") ? render::pluginHost().findClass(OBC_KIND_SHADER, getString(kid(inst, 0x0623))) : nullptr;
+    const int hiddenIndex = hiddenClass ? hiddenClass->paramIndex(name) : -1;
+    if (numeric && c.raw.trimmed().isEmpty() && hiddenIndex >= 0 && type != QLatin1String("BOOL") && type != QLatin1String("FLOAT") && type != QLatin1String("SLIDER_FLOAT")) {
+        // An empty SET restores the default here too (FCB-Q3: the rule of the declared parameters [I for a hidden one]).
+        setU32(wval, quint32(qint32(hiddenClass->params[size_t(hiddenIndex)].def)));
+    } else if (numeric && c.raw.trimmed().isEmpty() && d) {
         // An empty SET of a number, a radio, a list or a flag sets the descriptor default (PC4C§1, PB4K§1 [V]).
         if (type == QLatin1String("FLOAT") || type == QLatin1String("SLIDER_FLOAT"))
             setF32(wval, float(d->def));
@@ -342,10 +369,12 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
         else
             setU32(wval, quint32(qint32(d->def)));
     } else if (type == QLatin1String("BOOL")) {
-        // Only `1` and `true` are true; anything else (2, -1, 1.5, yes, abc) false, no error (PB4I§0, PC4C§1 [V]).
+        // Only `1`, `true` and `on` are true; anything else (2, -1, 1.5, yes, abc, OFF) false, no error
+        // (PB4I§0, PC4C§1; ON / TRUE: PSH§2.5 [V]).
         const QString t = c.raw.trimmed();
         const auto f = fmt::number(t);
-        setU8(wval, t.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0 || (f && *f == 1.0 && t.indexOf(u'.') < 0));
+        setU8(wval, t.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0 || t.compare(QLatin1String("on"), Qt::CaseInsensitive) == 0
+                        || (f && *f == 1.0 && t.indexOf(u'.') < 0));
     } else if (type == QLatin1String("FLOAT") || type == QLatin1String("SLIDER_FLOAT")) {
         QString why;
         const auto f = parseFloat(c.args, &why);
@@ -365,9 +394,10 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
             x = std::max(x, 0.0); // a list the plugin fills (Presets selected_preset, PC3§11 [I])
         } else if (type == QLatin1String("RADIO") || type == QLatin1String("LIST") || type == QLatin1String("DROPDOWN")) {
             int n = d ? int(d->options.size()) : 0;
-            if (!d && slot == QLatin1String("GEOM")) {
-                // A hidden choice of a hosted geometry class (2DRibbon GeomType, PRB§1): its declared items.
-                if (const pluginhost::ClassRecord *pc = render::pluginHost().findClass(OBC_KIND_GEOMETRY, getString(kid(inst, 0x0623))))
+            if (!d && (slot == QLatin1String("GEOM") || slot == QLatin1String("SHADER"))) {
+                // A hidden choice of a hosted geometry class (2DRibbon GeomType, PRB§1) or shader class
+                // (FilterColorBalance Mode, PSH§1.3 [V]): its declared items.
+                if (const pluginhost::ClassRecord *pc = render::pluginHost().findClass(slot == QLatin1String("GEOM") ? OBC_KIND_GEOMETRY : OBC_KIND_SHADER, getString(kid(inst, 0x0623))))
                     if (const int i = pc->paramIndex(name); i >= 0)
                         n = int(pc->params[size_t(i)].items.size());
             }
@@ -409,9 +439,11 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
             setString(wval, QString());
         } else {
             Container *target = containerOf(t);
-            if (!target)
+            if (!target && slot != QLatin1String("SHADER"))
                 return fail(why::invalidLocation());
-            setString(wval, m_rt.refOf(&k, *target));
+            // A shader keeps a value that names no container as text (GET answers it; it resolves
+            // to nothing and a save writes an empty reference, PSH§2.4 [V]).
+            setString(wval, target ? m_rt.refOf(&k, *target) : t);
         }
     } else if (type == QLatin1String("STRING") && d) {
         // Cut to the descriptor's maximum length (PB4D§0; PB4J§1: DataLUImage `Value<i>` 20 / 30 [V]).
@@ -428,11 +460,53 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
                                     QStringLiteral("key_time"), QStringLiteral("input_texture_position"), QStringLiteral("input_texture_scaling")};
     if (fh && !values.contains(name))
         m_rt.registeredFieldIds.remove(fh);
+    const bool changedValue = wval->payload() != before;
     if (slot.startsWith(QLatin1String("FUNCTION*")))
         functionParamChanged(k, slot.section(u'*', 1, 1), name);
     else if (notifyGeometry)
         geometryParamChanged(k, name);
+    // VR§4.6: a geometry parameter set to a new value calls the scripts' OnGeometryChanged.
+    if (changedValue && slot == QLatin1String("GEOM") && m_rt.scripts)
+        if (Container *kk = m_rt.container(kh0))
+            m_rt.scripts->geometryChanged(*kk, false);
     return ok();
+}
+
+void Commands::shaderSaveValues(Scene &s, Container &k, Element *inst)
+{
+    const QList<StoredParam> stored = storedParams(kid(inst, 0x0624));
+    bool tracking = false;
+    for (const StoredParam &p : stored) {
+        if (p.type != 16 || !p.value || getString(p.value).isEmpty())
+            continue;
+        if (m_rt.resolveRef(s, &k, getString(p.value)))
+            tracking = true;
+        else
+            setString(p.value, QString());
+    }
+    if (!tracking || m_rt.pluginCallbacks > 0)
+        return;
+    const pluginhost::ClassRecord *pc = render::pluginHost().findClass(OBC_KIND_SHADER, getString(kid(inst, 0x0623)));
+    if (!pc || !pc->cb.shade)
+        return;
+    SceneMirror &m = m_rt.mirror(s);
+    render::LiveScene &live = m.live();
+    render::LiveNode *n = m.node(k.handle);
+    const auto camera = m.camera(s.currentCamera);
+    if (!n || !n->shader || !camera)
+        return;
+    const QHash<QString, double> saved = live.shaderSavedNumbers(*n, *camera);
+    for (const StoredParam &p : stored) {
+        const auto it = saved.constFind(p.name);
+        if (it == saved.cend() || !p.value)
+            continue;
+        if (p.type == 1 || p.type == 29)
+            setF32(p.value, float(*it));
+        else if (p.type == 2)
+            setU32(p.value, quint32(qint32(std::lround(*it))));
+        else if (p.type == 3)
+            setU8(p.value, *it != 0);
+    }
 }
 
 bool Commands::geometryNotifies(const Container &k) const
@@ -755,6 +829,7 @@ bool Commands::setPluginNumber(Container &k, const QString &slot, const QString 
     }
     // As the SET path above (a value: the derived caches stay).
     Element *wval = hint.value;
+    const QByteArray before = wval->payload();
     switch (hint.kind) {
     case 1:
         if (hint.hasRange)
@@ -779,44 +854,10 @@ bool Commands::setPluginNumber(Container &k, const QString &slot, const QString 
         m_rt.containerParamChanged(k, name);
     else
         m_rt.containerChanged(k);
+    // VR§4.6: a geometry parameter set to a new value calls the scripts' OnGeometryChanged.
+    if (slot == QLatin1String("GEOM") && m_rt.scripts && wval->payload() != before)
+        m_rt.scripts->geometryChanged(k, false);
     return true;
-}
-
-// The key order of a V4 text's 20F4 table (text-fix.md §1, vector `v4_defaults_20F4`).
-static const quint32 v4KeyOrder[] = {0xFFFF, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x1001, 0x1002, 0x1003,
-                                     0x1101, 0x1301, 0x1302, 0x1201, 0x1202, 0x1203, 0x2001, 0x2002, 0x2003, 0x2004, 0x3001, 0x3002,
-                                     0x3101, 0x3102, 0x3103, 0x3106, 0x3104, 0x3105, 0x3107, 0x3201, 0x3202, 0x3203, 0x3204, 0x3205,
-                                     0x5001, 0x5002, 0x5003, 0x4001, 0x4002, 0x4003, 0x3301, 0x3302, 0x3303, 0x3304, 0x5101, 0x5102,
-                                     0x5103, 0x5201, 0x5202};
-
-// Writes key `key` of a key/value table (20F4 or a 20F5 style); a missing key is
-// inserted at its place in the 20F4 order (else appended).
-static void setV4Key(Element *t, quint32 key, const QByteArray &bytes)
-{
-    if (!t)
-        return;
-    if (Element *v = tableValue(t, key)) {
-        v->setPayload(bytes);
-        return;
-    }
-    Element entry(0x0007);
-    entry.appendPayload(u32Bytes(key));
-    entry.appendChild(Element::leaf(0x0410, bytes));
-    const auto rank = [](quint32 k) {
-        const auto it = std::find(std::begin(v4KeyOrder), std::end(v4KeyOrder), k);
-        return it == std::end(v4KeyOrder) ? -1 : int(it - std::begin(v4KeyOrder));
-    };
-    const int r = rank(key);
-    if (r >= 0)
-        for (int i = 0; i < int(t->children.size()); ++i) {
-            const Element &c = t->children[size_t(i)];
-            const int cr = c.id == 0x0007 ? rank(u32(c.payload())) : -1;
-            if (cr > r) {
-                t->insertChild(t->partOfChild(i), std::move(entry));
-                return;
-            }
-        }
-    t->appendChild(std::move(entry));
 }
 
 // The `#f` of a font in use: one per scene and asset (MA-1).
@@ -831,21 +872,39 @@ Handle Commands::fontHandle(Scene &s, const codec::AssetId &id)
     return h;
 }
 
-// `#c*GEOM*EDITOR*FONT_FACE SET <face uuid>` (text.md §2 R2k, S§8.6): the face
-// joins the link list, text property key 2 lists it, every per-character
-// record's key 1 indexes it (one face: index 0; a second face is open).
-Reply Commands::assignFontFace(Container &k, ParsedCommand &c)
+// `#c*GEOM*EDITOR*FONT_FACE SET <face uuid>` (text.md §2 R2k, S§8.6; TV§14.1): the face
+// joins the link list and the text's face list (key 2), and the records [first, end) and the
+// editor style name it by its index in that list (key 1); the terminator record then is a
+// copy of the last character's. `end` < 0: the whole text — every record and the style. A
+// face no record names any more leaves the list, and the indices follow.
+// The uuid is the engine's spelling (AssetId::toEngineString: the first three groups
+// byte-reversed against the asset server's id); a uuid that names nothing answers
+// `Invalid object location.` [V 14.1].
+Reply Commands::assignFontFace(Container &k, ParsedCommand &c, int first, int end)
 {
-    const auto id = assetIdOf(c.args.value(0));
+    // The face: `<uuid>`, `FONT_FACE*<uuid>`, or the `#f` of a face in use (EDITOR*FONT_FACE GET).
+    std::optional<codec::AssetId> id;
+    if (const QString a = c.args.value(0); a.startsWith(u'#')) {
+        bool okH = false;
+        const HandleRef *r = m_rt.ref(handleOf(a, &okH));
+        bool okId = false;
+        if (okH && r && r->kind == Obj::None && r->slot.startsWith(QLatin1String("FONT*")))
+            if (const codec::AssetId parsed = codec::AssetId::parse(r->slot.mid(5), &okId); okId)
+                id = parsed;
+    } else {
+        id = assetIdOf(a);
+    }
     if (!id)
         return fail(why::invalidParameter());
     const Handle kh = k.handle;
-    return withAssets({*id}, [kh, id](Commands &cmd) -> Reply {
+    return withAssets({*id}, [kh, id, first, end](Commands &cmd) -> Reply {
         Runtime &rt = cmd.rt();
         Container *k = rt.container(kh);
         Scene *s = k ? rt.scene(k->scene) : nullptr;
         const auto e = rt.assets.constFind(*id);
-        if (!k || !s || e == rt.assets.cend() || !e->item || e->item->type != 321)
+        if (k && s && (e == rt.assets.cend() || !e->item))
+            return fail(QStringLiteral("Invalid object location."));
+        if (!k || !s || e->item->type != 321)
             return fail(why::invalidParameter());
         const int ref = cmd.referenceIndex(*s, *id);
         // The face's font file travels with the scene's items (the renderer reads its Original).
@@ -863,10 +922,57 @@ Reply Commands::assignFontFace(Container &k, ParsedCommand &c)
         Element *t = kid(tableValue(path(g, {0x0500, 0x20F3}), 1), 0x20F4);
         if (!t)
             return fail(why::invalidParameter());
+        QList<quint32> faces; // key 2: indices into the link list
+        if (const Element *items = kid(tableValue(t, 2), 0x2005))
+            for (const Element &i : items->children)
+                if (i.id == 0x0004)
+                    faces.append(getU32(&i, 0xFFFFFFFF));
+        const auto faceOf = [](const Element *r) {
+            const Element *v = tableValue(const_cast<Element *>(r), v4text::StyleFace);
+            return v && v->payloadSize() >= 2 ? int(quint8(v->payload()[0])) | int(quint8(v->payload()[1])) << 8 : 0;
+        };
+        Element *recs = v4text::records(t);
+        if (end < 0 || faces.isEmpty()) {
+            faces = {quint32(ref)};
+            v4text::setKey(v4text::editorStyle(t), v4text::StyleFace, u16Bytes(0));
+            if (recs)
+                for (Element &r : recs->children)
+                    if (Element *i = tableValue(&r, v4text::StyleFace))
+                        i->setPayload(u16Bytes(0));
+        } else {
+            int index = int(faces.indexOf(quint32(ref)));
+            if (index < 0) {
+                faces.append(quint32(ref));
+                index = int(faces.size()) - 1;
+            }
+            v4text::setStyleKeyInRange(t, v4text::StyleFace, u16Bytes(quint16(index)), first, end);
+            // The faces still named, in their order; the indices follow.
+            QList<int> used;
+            QList<Element *> holders{v4text::editorStyle(t)};
+            if (recs)
+                for (Element &r : recs->children)
+                    if (r.id == v4text::Style)
+                        holders.append(&r);
+            for (const Element *h : std::as_const(holders))
+                if (h && !used.contains(faceOf(h)))
+                    used.append(faceOf(h));
+            std::sort(used.begin(), used.end());
+            QList<quint32> kept;
+            for (int u : std::as_const(used))
+                if (u < faces.size())
+                    kept.append(faces[u]);
+            if (kept.size() != faces.size()) {
+                for (Element *h : std::as_const(holders))
+                    if (h && tableValue(h, v4text::StyleFace))
+                        tableValue(h, v4text::StyleFace)->setPayload(u16Bytes(quint16(std::max<qsizetype>(0, used.indexOf(faceOf(h))))));
+                faces = kept;
+            }
+        }
         Element list(0x0410);
-        list.appendChild(Element::leaf(0x2004, u32Bytes(1) + u32Bytes(0)));
+        list.appendChild(Element::leaf(0x2004, u32Bytes(quint32(faces.size())) + u32Bytes(0)));
         Element items(0x2005);
-        items.appendChild(Element::leaf(0x0004, u32Bytes(quint32(ref))));
+        for (quint32 f : std::as_const(faces))
+            items.appendChild(Element::leaf(0x0004, u32Bytes(f)));
         list.appendChild(std::move(items));
         if (Element *v = tableValue(t, 2)) {
             *v = std::move(list);
@@ -876,10 +982,6 @@ Reply Commands::assignFontFace(Container &k, ParsedCommand &c)
             entry.appendChild(std::move(list));
             t->appendChild(std::move(entry));
         }
-        if (Element *recs = kid(kid(tableValue(t, 8), 0x2003), 0x2005))
-            for (Element &r : recs->children)
-                if (Element *i = tableValue(&r, 1))
-                    i->setPayload(QByteArray(2, '\0'));
         rt.containerChanged(*k);
         return ok();
     });
@@ -916,11 +1018,24 @@ Reply Commands::assignClassicFont(Handle kh, const codec::AssetId &id)
                     deps.append(d2);
         }
     }
-    // One slot: a change replaces it (text-fix.md §4 [V e_fab]).
+    // One slot of the text: a change replaces it (text-fix.md §4 [V e_fab]). A shadow font's
+    // slot 1 stays (TE§2.1), unless it is the new font: then the shadow follows the text again.
     Element holder(0x0760);
     holder.appendChild(Element::leaf(0x0001, u32Bytes(0) + u32Bytes(quint32(ref))));
     if (Element *cur = body->child(0x0760)) {
+        bool shadowSlot = false;
+        for (const Element &x : cur->children)
+            if (x.id == 0x0001 && x.payloadSize() >= 8 && u32(x.payload().left(4)) != 0 && u32(x.payload().mid(4, 4)) != quint32(ref)) {
+                holder.appendChild(x);
+                shadowSlot = true;
+            }
         *cur = std::move(holder);
+        if (!shadowSlot) {
+            const ctext::Records recs = ctext::records(body);
+            for (Element *rec : QList<Element *>{recs.cursor} + recs.chars)
+                if (rec && rec->child(ctext::Entries))
+                    setU8(ctext::entryField(rec, 1, ctext::EntryFontSlot), 0);
+        }
     } else {
         const int at = body->childIndex(0x0761);
         if (at >= 0 && at + 1 < int(body->children.size()))
@@ -930,11 +1045,10 @@ Reply Commands::assignClassicFont(Handle kh, const codec::AssetId &id)
         // The first font: the style record's 1844 (second entry) 0 → 1 and 0565 0 → 0x10, and
         // 0552 with (chars + 1) copies of it after 0760 (elements/classic_font_0581.txt).
         if (Element *rec = path(body, {0x0555, 0x0558})) {
-            if (Element *list = rec->child(0x055C))
-                if (Element *f = list->child(0x1844, 1))
-                    f->setPayload(u32Bytes(1));
-            if (Element *u = rec->child(0x0565))
-                u->setPayload(u32Bytes(0x10));
+            // A new text draws as Geometry with a Texture shadow (TE§3.1).
+            setU32(ctext::entryField(rec, 1, ctext::EntryType), 1);
+            if (Element *u = ctext::recordField(rec, ctext::Flags))
+                u->setPayload(u32Bytes(getU32(u) | ctext::FontAssigned));
             if (!body->child(0x0552)) {
                 Element records(0x0552);
                 const int n = int(getString(body->child(0x056E)).chopped(getString(body->child(0x056E)).endsWith(u'\n') ? 1 : 0).toUcs4().size()) + 1;
@@ -967,6 +1081,13 @@ Reply Commands::geometry(Container &k, ParsedCommand &c, int first)
     const bool set = v == QLatin1String("SET");
     Element *rd = const_cast<Element *>(&k.get().el);
     const quint32 kind = model::geometryKind(rd);
+    // TV§3: the properties of a V4 text also answer under `GEOM*FUSION_TEXT*` (the location
+    // ControlText registers) [V for UTF8_TEXT, I for the rest].
+    if (kind == 9 && steps.size() > 1 && steps.first() == QLatin1String("FUSION_TEXT")) {
+        ParsedCommand direct = c;
+        direct.steps.removeAt(first);
+        return geometry(k, direct, first);
+    }
     if (auto r = customGeometry(k, c, first))
         return *r; // a geometry asset or an embedded mesh / tree (R2i)
     if (model::geometryPlugin(rd) && get && steps.size() == 1) {
@@ -992,143 +1113,564 @@ Reply Commands::geometry(Container &k, ParsedCommand &c, int first)
         return model::geometryObject(&k.mut().el);
     };
     if (kind == 9) {
-        // V4 text (NC§15): FusionText.
-        if (prop.startsWith(QLatin1String("RENDERING*GEOMETRY*EXTRUSION*"))) {
-            // The V4 text's own extrusion (PB4A§1.4, PB4A-Q3): mapped onto the container's
-            // EXTRUSION built-in, the one mesh builder of both pipelines (storage: 030B / 030A).
-            const QStringList sub = steps.mid(3);
-            const bool present = getU8(kid(rd, 0x030B), 0) && kid(rd, 0x030A);
-            ParsedCommand c2 = c;
-            if (sub == QStringList{QStringLiteral("ACTIVE")}) {
-                if (get)
-                    return ok(present ? QStringLiteral("1") : QStringLiteral("0"));
-                if (!set)
-                    return fail(why::invalidCommand(v));
-                bool okNum = false;
-                const bool on = c.args.value(0).toDouble(&okNum) == 1.0 && okNum;
-                if (on == present)
-                    return ok();
-                c2.steps = {QStringLiteral("EXTRUSION")};
-                if (on) {
-                    if (kid(rd, 0x030A)) { // present but switched off
-                        c2.steps << QStringLiteral("ACTIVE");
-                        return propertySlot(k, QStringLiteral("EXTRUSION"), c2, 0);
-                    }
-                    c2.args = {QStringLiteral("EXTRUSION*EXTRUSION")};
-                    c2.raw = c2.args.first();
-                } else {
-                    c2.verb = QStringLiteral("DELETE");
-                    c2.args.clear();
-                    c2.raw.clear();
-                }
-                return propertySlot(k, QStringLiteral("EXTRUSION"), c2, 0);
-            }
-            static const QStringList names{QStringLiteral("DEPTH"), QStringLiteral("BSIZE"), QStringLiteral("BTYPE"), QStringLiteral("BCLOSENESS"),
-                                           QStringLiteral("BACKFACE"), QStringLiteral("SHADING_ANGLE")};
-            if (sub.size() != 1 || !names.contains(sub.first()) || !present)
-                return fail(QStringLiteral("invalid sublocation"));
-            c2.steps = {QStringLiteral("EXTRUSION")};
-            if (sub.first() == QLatin1String("DEPTH"))
-                c2.steps << QStringLiteral("PATH") << QStringLiteral("DEPTH");
-            else
-                c2.steps << sub.first();
-            return propertySlot(k, QStringLiteral("EXTRUSION"), c2, 0);
-        }
+        // V4 text (NC§15): FusionText. specs/render/text-v4.md (TV), measured 2026-12-15 (TV§14.1).
         auto textTable = [](Element *g) { return kid(tableValue(path(g, {0x0500, 0x20F3}), 1), 0x20F4); };
         if (prop == QLatin1String("OBJECT_TYPE") && get)
             return ok(QStringLiteral("FusionText"));
+        const bool hasFace = v4text::faceCount(textTable(geo)) > 0;
+        // The selection (TV§14.1 C): characters [selBegin, selEnd), cut to the records the
+        // text has. A text without a face has none (TF§2 [V]).
+        const int characters = std::max(0, v4text::recordCount(textTable(geo)) - 1);
+        const v4text::Selection stored = hasFace ? v4text::selection(textTable(geo)) : v4text::Selection{};
+        const int selBegin = int(std::min<quint32>(stored.begin, quint32(characters))), selEnd = int(std::min<quint32>(stored.end, quint32(characters)));
+        const bool selected = hasFace && selEnd > selBegin;
+        // What `EDITOR*FONT_SIZE` / `EDITOR*COLOR` SET with an empty selection leave: the value GET
+        // answers, stored nowhere (TV§14.1 C). Gone with the next selection command.
+        const QString pendingKey = QStringLiteral("V4TEXT*PENDING*");
+        const auto dropPending = [&] {
+            for (const char *p : {"EDITOR*FONT_SIZE", "EDITOR*COLOR"})
+                if (k.get().side.contains(pendingKey + QLatin1String(p)))
+                    k.mut().side.remove(pendingKey + QLatin1String(p));
+        };
         if (prop == QLatin1String("UTF8_TEXT")) {
             if (get)
                 return ok(getString(tableValue(textTable(geo), 1)));
             if (set) {
                 Element *t = textTable(wgeo());
                 setString(tableValue(t, 1), c.raw);
-                // One style record per character + 1 (S§8.6).
-                if (Element *rec = kid(tableValue(t, 8), 0x2003)) {
+                const int want = int(c.raw.toUcs4().size());
+                if (v4text::faceCount(t) > 0) {
+                    // TV§14.1 C [V]: every character's record anew from the editor style; the
+                    // terminator record and the selection stay as they were.
+                    v4text::rebuildRecords(t, want);
+                } else if (Element *rec = kid(tableValue(t, 8), 0x2003)) {
+                    // Without a face (TF§2 [V]): one record per character + 1, the style not copied.
                     Element *list = kid(rec, 0x2005);
-                    const int want = int(c.raw.toUcs4().size()) + 1;
                     if (list && !list->children.empty()) {
-                        while (int(list->children.size()) < want)
+                        while (int(list->children.size()) < want + 1)
                             list->appendChild(list->children.back());
-                        while (int(list->children.size()) > want && list->children.size() > 1)
+                        while (int(list->children.size()) > want + 1 && list->children.size() > 1)
                             list->removeChild(int(list->children.size()) - 1);
                         if (Element *n = kid(rec, 0x2004))
-                            n->setPayload(u32Bytes(quint32(want)) + u32Bytes(0));
+                            n->setPayload(u32Bytes(quint32(want + 1)) + u32Bytes(0));
                     }
                 }
+                if (m_rt.scripts) // VR§4.6 (V4 text: as the classic text [I])
+                    m_rt.scripts->geometryChanged(k, true);
                 return ok();
             }
         }
-        if (prop == QLatin1String("EDITOR*SELECT"))
-            return ok();
-        if (prop == QLatin1String("EDITOR*FONT_SIZE")) {
-            Element *style = kid(tableValue(textTable(geo), 4), 0x20F5);
+        // TV§3.1, §14.1 C [V]: with a face `SET <begin> <end> [<cursor at end>]` (begin > end is
+        // swapped, both cut to the length), `ALL` (everything, cursor at the end), `RESET`
+        // (nothing, cursor at the start); GET `<begin> <end> <cursor at end>`. Keys 6, 5, 7.
+        // Without a face (TF§2 [V]): GET `0 0 1` always, the verbs accepted and ignored.
+        if (prop == QLatin1String("EDITOR*SELECT")) {
             if (get)
-                return ok(QString::number(getU32(tableValue(style, 2), 600)));
+                return ok(hasFace ? QStringLiteral("%1 %2 %3").arg(stored.begin).arg(stored.end).arg(stored.cursor == stored.end ? 1 : 0) : QStringLiteral("0 0 1"));
+            const bool all = v == QLatin1String("ALL"), reset = v == QLatin1String("RESET");
+            if (!set && !all && !reset)
+                return fail(why::invalidCommand(v));
+            v4text::Selection s;
             if (set) {
+                if (c.args.size() < 2 || c.args.size() > 3)
+                    return hasFace ? fail(why::arguments()) : ok();
+                bool okB = false, okE = false;
+                const qlonglong b = c.args[0].toLongLong(&okB), e = c.args[1].toLongLong(&okE);
+                if (!okB || !okE)
+                    return hasFace ? fail(why::arguments()) : ok();
+                const qlonglong n = v4text::characterCount(textTable(geo));
+                s.begin = quint32(std::clamp(std::min(b, e), 0ll, n));
+                s.end = quint32(std::clamp(std::max(b, e), 0ll, n));
+                const bool atEnd = c.args.size() < 3 || (c.args[2] != QLatin1String("0") && c.args[2].compare(QLatin1String("false"), Qt::CaseInsensitive) != 0);
+                s.cursor = atEnd ? s.end : s.begin;
+            } else if (all) {
+                s.end = s.cursor = quint32(v4text::characterCount(textTable(geo)));
+            }
+            if (!hasFace)
+                return ok();
+            dropPending();
+            v4text::setSelection(textTable(wgeo()), s);
+            return ok();
+        }
+        // TV§3.2: the faces in use; the face of the whole text.
+        if (prop == QLatin1String("FONT_FACE")) {
+            Scene *s = m_rt.scene(k.scene);
+            if (v == QLatin1String("LIST"))
+                return s ? textFaceList(*s, textTable(geo)) : ok();
+            if (set && !c.raw.trimmed().isEmpty())
+                return assignFontFace(k, c, 0, -1);
+            return fail(set ? why::arguments() : why::invalidCommand(v));
+        }
+        // The style commands (TV§3.1). Measured with a face (TV§14.1 C): a SET with a selection
+        // [b, e) writes the editor style and the records b … e − 1 — letter spacing b … e − 2,
+        // the last selected character is left out — and then the terminator record is a copy of
+        // the last character's; with an empty selection nothing is stored (FONT_SIZE and COLOR
+        // then change what GET answers). GET answers the selection's value, empty when the
+        // selected records differ. Without a face (TF§2, RTS§5.4 [V]): the editor style only,
+        // letter spacing nothing.
+        {
+            enum Kind { Size, Color, Modifier, Switch, Number };
+            struct StyleProp {
+                const char *name;
+                quint32 key;
+                Kind kind;
+                bool spacing = false;
+            };
+            static const StyleProp styleProps[] = {
+                {"EDITOR*FONT_SIZE", v4text::StyleFontSize, Size},
+                {"EDITOR*COLOR", v4text::StyleColor, Color},
+                {"EDITOR*MODIFIER", v4text::StyleModifier, Modifier},
+                {"EDITOR*UNDERLINE", v4text::StyleUnderline, Switch},
+                {"EDITOR*UNDERLINE*THICKNESS_REL", v4text::StyleUnderlineThicknessRel, Number},
+                {"EDITOR*UNDERLINE*THICKNESS_ABS", v4text::StyleUnderlineThicknessAbs, Number},
+                {"EDITOR*UNDERLINE*OFFSET_REL", v4text::StyleUnderlineOffsetRel, Number},
+                {"EDITOR*UNDERLINE*OFFSET_ABS", v4text::StyleUnderlineOffsetAbs, Number},
+                {"EDITOR*LETTER_SPACING*SCALE", v4text::StyleLetterScale, Number, true},
+                {"EDITOR*LETTER_SPACING*EXTEND_REL", v4text::StyleLetterRel, Number, true},
+                {"EDITOR*LETTER_SPACING*EXTEND_EM", v4text::StyleLetterRel, Number, true},
+                {"EDITOR*LETTER_SPACING*EXTEND_ABS", v4text::StyleLetterAbs, Number, true},
+                {"EDITOR*LETTER_SPACING*EXTEND_PX", v4text::StyleLetterAbs, Number, true},
+            };
+            static const QStringList modifiers{QStringLiteral("NONE"), QStringLiteral("SUBSCRIPT"), QStringLiteral("SUPERSCRIPT")};
+            for (const StyleProp &p : styleProps) {
+                if (prop != QLatin1String(p.name))
+                    continue;
+                const auto text = [&](const QByteArray &b) -> QString {
+                    switch (p.kind) {
+                    case Size: return QString::number(b.size() >= 4 ? u32(b) : 600u);
+                    case Color: {
+                        std::array<float, 4> col{1, 1, 1, 1};
+                        for (int i = 0; i < 4 && b.size() >= 4 * (i + 1); ++i)
+                            col[size_t(i)] = f32(b, i);
+                        return formatColor(col);
+                    }
+                    case Modifier: return modifiers.value((b.isEmpty() ? 1 : int(quint8(b[0]))) - 1, QStringLiteral("-1"));
+                    case Switch: return QString::number(!b.isEmpty() && b[0] != 0 ? 1 : 0);
+                    default: return fmt::shortFloat(b.size() >= 4 ? f32(b, 0) : 0.0f);
+                    }
+                };
+                const auto valueOf = [&](const Element *record) {
+                    const Element *e = tableValue(const_cast<Element *>(record), p.key);
+                    return e ? e->payload() : v4text::freshStyleValue(p.key);
+                };
+                // The records a SET writes and a GET reads.
+                const int first = selBegin, end = p.spacing ? selEnd - 1 : selEnd;
+                const QString pending = pendingKey + QLatin1String(p.name);
+                if (get) {
+                    const Element *t = textTable(geo);
+                    if (!selected || end <= first) {
+                        if (const auto it = k.get().side.constFind(pending); it != k.get().side.cend())
+                            return ok(*it);
+                        return ok(text(valueOf(v4text::editorStyle(t))));
+                    }
+                    const QByteArray one = valueOf(v4text::record(t, first));
+                    for (int i = first + 1; i < end; ++i)
+                        if (valueOf(v4text::record(t, i)) != one)
+                            return ok(); // the selection is not uniform
+                    return ok(text(one));
+                }
+                if (!set)
+                    return fail(why::invalidCommand(v));
+                QByteArray bytes;
+                QString why;
+                switch (p.kind) {
+                case Size: {
+                    // An integer, truncated; a negative size is 0 (TV§14.1 A).
+                    const auto f = parseFloat(c.args, &why);
+                    if (!f)
+                        return fail(why);
+                    bytes = u32Bytes(quint32(std::clamp(double(*f), 0.0, 4294967295.0)));
+                    break;
+                }
+                case Color: {
+                    const auto col = parseColor(c.args, &why);
+                    if (!col)
+                        return fail(why);
+                    bytes = f32Bytes({(*col)[0], (*col)[1], (*col)[2], (*col)[3]});
+                    break;
+                }
+                case Modifier: {
+                    if (c.args.size() != 1)
+                        return fail(why::arguments());
+                    const int n = int(modifiers.indexOf(c.args[0]));
+                    if (n < 0)
+                        return fail(QStringLiteral("provided arguments invalid"));
+                    bytes = QByteArray(1, char(n + 1));
+                    break;
+                }
+                case Switch: {
+                    static const Prop flag{"", Prop::Bool, "0"};
+                    const auto value = parseValue(flag, c, &why);
+                    if (!value)
+                        return fail(why);
+                    bytes = QByteArray(1, char(value->toLongLong() != 0));
+                    break;
+                }
+                default: {
+                    const auto f = parseFloat(c.args, &why);
+                    if (!f)
+                        return fail(why);
+                    // A negative letter spacing term becomes 0 (TV§14.1 A).
+                    bytes = f32Bytes({p.spacing ? std::max(*f, 0.0f) : *f});
+                    break;
+                }
+                }
+                if (!hasFace) {
+                    if (p.spacing)
+                        return ok(); // RTS§5.4 [V]: stores nothing
+                    Element *t = textTable(wgeo());
+                    // TF§2 [V]: the editor style only; a text whose records already carry values
+                    // of their own (read from a file) is written through [OBC rule].
+                    if (!v4text::recordsAreFresh(t))
+                        v4text::setStyleKeyEverywhere(t, p.key, bytes);
+                    else
+                        v4text::setKey(v4text::editorStyle(t), p.key, bytes);
+                    return ok();
+                }
+                if (!selected) {
+                    if (p.kind == Size || p.kind == Color) {
+                        k.mut().side.insert(pending, text(bytes));
+                        m_rt.containerChanged(k);
+                    }
+                    return ok();
+                }
+                v4text::setStyleKeyInRange(textTable(wgeo()), p.key, bytes, first, end);
+                return ok();
+            }
+        }
+        // `CHAR*…` (TV§14.1 A [V]): the properties of one record, by its index. Measured forms:
+        // `CHAR*SIZE GET` (the number of records), `CHAR*COLOR / FONT_FACE / UNDERLINE /
+        // UNDERLINE*THICKNESS_REL GET <index>`, `CHAR*TERMINATOR_PROPERTY UPDATE`. The other
+        // properties answered the arguments error to `GET <index>`; their form is not known.
+        if (steps.size() > 1 && steps.first() == QLatin1String("CHAR")) {
+            const QString sub = steps.mid(1).join(u'*');
+            const Element *t = textTable(geo);
+            if (sub == QLatin1String("SIZE"))
+                return get ? ok(QString::number(v4text::recordCount(t))) : fail(why::invalidCommand(v));
+            if (sub == QLatin1String("TERMINATOR_PROPERTY")) {
+                if (v != QLatin1String("UPDATE"))
+                    return fail(why::invalidCommand(v));
+                if (v4text::recordCount(t) > 1)
+                    v4text::copyTerminator(textTable(wgeo())); // TV§2.2 [D]
+                return ok();
+            }
+            static const QStringList known{QStringLiteral("COLOR"),
+                                           QStringLiteral("FONT_FACE"),
+                                           QStringLiteral("FONT_SIZE"),
+                                           QStringLiteral("MODIFIER"),
+                                           QStringLiteral("LETTER_SPACING*SCALE"),
+                                           QStringLiteral("LETTER_SPACING*EXTEND_REL"),
+                                           QStringLiteral("LETTER_SPACING*EXTEND_ABS"),
+                                           QStringLiteral("LETTER_SPACING*EXTEND_EM"),
+                                           QStringLiteral("LETTER_SPACING*EXTEND_PX"),
+                                           QStringLiteral("UNDERLINE"),
+                                           QStringLiteral("UNDERLINE*THICKNESS_REL"),
+                                           QStringLiteral("UNDERLINE*THICKNESS_ABS"),
+                                           QStringLiteral("UNDERLINE*OFFSET_REL"),
+                                           QStringLiteral("UNDERLINE*OFFSET_ABS")};
+            if (!known.contains(sub) || (!get && !set))
+                return fail(why::invalidCommand(v));
+            static const QStringList measured{QStringLiteral("COLOR"), QStringLiteral("FONT_FACE"), QStringLiteral("UNDERLINE"),
+                                              QStringLiteral("UNDERLINE*THICKNESS_REL")};
+            bool okIndex = false;
+            const int index = c.args.value(0).toInt(&okIndex);
+            if (!get || !measured.contains(sub) || c.args.size() != 1 || !okIndex)
+                return fail(why::arguments());
+            const Element *r = v4text::record(t, index);
+            if (!r)
+                return fail(QStringLiteral("provided arguments invalid")); // [I]: an index past the records
+            if (sub == QLatin1String("COLOR"))
+                return ok(formatColor(getVec(tableValue(const_cast<Element *>(r), v4text::StyleColor), 4, {1, 1, 1, 1})));
+            if (sub == QLatin1String("UNDERLINE"))
+                return ok(QString::number(getU8(tableValue(const_cast<Element *>(r), v4text::StyleUnderline), 0) != 0 ? 1 : 0));
+            if (sub == QLatin1String("UNDERLINE*THICKNESS_REL"))
+                return ok(fmt::shortFloat(getF32(tableValue(const_cast<Element *>(r), v4text::StyleUnderlineThicknessRel), 0.08f)));
+            // FONT_FACE: the `#f` of the record's face.
+            Scene *s = m_rt.scene(k.scene);
+            const Element *faceEl = tableValue(const_cast<Element *>(r), v4text::StyleFace);
+            const int face = faceEl && faceEl->payloadSize() >= 2 ? int(quint8(faceEl->payload()[0])) | int(quint8(faceEl->payload()[1])) << 8 : 0;
+            const Element *items = kid(tableValue(const_cast<Element *>(t), 2), 0x2005);
+            int at = 0;
+            if (s && items)
+                for (const Element &i : items->children)
+                    if (i.id == 0x0004 && at++ == face) {
+                        const quint32 ref = getU32(&i, 0xFFFFFFFF);
+                        if (ref < quint32(s->references.size()))
+                            return ok(loc(fontHandle(*s, s->references[int(ref)])));
+                    }
+            return ok();
+        }
+        // `TEXT_BOX*SIZE` (RTS§5.2 [V]): both sizes; GET `<width> <height>`.
+        if (prop == QLatin1String("TEXT_BOX*SIZE")) {
+            if (get)
+                return ok(fmt::shortFloat(getF32(tableValue(textTable(geo), v4text::KeyBoxWidth), 0)) + u' '
+                          + fmt::shortFloat(getF32(tableValue(textTable(geo), v4text::KeyBoxHeight), 0)));
+            if (set) {
+                if (c.args.size() != 2)
+                    return fail(why::arguments());
+                QString why;
+                const auto w = parseFloat({c.args[0]}, &why), h = parseFloat({c.args[1]}, &why);
+                if (!w || !h)
+                    return fail(why);
+                Element *t = textTable(wgeo());
+                v4text::setKey(t, v4text::KeyBoxWidth, f32Bytes({float(*w)}));
+                v4text::setKey(t, v4text::KeyBoxHeight, f32Bytes({float(*h)}));
+                return ok();
+            }
+        }
+        // Font effects (TV§8, §14.1 A and H [V]): `FONT_EFFECT*/<face index>*BOLD | SCALE | SHEAR |
+        // OFFSET`, GET `<face index>` → `<x> <y>`, SET `<x> <y> <face index>`. The form without
+        // the `/` is `invalid command`; a face the text does not have `internal error`. The
+        // first SET writes keys 0x5201 and 0x5202. [I]: the argument names the face when it is
+        // given, else the path does.
+        if (steps.value(0) == QLatin1String("FONT_EFFECT")) {
+            static const char *const names[] = {"BOLD", "SCALE", "SHEAR", "OFFSET"};
+            // The places of x and y among the eight stored floats (bold x, bold y, scale x,
+            // shear x, shear y, scale y, offset x, offset y).
+            static const int places[][2] = {{0, 1}, {2, 5}, {3, 4}, {6, 7}};
+            int which = -1;
+            for (int i = 0; i < 4; ++i)
+                if (steps.value(2) == QLatin1String(names[i]))
+                    which = i;
+            bool okIndex = false;
+            int face = steps.value(1).startsWith(u'/') ? steps.value(1).mid(1).toInt(&okIndex) : -1;
+            if (steps.size() != 3 || which < 0 || !okIndex || (!get && !set))
+                return fail(why::invalidCommand(v));
+            const qsizetype numbers = set ? 2 : 0;
+            if (c.args.size() != numbers && c.args.size() != numbers + 1)
+                return fail(why::arguments());
+            if (c.args.size() == numbers + 1) {
+                face = c.args.last().toInt(&okIndex);
+                if (!okIndex)
+                    return fail(why::arguments());
+            }
+            if (face < 0 || face >= v4text::faceCount(textTable(geo)))
+                return fail(why::internal());
+            v4text::FontEffect fx = v4text::fontEffect(textTable(geo), face);
+            if (get)
+                return ok(fmt::shortFloat(fx.v[places[which][0]]) + u' ' + fmt::shortFloat(fx.v[places[which][1]]));
+            QString why;
+            const auto f = parseFloats(c.args.mid(0, 2), 2, &why);
+            if (!f)
+                return fail(why);
+            fx.v[places[which][0]] = (*f)[0];
+            fx.v[places[which][1]] = (*f)[1];
+            v4text::setFontEffect(textTable(wgeo()), face, fx);
+            return ok();
+        }
+        // Variable fonts (TV§8, §14.1 A [V]): the two lists of a text whose faces have no
+        // variation axes are empty. OBC reads no axes, so they are empty for every text.
+        if ((prop == QLatin1String("VARIABLE*AXES") || prop == QLatin1String("VARIABLE*COORDINATES")) && v == QLatin1String("LIST"))
+            return ok();
+        // The text's own extrusion (TV§2.1, §14.1 A [V]; keys 0x3101–0x3107, nothing on the
+        // container). ACTIVE 1 writes DEPTH 10, SHADING_ANGLE 30, BCLOSENESS 2 (BSIZE 0, TYPE1,
+        // BACKFACE 1); ACTIVE 0 writes them all back to 0 and BACKFACE to 1. The other
+        // properties are `invalid sublocation` until ACTIVE is 1.
+        if (prop.startsWith(QLatin1String("RENDERING*GEOMETRY*EXTRUSION*"))) {
+            const QString sub = steps.mid(3).join(u'*');
+            const bool active = getU8(tableValue(textTable(geo), 0x3101), 0) != 0;
+            // 0x3107 exists in the 5.3.0 schema only (TV§2.1): a text of the older one answers the
+            // fresh value and keeps its 49 keys, until BACKFACE itself is SET.
+            const auto backface = [&](Element *t, bool on, bool force) {
+                if (tableValue(t, 0x3107) || force) {
+                    v4text::setKey(t, 0x3107, QByteArray(1, char(on)));
+                    if (Element *schema = tableValue(t, v4text::SchemaKey); schema && getU32(schema) == v4text::Schema512)
+                        schema->setPayload(u32Bytes(v4text::Schema530));
+                }
+            };
+            if (sub == QLatin1String("ACTIVE")) {
+                if (get)
+                    return ok(active ? QStringLiteral("1") : QStringLiteral("0"));
+                if (!set)
+                    return fail(why::invalidCommand(v));
+                static const Prop flag{"", Prop::Bool, "0"};
+                QString why;
+                const auto value = parseValue(flag, c, &why);
+                if (!value)
+                    return fail(why);
+                const bool on = value->toLongLong() != 0;
+                if (on == active)
+                    return ok();
+                Element *t = textTable(wgeo());
+                v4text::setKey(t, 0x3101, QByteArray(1, char(on)));
+                v4text::setKey(t, 0x3102, f32Bytes({on ? 10.0f : 0.0f}));
+                v4text::setKey(t, 0x3103, f32Bytes({on ? 30.0f : 0.0f}));
+                v4text::setKey(t, 0x3106, f32Bytes({on ? 2.0f : 0.0f}));
+                v4text::setKey(t, 0x3104, QByteArray(1, char(0)));
+                v4text::setKey(t, 0x3105, f32Bytes({0.0f}));
+                backface(t, true, false);
+                return ok();
+            }
+            struct Ex {
+                const char *name;
+                quint32 key;
+            };
+            static const Ex numbers[] = {{"DEPTH", 0x3102}, {"SHADING_ANGLE", 0x3103}, {"BCLOSENESS", 0x3106}, {"BSIZE", 0x3105}};
+            const bool type = sub == QLatin1String("BTYPE"), back = sub == QLatin1String("BACKFACE");
+            const Ex *number = nullptr;
+            for (const Ex &x : numbers)
+                if (sub == QLatin1String(x.name))
+                    number = &x;
+            if ((!number && !type && !back) || !active)
+                return fail(QStringLiteral("invalid sublocation"));
+            if (!get && !set)
+                return fail(why::invalidCommand(v));
+            const Element *t = textTable(geo);
+            if (number) {
+                if (get)
+                    return ok(fmt::shortFloat(getF32(tableValue(const_cast<Element *>(t), number->key), 0)));
                 QString why;
                 const auto f = parseFloat(c.args, &why);
                 if (!f)
                     return fail(why);
-                Element *t = textTable(wgeo());
-                setU32(tableValue(kid(tableValue(t, 4), 0x20F5), 2), quint32(*f));
-                if (Element *list = kid(kid(tableValue(t, 8), 0x2003), 0x2005))
-                    for (Element &r : list->children)
-                        setU32(tableValue(&r, 2), quint32(*f));
+                v4text::setKey(textTable(wgeo()), number->key, f32Bytes({*f}));
                 return ok();
             }
-        }
-        // Letter spacing commands as the engine (RTS§5.4): SET replies empty and stores nothing.
-        if (prop.startsWith(QLatin1String("EDITOR*LETTER_SPACING*"))) {
-            const QString part = prop.mid(22);
-            if (part == QLatin1String("SCALE") || part == QLatin1String("EXTEND_REL") || part == QLatin1String("EXTEND_EM") || part == QLatin1String("EXTEND_ABS")
-                || part == QLatin1String("EXTEND_PX")) {
+            if (type) { // TYPE1 … TYPE9, stored as n − 1
                 if (get)
-                    return ok(part == QLatin1String("SCALE") ? QStringLiteral("1") : QStringLiteral("0"));
-                if (set)
-                    return ok();
-            }
-        }
-        // Stored V4 property keys of 20F4 (text-fix.md §1, §2): GET reads, SET writes the key.
-        if (prop == QLatin1String("EDITOR*COLOR")) {
-            Element *style = kid(tableValue(textTable(geo), 4), 0x20F5);
-            const Element *cv = tableValue(style, 0x3001);
-            if (get) {
-                const auto c = getVec(cv, 4, {1, 1, 1, 1});
-                return ok(formatColor(c));
-            }
-            if (set) {
-                QString why;
-                const auto col = parseColor(c.args, &why);
-                if (!col)
-                    return fail(why);
-                Element *ws = kid(tableValue(textTable(wgeo()), 4), 0x20F5);
-                if (!ws)
-                    return fail(why::invalidCommand(v));
-                setV4Key(ws, 0x3001, f32Bytes({(*col)[0], (*col)[1], (*col)[2], (*col)[3]}));
+                    return ok(QStringLiteral("TYPE%1").arg(int(getU8(tableValue(const_cast<Element *>(t), 0x3104), 0)) + 1));
+                bool okN = false;
+                const int n = c.args.value(0).startsWith(QLatin1String("TYPE")) ? c.args.value(0).mid(4).toInt(&okN) : 0;
+                if (c.args.size() != 1)
+                    return fail(why::arguments());
+                if (!okN || n < 1 || n > 9)
+                    return fail(QStringLiteral("provided arguments invalid"));
+                v4text::setKey(textTable(wgeo()), 0x3104, QByteArray(1, char(n - 1)));
                 return ok();
             }
+            if (get)
+                return ok(QString::number(getU8(tableValue(const_cast<Element *>(t), 0x3107), 1) != 0 ? 1 : 0));
+            static const Prop flag{"", Prop::Bool, "1"};
+            QString why;
+            const auto value = parseValue(flag, c, &why);
+            if (!value)
+                return fail(why);
+            backface(textTable(wgeo()), value->toLongLong() != 0, true);
+            return ok();
         }
+        // Orientation (TV§14.1 A [V]): a text keeps, per orientation, its direction (the script
+        // direction of a horizontal text, the column progression of a vertical one) and an
+        // alignment pair. Keys 0x2001–0x2004 hold the values of the active orientation; the
+        // other orientation's are remembered beside the table (not stored in a file: fresh
+        // after a load), answered by GET, changed by SET, and written by the next LAYOUT SET.
+        // Fresh: horizontal LEFT_TO_RIGHT, LEFT / TOP; vertical RIGHT_TO_LEFT, RIGHT / TOP.
+        {
+            const bool vertical = getU8(tableValue(textTable(geo), 0x2001), 1) == 3;
+            enum Slot { Direction, Horizontal, Vertical };
+            const auto memoryKey = [](bool ofVertical, Slot slot) {
+                return QStringLiteral("V4TEXT*LAYOUT*%1*%2").arg(ofVertical ? u'V' : u'H').arg(int(slot));
+            };
+            const auto fresh = [](bool ofVertical, Slot slot) { return slot == Direction ? (ofVertical ? 2 : 1) : slot == Horizontal ? (ofVertical ? 3 : 1) : 1; };
+            const auto stored = [&](bool ofVertical, Slot slot) -> int {
+                const Element *t = textTable(geo);
+                if (ofVertical == vertical) {
+                    if (slot == Direction)
+                        return getU8(tableValue(const_cast<Element *>(t), ofVertical ? 0x2002u : 0x2001u), quint8(fresh(ofVertical, slot))) == 2 ? 2 : 1;
+                    return getU8(tableValue(const_cast<Element *>(t), slot == Horizontal ? 0x2003u : 0x2004u), 1);
+                }
+                const auto it = k.get().side.constFind(memoryKey(ofVertical, slot));
+                return it != k.get().side.cend() ? it->toInt() : fresh(ofVertical, slot);
+            };
+            const auto store = [&](bool ofVertical, Slot slot, int value) {
+                if (ofVertical == vertical) {
+                    const quint32 key = slot == Direction ? (ofVertical ? 0x2002u : 0x2001u) : slot == Horizontal ? 0x2003u : 0x2004u;
+                    v4text::setKey(textTable(wgeo()), key, QByteArray(1, char(value)));
+                } else {
+                    k.mut().side.insert(memoryKey(ofVertical, slot), QString::number(value));
+                    m_rt.containerChanged(k);
+                }
+            };
+            struct Oriented {
+                const char *name;
+                bool ofVertical;
+                Slot slot;
+                const char *words;
+            };
+            static const Oriented oriented[] = {
+                {"LAYOUT*HORIZONTAL*ALIGNMENT*HORIZONTAL", false, Horizontal, "LEFT CENTER RIGHT"},
+                {"LAYOUT*HORIZONTAL*ALIGNMENT*VERTICAL", false, Vertical, "TOP MIDDLE BOTTOM"},
+                {"LAYOUT*VERTICAL*ALIGNMENT*HORIZONTAL", true, Horizontal, "LEFT CENTER RIGHT"},
+                {"LAYOUT*VERTICAL*ALIGNMENT*VERTICAL", true, Vertical, "TOP MIDDLE BOTTOM"},
+                {"LAYOUT*HORIZONTAL*SCRIPT_DIRECTION", false, Direction, "LEFT_TO_RIGHT RIGHT_TO_LEFT"},
+                {"LAYOUT*VERTICAL*COLUMN_PROGRESSION", true, Direction, "LEFT_TO_RIGHT RIGHT_TO_LEFT"},
+            };
+            for (const Oriented &o : oriented) {
+                if (prop != QLatin1String(o.name))
+                    continue;
+                const QStringList words = QString::fromLatin1(o.words).split(u' ');
+                if (get)
+                    return ok(words.value(stored(o.ofVertical, o.slot) - 1, QStringLiteral("-1")));
+                if (!set)
+                    return fail(why::invalidCommand(v));
+                if (c.args.size() != 1)
+                    return fail(why::arguments());
+                const int n = int(words.indexOf(c.args[0]));
+                if (n < 0)
+                    return fail(QStringLiteral("provided arguments invalid"));
+                store(o.ofVertical, o.slot, n + 1);
+                return ok();
+            }
+            if (prop == QLatin1String("LAYOUT")) {
+                if (get)
+                    return ok(vertical ? QStringLiteral("VERTICAL") : QStringLiteral("HORIZONTAL"));
+                if (set) {
+                    const QString a = c.args.value(0);
+                    if (c.args.size() != 1 || (a != QLatin1String("HORIZONTAL") && a != QLatin1String("VERTICAL")))
+                        return fail(QStringLiteral("provided arguments invalid"));
+                    const bool to = a == QLatin1String("VERTICAL");
+                    if (to == vertical)
+                        return ok(); // the orientation the text has: nothing changes
+                    const int direction = stored(to, Direction), h = stored(to, Horizontal), vAlign = stored(to, Vertical);
+                    const int oldDirection = stored(vertical, Direction), oldH = stored(vertical, Horizontal), oldV = stored(vertical, Vertical);
+                    ContainerData &w = k.mut();
+                    w.side.insert(memoryKey(vertical, Direction), QString::number(oldDirection));
+                    w.side.insert(memoryKey(vertical, Horizontal), QString::number(oldH));
+                    w.side.insert(memoryKey(vertical, Vertical), QString::number(oldV));
+                    for (const Slot slot : {Direction, Horizontal, Vertical})
+                        w.side.remove(memoryKey(to, slot));
+                    Element *t = textTable(wgeo());
+                    v4text::setKey(t, 0x2001, QByteArray(1, char(to ? 3 : direction)));
+                    v4text::setKey(t, 0x2002, QByteArray(1, char(to ? direction : 3)));
+                    v4text::setKey(t, 0x2003, QByteArray(1, char(h)));
+                    v4text::setKey(t, 0x2004, QByteArray(1, char(vAlign)));
+                    return ok();
+                }
+            }
+        }
+        // Stored V4 property keys of 20F4 (TV§2.1): GET reads, SET writes the key.
         struct V4Key {
             const char *name;
             quint32 key;
-            const char *names; // u8 enum 1..n; null: f32
-            float def = 0;
+            const char *names; // u8 enum first..n ("-": no word for that number); null: f32
+            float def = 0;     // f32: the value of a missing key; enum: its number
+            int first = 1;     // enum: the number of the first word
+            bool notNegative = false; // f32: a negative value becomes 0 (TV§14.1 A)
         };
         static const V4Key v4Keys[] = {
-            {"LAYOUT*HORIZONTAL*ALIGNMENT*HORIZONTAL", 0x2003, "LEFT CENTER RIGHT"},
-            {"LAYOUT*HORIZONTAL*ALIGNMENT*VERTICAL", 0x2004, "TOP MIDDLE BOTTOM"},
-            {"LAYOUT*VERTICAL*ALIGNMENT*HORIZONTAL", 0x2003, "LEFT CENTER RIGHT"},
-            {"LAYOUT*VERTICAL*ALIGNMENT*VERTICAL", 0x2004, "TOP MIDDLE BOTTOM"},
-            {"WRAPPING*MODE", 0x1101, "NONE WORD SPACE ANY"},
+            {"WRAPPING*MODE", 0x1101, "NONE WORD SPACE ANY", 1},
+            // RTS§5.2 [V]: NONE 1, ALIGNMENT 2, FIRST_LINE 3 (fresh).
+            {"TEXT_BOX*ADJUSTMENT", 0x1003, "NONE ALIGNMENT FIRST_LINE", 3},
+            // TV§2.1 [V 14.1]: TYPOGRAPHIC 0 (fresh), GEOMETRIC 1, TEXT_BOX 2.
+            {"RENDERING*BOUNDING_BOX*TYPE", 0x3002, "TYPOGRAPHIC GEOMETRIC TEXT_BOX", 0, 0},
+            // RTS§5.2 [V]: GLYPH 1, SPACE 2, TAB_STOP 3 (fresh); the width 240 (TV§5.7), negative kept.
+            {"WHITESPACE*TAB_MODE", 0x1301, "GLYPH SPACE TAB_STOP", 3},
+            {"WHITESPACE*TAB_STOP_WIDTH", 0x1302, nullptr, 240},
             {"TEXT_BOX*WIDTH", 0x1001, nullptr},
             {"TEXT_BOX*HEIGHT", 0x1002, nullptr},
-            // RTS§5.2: stored raw; EM and PX are aliases of REL and ABS.
-            {"LINE_HEIGHT*SCALE", 0x4001, nullptr, 1},
-            {"LINE_HEIGHT*EXTEND_REL", 0x4002, nullptr},
-            {"LINE_HEIGHT*EXTEND_EM", 0x4002, nullptr},
-            {"LINE_HEIGHT*EXTEND_ABS", 0x4003, nullptr},
-            {"LINE_HEIGHT*EXTEND_PX", 0x4003, nullptr},
+            // RTS§5.2: EM and PX are aliases of REL and ABS.
+            {"LINE_HEIGHT*SCALE", 0x4001, nullptr, 1, 1, true},
+            {"LINE_HEIGHT*EXTEND_REL", 0x4002, nullptr, 0, 1, true},
+            {"LINE_HEIGHT*EXTEND_EM", 0x4002, nullptr, 0, 1, true},
+            {"LINE_HEIGHT*EXTEND_ABS", 0x4003, nullptr, 0, 1, true},
+            {"LINE_HEIGHT*EXTEND_PX", 0x4003, nullptr, 0, 1, true},
+            // TV§2.1 [V 14.1]: the Sharp (Razor) properties, the texture coordinate mode, the underline of the text.
+            {"RENDERING*RAZOR*COLOR_BLENDING", 0x3202, "FONT_COLOR MULTIPLY TEXT_COLOR", 0, 0},
+            {"RENDERING*RAZOR*OFFSCREEN*LOD", 0x3204, nullptr, 4},
+            {"RENDERING*RAZOR*OFFSCREEN*BLUR", 0x3205, nullptr, 0},
+            {"TEXGEN*MODE", 0x3301, "OFF CUBIC", 0, 0},
+            {"UNDERLINE*SKIP_MODE", 0x5001, "NONE LEAD_TRAIL_SPACES ALL_SPACES", 2},
+            {"UNDERLINE*POSITIONING", 0x5002, "DESCENDER - - BASELINE HALF_DESCENDER", 5},
+            {"UNDERLINE*SPLIT", 0x5003, "JOIN SPLIT", 1}, // [I key, D numbers]
         };
         for (const V4Key &x : v4Keys) {
             if (prop != QLatin1String(x.name))
@@ -1142,24 +1684,102 @@ Reply Commands::geometry(Container &k, ParsedCommand &c, int first)
                     const auto f = parseFloat(c.args, &why);
                     if (!f)
                         return fail(why);
-                    setV4Key(textTable(wgeo()), x.key, f32Bytes({*f}));
+                    v4text::setKey(textTable(wgeo()), x.key, f32Bytes({x.notNegative ? std::max(*f, 0.0f) : *f}));
                     return ok();
                 }
                 break;
             }
             const QStringList names = QString::fromLatin1(x.names).split(u' ');
-            if (get)
-                return ok(names.value(int(getU8(e, 1)) - 1, QStringLiteral("-1")));
+            if (get) {
+                const QString word = names.value(int(getU8(e, quint8(x.def))) - x.first, QStringLiteral("-1"));
+                return ok(word == QLatin1String("-") ? QStringLiteral("-1") : word);
+            }
             if (set) {
                 if (c.args.size() != 1)
                     return fail(why::arguments());
-                const int n = int(names.indexOf(c.args[0]));
+                const int n = c.args[0] == QLatin1String("-") ? -1 : int(names.indexOf(c.args[0]));
                 if (n < 0)
                     return fail(QStringLiteral("provided arguments invalid"));
-                setV4Key(textTable(wgeo()), x.key, QByteArray(1, char(n + 1)));
+                v4text::setKey(textTable(wgeo()), x.key, QByteArray(1, char(n + x.first)));
                 return ok();
             }
             break;
+        }
+        // Switches (u8) and vectors of three floats (TV§2.1 [V 14.1]).
+        {
+            struct Flag {
+                const char *name;
+                quint32 key;
+                quint8 def;
+            };
+            static const Flag flags[] = {{"RENDERING*RAZOR*FONT_COLOR", 0x3201, 1}, {"RENDERING*RAZOR*OFFSCREEN*ENABLE", 0x3203, 0}};
+            for (const Flag &x : flags) {
+                if (prop != QLatin1String(x.name))
+                    continue;
+                if (get)
+                    return ok(QString::number(getU8(tableValue(textTable(geo), x.key), x.def) != 0 ? 1 : 0));
+                if (set) {
+                    static const Prop flag{"", Prop::Bool, "0"};
+                    QString why;
+                    const auto value = parseValue(flag, c, &why);
+                    if (!value)
+                        return fail(why);
+                    v4text::setKey(textTable(wgeo()), x.key, QByteArray(1, char(value->toLongLong() != 0)));
+                    return ok();
+                }
+            }
+            struct Vec {
+                const char *name;
+                quint32 key;
+                float def;
+            };
+            static const Vec vectors[] = {{"TEXGEN*CUBIC*SCALING", 0x3302, 1}, {"TEXGEN*CUBIC*TRANSLATION", 0x3303, 0}, {"TEXGEN*CUBIC*ROTATION", 0x3304, 0}};
+            for (const Vec &x : vectors) {
+                if (prop != QLatin1String(x.name))
+                    continue;
+                const Element *e = tableValue(textTable(geo), x.key);
+                if (get)
+                    return ok(QStringLiteral("%1 %2 %3").arg(fmt::shortFloat(getF32(e, x.def, 0)), fmt::shortFloat(getF32(e, x.def, 1)), fmt::shortFloat(getF32(e, x.def, 2))));
+                if (set) {
+                    QString why;
+                    const auto f = parseFloats(c.args, 3, &why);
+                    if (!f)
+                        return fail(why);
+                    v4text::setKey(textTable(wgeo()), x.key, f32Bytes({(*f)[0], (*f)[1], (*f)[2]}));
+                    return ok();
+                }
+            }
+        }
+        // Automatic font size (RTS§5.2 [V], TV§5.6): ACTIVE a switch (u8), MIN_SIZE and MAX_SIZE
+        // integers × 10 like the font size. They hold each other (TV§14.1 A): a maximum below
+        // the minimum becomes the minimum, a minimum above the maximum becomes the maximum;
+        // the minimum takes 0 and negative numbers.
+        {
+            static const Prop autoSize[] = {
+                {"AUTO_FONT_SIZE*ACTIVE", Prop::Bool, "0"},
+                {"AUTO_FONT_SIZE*MIN_SIZE", Prop::Int, "100"},
+                {"AUTO_FONT_SIZE*MAX_SIZE", Prop::Int, "600"},
+            };
+            if (const Prop *p = findProp(autoSize, prop)) {
+                const bool flag = p->kind == Prop::Bool;
+                const bool isMin = prop.endsWith(QLatin1String("MIN_SIZE"));
+                const quint32 key = flag ? 0x1201u : isMin ? 0x1202u : 0x1203u;
+                const Element *e = tableValue(textTable(geo), key);
+                const auto size = [&](quint32 sizeKey) { return qint32(getU32(tableValue(textTable(geo), sizeKey), sizeKey == 0x1202 ? 100 : 600)); };
+                if (get)
+                    return ok(flag ? QString::number(quint32(getU8(e, 0) != 0)) : QString::number(size(key)));
+                if (set) {
+                    QString why;
+                    const auto value = parseValue(*p, c, &why);
+                    if (!value)
+                        return fail(why);
+                    qlonglong n = std::clamp<qlonglong>(value->toLongLong(), -2147483647ll, 2147483647ll);
+                    if (!flag)
+                        n = isMin ? std::min<qlonglong>(n, size(0x1203)) : std::max<qlonglong>(n, size(0x1202));
+                    v4text::setKey(textTable(wgeo()), key, flag ? QByteArray(1, char(n != 0)) : u32Bytes(quint32(qint32(n))));
+                    return ok();
+                }
+            }
         }
         if (prop == QLatin1String("RENDERING*METHOD")) {
             if (get)
@@ -1168,49 +1788,46 @@ Reply Commands::geometry(Container &k, ParsedCommand &c, int first)
                 const QString a = c.args.value(0);
                 if (c.args.size() != 1 || (a != QLatin1String("RAZOR") && a != QLatin1String("GEOMETRY")))
                     return fail(QStringLiteral("provided arguments invalid"));
-                setV4Key(textTable(wgeo()), 0x3001, QByteArray(1, char(a == QLatin1String("RAZOR") ? 1 : 0)));
+                v4text::setKey(textTable(wgeo()), 0x3001, QByteArray(1, char(a == QLatin1String("RAZOR") ? 1 : 0)));
                 return ok();
             }
         }
-        if (prop == QLatin1String("LAYOUT")) {
-            if (get)
-                return ok(getU8(tableValue(textTable(geo), 0x2001), 1) == 3 ? QStringLiteral("VERTICAL") : QStringLiteral("HORIZONTAL"));
-            if (set) {
-                const QString a = c.args.value(0);
-                if (c.args.size() != 1 || (a != QLatin1String("HORIZONTAL") && a != QLatin1String("VERTICAL")))
-                    return fail(QStringLiteral("provided arguments invalid"));
-                Element *t = textTable(wgeo());
-                const bool vert = a == QLatin1String("VERTICAL");
-                setV4Key(t, 0x2001, QByteArray(1, char(vert ? 3 : 1)));
-                setV4Key(t, 0x2002, QByteArray(1, char(vert ? 2 : 3)));
-                if (vert)
-                    setV4Key(t, 0x2003, QByteArray(1, char(3))); // [V] LAYOUT SET VERTICAL resets it to RIGHT
-                return ok();
-            }
-        }
-        static const Prop textProps[] = {
-            {"EDITOR*FONT_FACE", Prop::String, ""},
-        };
-        if (const Prop *p = findProp(textProps, prop)) {
-            if (prop == QLatin1String("EDITOR*FONT_FACE") && get) {
-                // The first used face (20F4 key 2, S§8.6), as `#f` like a classic FONT (MA-1).
+        if (prop == QLatin1String("EDITOR*FONT_FACE")) {
+            if (get) {
+                // The face of the selection as `#f` like a classic FONT (MA-1); empty when the
+                // selected records name several faces. Without a selection: the editor style's.
                 Scene *s = m_rt.scene(k.scene);
-                const Element *t = kid(tableValue(el::path(geo, {0x0500, 0x20F3}), 1), 0x20F4);
-                const Element *i = kid(kid(tableValue(t, 2), 0x2005), 0x0004);
-                const quint32 ref = i ? getU32(i, 0xFFFFFFFF) : 0xFFFFFFFF;
-                if (!s || ref >= quint32(s->references.size()))
-                    return ok();
-                return ok(loc(fontHandle(*s, s->references[int(ref)])));
+                const Element *t = textTable(geo);
+                const auto faceOf = [](const Element *r) {
+                    const Element *e = tableValue(const_cast<Element *>(r), v4text::StyleFace);
+                    return e && e->payloadSize() >= 2 ? int(quint8(e->payload()[0])) | int(quint8(e->payload()[1])) << 8 : 0;
+                };
+                int face = faceOf(v4text::editorStyle(t));
+                if (selected) {
+                    face = faceOf(v4text::record(t, selBegin));
+                    for (int i = selBegin + 1; i < selEnd; ++i)
+                        if (faceOf(v4text::record(t, i)) != face)
+                            return ok();
+                }
+                const Element *items = kid(tableValue(const_cast<Element *>(t), 2), 0x2005);
+                int at = 0;
+                if (s && items)
+                    for (const Element &i : items->children)
+                        if (i.id == 0x0004 && at++ == face) {
+                            const quint32 ref = getU32(&i, 0xFFFFFFFF);
+                            if (ref < quint32(s->references.size()))
+                                return ok(loc(fontHandle(*s, s->references[int(ref)])));
+                        }
+                return ok();
             }
-            if (get)
-                return ok(k.get().side.value(QStringLiteral("GEOM*") + prop, QString::fromLatin1(p->def)));
-            if (prop == QLatin1String("EDITOR*FONT_FACE") && set && !c.raw.trimmed().isEmpty())
-                return assignFontFace(k, c); // R2k (S§8.6)
-            bool ch = false;
-            Reply r = sideProperty(*p, k.mut().side, QStringLiteral("GEOM*") + prop, c, &ch);
-            if (ch)
-                m_rt.containerChanged(k);
-            return r;
+            if (set && !c.raw.trimmed().isEmpty()) {
+                // The face of the selection [V with SELECT ALL]; with an empty selection the
+                // whole text takes it [OBC rule: so a text gets its first face, R2k [V]].
+                if (selected)
+                    return assignFontFace(k, c, selBegin, selEnd);
+                return assignFontFace(k, c, 0, -1);
+            }
+            return fail(set ? why::arguments() : why::invalidCommand(v));
         }
         return fail(why::invalidCommand(v));
     }
@@ -1224,14 +1841,11 @@ Reply Commands::geometry(Container &k, ParsedCommand &c, int first)
             if (set) {
                 Element *body = path(wgeo(), {0x0500, 0x0550});
                 setString(kid(body, 0x056E), c.raw + u'\n');
-                // 0552 holds one record per character + 1 (text-fix.md §4).
-                if (Element *list = kid(body, 0x0552); list && !list->children.empty()) {
-                    const int want = int(c.raw.toUcs4().size()) + 1;
-                    while (int(list->children.size()) < want)
-                        list->appendChild(list->children.back());
-                    while (int(list->children.size()) > want)
-                        list->removeChild(int(list->children.size()) - 1);
-                }
+                // 0552 holds one record per character + 1 (text-fix.md §4); new characters take the
+                // cursor record's values (TE§1.2).
+                ctext::resizeRecords(body, int(c.raw.toUcs4().size()));
+                if (m_rt.scripts) // VR§4.6 [V m04]: also for the same text
+                    m_rt.scripts->geometryChanged(k, true);
                 return ok();
             }
         }
@@ -1364,11 +1978,14 @@ Reply Commands::geometry(Container &k, ParsedCommand &c, int first)
             m_rt.containerChanged(k);
             return ok();
         }
-        if (prop == QLatin1String("SPACING_DATA") && get) { // kerning, line, word, a fourth field [?]
+        if (prop == QLatin1String("SPACING_DATA") && get) { // kerning, line, word, fixed pitch
             const Element *body = path(geo, {0x0500, 0x0550});
             const Element *rec = path(body, {0x0555, 0x0558});
             const auto text = [](float x) { return QString::number(x, 'g', 6); };
-            return ok(QStringLiteral("{  %1   %2   %3   0  }").arg(text(getF32(kid(rec, 0x0566), 0)), text(getF32(kid(body, 0x0556), 0)), text(getF32(kid(rec, 0x056B), 0))));
+            // The fourth field is the fixed pitch switch (TE§6).
+            return ok(QStringLiteral("{  %1   %2   %3   %4  }")
+                          .arg(text(getF32(kid(rec, 0x0566), 0)), text(getF32(kid(body, 0x0556), 0)), text(getF32(kid(rec, 0x056B), 0)))
+                          .arg(getU32(kid(rec, ctext::Flags), 0) & ctext::FixedPitch ? 1 : 0));
         }
         // TBOX*SHOW: an editor outline, not stored (RTS§4.1).
         static const Prop classicProps[] = {{"TBOX*SHOW", Prop::Bool, "0"}};
@@ -1381,6 +1998,9 @@ Reply Commands::geometry(Container &k, ParsedCommand &c, int first)
                 m_rt.containerChanged(k);
             return r;
         }
+        // Shadow, text type, colour, per-character properties, Special tab (TE; CmdClassicText.cpp).
+        if (auto r = classicText(k, c, steps))
+            return *r;
         return fail(why::invalidCommand(v));
     }
     if (prop == QLatin1String("OBJECT_TYPE") && get)

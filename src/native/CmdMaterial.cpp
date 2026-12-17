@@ -818,6 +818,12 @@ Reply Commands::classicTexture(Container &k, ParsedCommand &c, int first)
     if (prop == QLatin1String("IMAGE") && set)
         if (const int live = codec::mediaPictureOfImageName(fmt::engineString(c.raw)))
             return assignLiveTexture(k, live, false); // the image replaced, TARGET unchanged (LI§2.1)
+    if (prop == QLatin1String("IMAGE") && set)
+        if (const QString a = fmt::engineString(c.raw);
+            a == QLatin1String("BUILT_IN*IMAGE*DYNAMIC_TEXTURE") || a == QLatin1String("BUILT_IN*IMAGE*DYNAMIC_SCENE"))
+            return assignDynamicTexture(k, a.endsWith(QLatin1String("SCENE"))); // DT§1
+    if (std::optional<Reply> r = dynamicTextureProps(k, prop, c)) // DT§2
+        return *r;
     if (prop == QLatin1String("IMAGE")) {
         if (get) {
             // M-20: `IMAGE*<path without />`.
@@ -878,7 +884,11 @@ Reply Commands::classicTexture(Container &k, ParsedCommand &c, int first)
     static const QList<EnumField> enums = {
         {"MAPPING", 0x077F, {{"LINEAR", 1}, {"VERTEX", 2}, {"SPHERE", 3}, {"SPHERIC", 4}, {"CYLINDRIC", 5}, {"CUBE", 6}}, "LINEAR"},
         {"WRAP", 0x0780, {{"REPEAT", 0x2901}, {"CLAMP", 0x2900}}, "REPEAT"},
-        {"ENVIRONMENT", 0x0776, {{"MODULATE", 0x2100}, {"DECAL", 0x2101}, {"BLEND", 0x0BE2}, {"ADD", 0x0104}}, "MODULATE"},
+        // RT§2.1 [V 2026-12-16]: all seven environments.
+        {"ENVIRONMENT", 0x0776,
+         {{"MODULATE", 0x2100}, {"DECAL", 0x2101}, {"BLEND", 0x0BE2}, {"ADD", 0x0104}, {"ADD_SIGNED", 0x0002}, {"REPLACE", 0x1E01},
+          {"INTERPOLATE", 0x0001}},
+         "MODULATE"},
         {"QUALITY", 0x077B, {{"PIXEL", 1}, {"LINEAR", 2}, {"MIPMAP", 3}, {"SHARPEN", 4}}, "MIPMAP"},
     };
     for (const EnumField &f : enums) {
@@ -889,6 +899,9 @@ Reply Commands::classicTexture(Container &k, ParsedCommand &c, int first)
             for (const auto &p : f.values)
                 if (p.second == x)
                     return ok(p.first);
+            // An unknown value SET before: ENVIRONMENT answers -1 (RT§2.1 [V]).
+            if (prop == QLatin1String("ENVIRONMENT") && k.get().side.contains(QStringLiteral("TEXTURE*") + prop))
+                return ok(QStringLiteral("-1"));
             return ok(k.get().side.value(QStringLiteral("TEXTURE*") + prop, QString::fromLatin1(f.def)));
         }
         if (set) {

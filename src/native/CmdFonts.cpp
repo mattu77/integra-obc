@@ -8,23 +8,28 @@
 // named DB_NAME and one FONT_FACE (321, AD§5.2) per face, named
 // <Family>_<Style>, into DB_LOCATION; a file whose bytes are already in the hub
 // is not written again (status ALREADY_IMPORTED [I], QUESTIONS "font import").
-// Also the font library listing (AD§5.2):
-//   FONT_LIBRARY*FONT_FACE SEARCH "<family>" "<style>"
+// Also the font library (AD§5.2, render/text-v4.md TV§3.5):
+//   FONT_LIBRARY UPDATE | CLEAR
+//   FONT_LIBRARY*FONT_FACE SEARCH "<family>" "<style>" | LIST "<font file uuid(s)>" | LOAD_ALL
 //     -> "<face uuid>\t<family>\t<style>\t<file uuid>\t<file name>\t<hash>" per face
+//   FONT_FACE*<uuid>*FONT_FAMILY | FONT_STYLE | FONT_NAME GET (the face object)
 // and the classic import (AD§5.3, §5.4):
 //   FONT IMPORT "/<folder>" <name> "<file>" -> BASE_FONT <name> in the root folder,
 //     FONT <name>[-Blur-n|-Outline-n] in <folder> (CONFIGURATION*FONT_IMPORT_BLUR / _OUTLINE)
 #include "AssetStore.h"
 #include "Commands.h"
+#include "Elements.h"
 #include "Templates.h"
 
 #include "codec/Bytes.h"
+#include "codec/ClassicFont.h"
 #include "codec/ElementStream.h"
 #include "render/Font.h"
 
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -401,16 +406,37 @@ codec::AssetItem baseFontItem(Runtime &rt, const QString &name, const QString &w
 }
 
 // A FONT (51) variant: `<0480 [u32 2] …>` with the fields whose meaning is known enough to
-// write (AD§5.4); the glyph meshes, texture and style records are not written [I].
+// write (AD§5.4): the style flags, the glyph count of the base font and, for a `-Blur-n` /
+// `-Outline-n` variant, its modifier with the parameters of the classic import (AD§5.4.1,
+// TE§5.1). The glyph meshes and the texture are not written: OBC tessellates the base font's
+// file and makes the texture glyphs when they are drawn (TE§5.5).
 codec::AssetItem classicFontItem(Runtime &rt, const QString &name, const codec::AssetId &base, int glyphCount)
 {
     codec::AssetItem item = baseItem(rt, 51, name);
     item.references.append({base, {}, 148});
-    Element d(0x0480);
-    d.appendPayload(codec::u32Bytes(2));
-    d.appendChild(Element::leaf(0x0495, codec::u32Bytes(7)));
-    d.appendChild(Element::leaf(0x0487, u16Bytes(glyphCount)));
-    addUnit(item, "Data", stream(std::move(d)));
+    codec::ClassicFontData d;
+    d.glyphCount = quint16(glyphCount);
+    struct Variant {
+        const char *suffix, *modifier;
+        float level, whiteLevel;
+    };
+    static const Variant variants[] = {
+        {"-Blur-1", "Blur", 10, 20},     {"-Blur-2", "Blur", 40, 50},      {"-Blur-3", "Blur", 50, 70},     {"-Blur-4", "Blur", 100, 60},
+        {"-Outline-1", "OutLine", 10, 0}, {"-Outline-2", "OutLine", 50, 0}, {"-Outline-3", "OutLine", 100, 0},
+    };
+    for (const Variant &v : variants) {
+        if (!name.endsWith(QLatin1String(v.suffix)))
+            continue;
+        const bool blur = v.modifier[0] == 'B';
+        codec::ClassicFontModifier m;
+        m.name = QLatin1String(v.modifier);
+        m.values.insert(QStringLiteral("m_fLevel"), v.level);
+        if (blur)
+            m.values.insert(QStringLiteral("m_fBlurWhiteLevel"), v.whiteLevel);
+        d.modifiers.append(m);
+        d.styleFlags = 7 | (blur ? codec::ClassicFontData::StyleBlur : codec::ClassicFontData::StyleOutline);
+    }
+    addUnit(item, "Data", stream(d.encode()));
     return item;
 }
 
@@ -563,8 +589,10 @@ Reply Commands::importTaskObject(Handle h, ParsedCommand &c, int first)
                 runSteps(steps, 0, [=](const QString &e) {
                     if (!e.isEmpty())
                         return done(fail(e));
-                    if (added)
+                    if (added) {
+                        in->runtime().fontLibrary.reset(); // the library is read again at its next use
                         emit in->broadcast(QStringLiteral("COMMAND FONT_MANAGEMENT UPDATE_FONTS"));
+                    }
                     finish(status, rows);
                 });
             });
@@ -575,50 +603,188 @@ Reply Commands::importTaskObject(Handle h, ParsedCommand &c, int first)
     return fail(why::invalidCommand(v));
 }
 
+// Reads every FONT_FACE of the asset database into the runtime's font library (TV§3.5).
+static void loadFontLibrary(Interpreter *in, AssetStore *store, std::function<void()> done)
+{
+    store->listType(321, [in, store, done](const QList<AssetInfo> &faces) {
+        auto rows = std::make_shared<QList<FontLibraryFace>>(faces.size());
+        auto left = std::make_shared<int>(int(faces.size()));
+        auto finish = [in, rows, done] {
+            QList<FontLibraryFace> out;
+            for (const FontLibraryFace &r : std::as_const(*rows))
+                if (!r.face.isEmpty())
+                    out << r;
+            in->runtime().fontLibrary = out;
+            done();
+        };
+        if (faces.isEmpty())
+            return finish();
+        for (int i = 0; i < faces.size(); ++i)
+            store->fetchClosure(faces[i].id, [=, id = faces[i].id](const QList<codec::AssetItem> &items, const QString &) {
+                if (!items.isEmpty()) {
+                    const StoredFace f = storedFace(items.first());
+                    const codec::AssetItem *file = nullptr;
+                    for (const codec::AssetItem &it : items)
+                        if (it.type == 319 && items.first().referenceIds().contains(it.id))
+                            file = &it;
+                    (*rows)[i] = {id.toEngineString(true), f.family, f.style, file ? file->id.toEngineString(true) : QString(),
+                                  file ? QString::fromUtf8(file->name) : QString(), file ? fontHash(storedFontFile(*file)) : QString()};
+                }
+                if (--*left == 0)
+                    finish();
+            });
+    });
+}
+
 Reply Commands::fontLibraryGroup(ParsedCommand &c)
 {
-    // FONT_LIBRARY*FONT_FACE SEARCH "<family>" "<style>" (AD§5.2): every face in the hub;
-    // the two strings filter by family and style (case-blind parts) [I: "" "" lists all].
+    // The font library (AD§5.2, TV§3.5): the faces of the asset database, read once and kept
+    // until `FONT_LIBRARY UPDATE` reads them again.
+    //   FONT_LIBRARY UPDATE | CLEAR                               -> empty [D; replies I]
+    //   FONT_LIBRARY*FONT_FACE SEARCH "<family>" "<style>"        -> one row per face [V]; the two
+    //       strings filter by family and style (case-blind parts) [I: "" "" lists all]
+    //   FONT_LIBRARY*FONT_FACE LIST "<font file uuid(s)>" [<pretty>] -> the rows of the faces of
+    //       these font files [D; the row form and the ignored `pretty` I]
+    //   FONT_LIBRARY*FONT_FACE LOAD_ALL                           -> empty; the library is read [D, I]
+    AssetStore *store = m_in.assetStore();
+    const bool online = store && store->isOnline();
+    Interpreter *in = &m_in;
+    if (c.steps.size() == 1) {
+        if (c.verb == QLatin1String("CLEAR")) {
+            m_rt.fontLibrary.reset();
+            return ok();
+        }
+        if (c.verb != QLatin1String("UPDATE"))
+            return fail(why::invalidCommand(c.verb));
+        m_rt.fontLibrary.reset();
+        if (!online)
+            return ok();
+        return later([in, store](std::function<void(Reply)> done) { loadFontLibrary(in, store, [done] { done(ok()); }); });
+    }
     if (c.steps.size() != 2 || c.steps[1] != QLatin1String("FONT_FACE"))
         return fail(why::invalidLocation());
-    if (c.verb != QLatin1String("SEARCH"))
-        return fail(why::invalidCommand(c.verb));
-    AssetStore *store = m_in.assetStore();
-    if (!store || !store->isOnline())
+    const QString verb = c.verb;
+    if (verb != QLatin1String("SEARCH") && verb != QLatin1String("LIST") && verb != QLatin1String("LOAD_ALL"))
+        return fail(why::invalidCommand(verb));
+    if (verb == QLatin1String("LIST") && c.args.isEmpty())
+        return fail(why::arguments());
+    if (!online)
         return ok();
-    const QString family = fmt::engineString(c.args.value(0)), style = fmt::engineString(c.args.value(1));
-    return later([store, family, style](std::function<void(Reply)> done) {
-        store->listType(321, [store, family, style, done](const QList<AssetInfo> &faces) {
-            auto rows = std::make_shared<QList<QString>>(faces.size());
-            auto left = std::make_shared<int>(int(faces.size()));
-            auto finish = [rows, done] {
-                QStringList out;
-                for (const QString &r : std::as_const(*rows))
-                    if (!r.isEmpty())
-                        out << r;
-                done(ok(out.join(u'\n')));
-            };
-            if (faces.isEmpty())
-                return finish();
-            for (int i = 0; i < faces.size(); ++i)
-                store->fetchClosure(faces[i].id, [=, id = faces[i].id](const QList<codec::AssetItem> &items, const QString &) {
-                    if (!items.isEmpty()) {
-                        const StoredFace f = storedFace(items.first());
-                        const codec::AssetItem *file = nullptr;
-                        for (const codec::AssetItem &it : items)
-                            if (it.type == 319 && items.first().referenceIds().contains(it.id))
-                                file = &it;
-                        if (f.family.contains(family, Qt::CaseInsensitive) && f.style.contains(style, Qt::CaseInsensitive))
-                            (*rows)[i] = QStringList{id.toEngineString(true), f.family, f.style,
-                                                     file ? file->id.toEngineString(true) : QString(),
-                                                     file ? QString::fromUtf8(file->name) : QString(),
-                                                     file ? fontHash(storedFontFile(*file)) : QString()}
-                                             .join(u'\t');
-                    }
-                    if (--*left == 0)
-                        finish();
-                });
-        });
+    const QString first = fmt::engineString(c.args.value(0)), second = fmt::engineString(c.args.value(1));
+    const auto answer = [in, verb, first, second]() -> Reply {
+        if (verb == QLatin1String("LOAD_ALL"))
+            return ok();
+        QStringList files;
+        if (verb == QLatin1String("LIST"))
+            for (const QString &t : first.split(QRegularExpression(QStringLiteral("[\\s,;]+")), Qt::SkipEmptyParts)) {
+                bool okId = false;
+                const codec::AssetId id = codec::AssetId::parse(t, &okId);
+                if (okId)
+                    files << id.toEngineString(true);
+            }
+        QStringList out;
+        for (const FontLibraryFace &f : in->runtime().fontLibrary.value_or(QList<FontLibraryFace>{})) {
+            const bool match = verb == QLatin1String("LIST") ? files.contains(f.file)
+                                                             : f.family.contains(first, Qt::CaseInsensitive) && f.style.contains(second, Qt::CaseInsensitive);
+            if (match)
+                out << f.row();
+        }
+        return ok(out.join(u'\n'));
+    };
+    if (m_rt.fontLibrary)
+        return answer();
+    return later([in, store, answer](std::function<void(Reply)> done) { loadFontLibrary(in, store, [done, answer] { done(answer()); }); });
+}
+
+// The properties of a font face object (TV§3.5 [D]): `FONT_FACE*<uuid>*…`, `<uuid>*…` and the
+// `#f` of `EDITOR*FONT_FACE GET`. FONT_FAMILY and FONT_STYLE are the strings of the face's
+// `Data` (AD§5.2); FONT_NAME is "<family> <style>" [I]. Null: not a property of a face.
+static std::optional<QString> fontFaceProperty(const codec::AssetItem &face, const QString &prop)
+{
+    const StoredFace f = storedFace(face);
+    if (prop == QLatin1String("FONT_FAMILY"))
+        return f.family;
+    if (prop == QLatin1String("FONT_STYLE"))
+        return f.style;
+    if (prop == QLatin1String("FONT_NAME"))
+        return f.style.isEmpty() ? f.family : f.family + u' ' + f.style;
+    return std::nullopt;
+}
+
+Reply Commands::fontFaceObject(const codec::AssetId &id, ParsedCommand &c, int first)
+{
+    const QString prop = c.steps.mid(first).join(u'*');
+    const QString v = c.verb;
+    return withAssets({id}, [id, prop, v](Commands &cmd) -> Reply {
+        const auto it = cmd.rt().assets.constFind(id);
+        if (it == cmd.rt().assets.cend() || !it->item || it->item->type != 321)
+            return fail(why::invalidLocation());
+        if (v != QLatin1String("GET"))
+            return fail(why::invalidCommand(v));
+        if (prop == QLatin1String("UUID"))
+            return ok(id.toEngineString(true));
+        if (prop == QLatin1String("NAME"))
+            return ok(it->name);
+        if (const auto value = fontFaceProperty(*it->item, prop))
+            return ok(*value);
+        return fail(why::invalidCommand(v));
+    });
+}
+
+// `#c*GEOM*FONT_FACE LIST` (TV§3.2, AD§5.2 [V]): the faces the text uses (key 2), one row per
+// face in the form of the font library: `<face uuid>\t<family>\t<style>\t<file uuid>\t<file
+// name>\t<32-hex hash>`. Empty for a text without a face (P§10.1). The columns come from the
+// scene's items, else from the asset database. A face that is in neither (TV§4.4) answers its
+// uuid with the other columns empty, a face without its font file the family and style with
+// the file columns empty [OBC rule]; an index that names no FONT_FACE (TV§2.4) gives no row.
+Reply Commands::textFaceList(Scene &s, const codec::Element *table)
+{
+    QList<codec::AssetId> ids;
+    if (const Element *items = el::kid(el::tableValue(table, 2), 0x2005))
+        for (const Element &i : items->children) {
+            if (i.id != 0x0004)
+                continue;
+            const quint32 ref = el::getU32(&i, 0xFFFFFFFF);
+            if (ref < quint32(s.references.size()))
+                ids << s.references[int(ref)];
+        }
+    // The faces the scene does not carry are asked from the asset database.
+    QList<codec::AssetId> ask;
+    for (const codec::AssetId &id : std::as_const(ids)) {
+        bool have = false;
+        for (const codec::AssetItem &it : std::as_const(s.assets))
+            have = have || it.id == id;
+        if (!have)
+            ask << id;
+    }
+    const Handle sh = s.handle;
+    return withAssets(ask, [sh, ids](Commands &cmd) -> Reply {
+        Runtime &rt = cmd.rt();
+        const Scene *s = rt.scene(sh);
+        const auto itemOf = [&](const codec::AssetId &id) -> const codec::AssetItem * {
+            if (s)
+                for (const codec::AssetItem &it : s->assets)
+                    if (it.id == id)
+                        return &it;
+            const auto e = rt.assets.constFind(id);
+            return e != rt.assets.cend() && e->item ? &*e->item : nullptr;
+        };
+        QStringList rows;
+        for (const codec::AssetId &id : ids) {
+            const codec::AssetItem *face = itemOf(id);
+            if (face && face->type != 321)
+                continue;
+            const StoredFace f = face ? storedFace(*face) : StoredFace{};
+            const codec::AssetItem *file = nullptr;
+            if (face)
+                for (const codec::AssetId &dep : face->referenceIds())
+                    if (const codec::AssetItem *d = itemOf(dep); d && d->type == 319)
+                        file = d;
+            rows << FontLibraryFace{id.toEngineString(true), f.family, f.style, file ? file->id.toEngineString(true) : QString(),
+                                    file ? QString::fromUtf8(file->name) : QString(), file ? fontHash(storedFontFile(*file)) : QString()}
+                        .row();
+        }
+        return ok(rows.join(u'\n'));
     });
 }
 

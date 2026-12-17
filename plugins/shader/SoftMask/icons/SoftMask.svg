@@ -1,6 +1,8 @@
-<!-- SoftMask: an icon drawn for OBC (SK§8.2) -->
+<!-- SoftMask: an icon drawn for OBC (SK§8.2): the picture fades out across the mask's soft edge (the dashed line) -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <defs><linearGradient id="m" x1="0" x2="1"><stop offset="0.35" stop-color="currentColor" stop-opacity="0.6"/><stop offset="0.65" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
-  <rect x="8" y="12" width="48" height="40" fill="url(#m)"/>
-  <rect x="8" y="12" width="48" height="40" fill="none" stroke="currentColor" stroke-width="3"/>
+  <defs><linearGradient id="m" x1="0" x2="1"><stop offset="0.25" stop-color="currentColor" stop-opacity="0.85"/><stop offset="0.8" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+  <rect x="9.5" y="15.5" width="45" height="33" fill="url(#m)"/>
+  <rect x="8" y="14" width="48" height="36" rx="3" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M34 6 V12 M34 52 V58" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  <path d="M34 19 V46" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="3 5"/>
 </svg>

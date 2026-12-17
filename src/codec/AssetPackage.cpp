@@ -62,6 +62,9 @@ CheckValue AssetItem::computeChecksum() const
     for (const AssetUnit *u : std::as_const(order))
         if (u->name() != "VERSION")
             cv.stepPieces(u->bytes, BlockFraming::FragmentSize);
+    // V§7: the references follow the units, each as its blob name.
+    for (const Reference &r : references)
+        cv.step(r.id.toFileName().toLatin1());
     return cv;
 }
 
@@ -220,9 +223,7 @@ ViaArchive buildArchive(const QList<AssetItem> &items, const ArchiveBuildOptions
             vu.attributes = u->attributes;
             while (vu.attributes.size() > 1 && vu.attributes.last() == "-1")
                 vu.attributes.removeLast();
-            if (!u->bytes.isEmpty())
-                vu.fragments.append({0, u->bytes});
-            vu.size = quint32(u->bytes.size());
+            vu.setBytes(u->bytes); // AR§5.4: in fragments of 51200 bytes
             f.units.append(vu);
         }
         a.files.append(f);

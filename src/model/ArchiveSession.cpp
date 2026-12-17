@@ -337,6 +337,15 @@ void ArchiveSession::plan(const QList<Item> &items, std::function<void(const Imp
                 done(*p);
         };
         const Item it = p->rows[i].item;
+        if (it.pool == QLatin1String("BASE_FONT")) {
+            // A base font is known by its id, not by its name: fonts reference it by id
+            // and a hub holds several of one name (ST§8.2). A name that is taken says
+            // nothing, and skipping it would leave the archive's fonts without their
+            // glyph source. It is always part of the import; the renderer stores it
+            // beside a namesake and leaves the same base font (same id) untouched.
+            settle(false, true);
+            continue;
+        }
         if (m_exists) {
             m_exists(it, settle);
         } else if (m_link && !it.pool.isEmpty()) {

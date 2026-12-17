@@ -1,19 +1,17 @@
-// FilterColorBalance stage (PSH§1): brightness, contrast about 0.5,
-// saturation about the luminance, hue rotation [I]. v[0] = (brightness,
-// contrast, saturation, hue in degrees). Moved from scene.frag (SKM§3.5).
+// FilterColorBalance stage (PSH§1.2, measured [V]): a texel hook (stage template 3, SKA§30).
+// The container's texture sample (white without an image texture and under a text's glyph atlas)
+// goes through one affine map; the lit / material colour multiplies the result afterwards and the
+// pipeline clamps once. v[0] … v[2] = the rows of the matrix acting on (r, g, b, a): the 3 × 3
+// colour matrix and, in the alpha column, the contrast translation (Mode 0), or the transposed
+// matrix with no translation (Mode 1). Alpha is never changed.
+#define OBC_STAGE_TEXEL 1
+vec4 obc_stage_texel(ObcStageTexel t)
+{
+    vec4 x = t.texel;
+    return vec4(dot(obc_stage_u.v[0], x), dot(obc_stage_u.v[1], x), dot(obc_stage_u.v[2], x), x.a);
+}
+
 vec4 obc_stage(ObcStageIn i)
 {
-    vec4 c = i.color;
-    vec3 c1 = c.rgb * obc_stage_u.v[0].x;
-    vec3 c2 = (c1 - 0.5) * obc_stage_u.v[0].y + 0.5;
-    float l = dot(c2, vec3(0.299, 0.587, 0.114));
-    vec3 c3 = l + (c2 - l) * obc_stage_u.v[0].z;
-    // Hue: rotation in the YIQ chroma plane [?].
-    float y = dot(c3, vec3(0.299, 0.587, 0.114));
-    float iq = dot(c3, vec3(0.596, -0.274, -0.322));
-    float q = dot(c3, vec3(0.211, -0.523, 0.312));
-    float h = radians(obc_stage_u.v[0].w);
-    float i2 = iq * cos(h) - q * sin(h), q2 = iq * sin(h) + q * cos(h);
-    vec3 c4 = vec3(y + 0.956 * i2 + 0.621 * q2, y - 0.272 * i2 - 0.647 * q2, y - 1.106 * i2 + 1.703 * q2);
-    return vec4(clamp(c4, 0.0, 1.0), c.a);
+    return i.color;
 }

@@ -373,6 +373,7 @@ void SceneTreeView::mousePressEvent(QMouseEvent *e)
     cancelRename();
     m_pressed = false;
     m_pressToggles = false;
+    m_pressModifiers = Qt::NoModifier;
     if (e->button() == Qt::RightButton) {
         // Right-click never changes the selection (ui §3.1).
         e->accept();
@@ -422,11 +423,9 @@ void SceneTreeView::mousePressEvent(QMouseEvent *e)
         emit overlayRequested(h);
         return;
     case Zone::Icon:
+        // Selection and the property panel follow on the release, so a drag from here leaves
+        // the panels as they are (a drop onto a container slot of the shown plugin) (ui §3.4).
         m_pressed = true;
-        if (!m_session->selection().contains(h) || m_session->selection().size() > 1)
-            m_session->select({h});
-        if (const QList<TreeItem> shown = row->shownItems(); hit.item >= 0 && hit.item < shown.size())
-            emit propertyClicked(h, shown[hit.item]);
         return;
     case Zone::Name:
     case Zone::Box:
@@ -438,9 +437,11 @@ void SceneTreeView::mousePressEvent(QMouseEvent *e)
         m_pressToggles = (e->modifiers() & Qt::ControlModifier) != 0;
         if (m_pressToggles)
             return;
-        // Keep a multi-selection for dragging; reduce it on release.
-        if (!(m_session->selection().contains(h) && !(e->modifiers() & Qt::ShiftModifier)))
-            clickSelect(hit.index, e->modifiers());
+        // The selection changes on the release, as in the original: a drag leaves the panels
+        // showing what they show (a drop onto a container slot of a script or plugin), and
+        // takes the selection the row is part of, or the row alone. A multi-selection is
+        // reduced on the release.
+        m_pressModifiers = e->modifiers();
         return;
     case Zone::None:
         return;
@@ -472,10 +473,23 @@ void SceneTreeView::mouseReleaseEvent(QMouseEvent *e)
         const int h = handleAt(m_pressHit.index);
         if (m_pressToggles) {
             clickSelect(m_pressHit.index, Qt::ControlModifier);
-        } else if (m_session->selection().contains(h) && m_session->selection().size() > 1
-                   && !(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
+        } else if (m_pressModifiers & Qt::ShiftModifier) {
+            clickSelect(m_pressHit.index, m_pressModifiers);
+        } else if (m_session->selection().contains(h) && m_session->selection().size() > 1) {
             m_session->select({h});
             m_anchor = h;
+        } else if (!m_session->selection().contains(h)) {
+            clickSelect(m_pressHit.index, m_pressModifiers);
+        }
+    } else if (m_pressed && e->button() == Qt::LeftButton && m_pressHit.index.isValid() && m_pressHit.zone == Zone::Icon) {
+        const int h = handleAt(m_pressHit.index);
+        if (const SceneTreeRow *row = m_model->row(h)) {
+            if (!m_session->selection().contains(h) || m_session->selection().size() > 1) {
+                m_session->select({h});
+                m_anchor = h;
+            }
+            if (const QList<TreeItem> shown = row->shownItems(); m_pressHit.item >= 0 && m_pressHit.item < shown.size())
+                emit propertyClicked(h, shown[m_pressHit.item]);
         }
     }
     m_pressed = false;
@@ -646,6 +660,16 @@ void SceneTreeView::keyPressEvent(QKeyEvent *e)
 void SceneTreeView::contextMenuEvent(QContextMenuEvent *e)
 {
     const QModelIndex i = indexAt(e->pos());
+    // On a property icon: the property's menu (ui/scene-tree.md §3.2).
+    if (const Hit hit = hitTest(e->pos()); hit.zone == Zone::Icon && hit.index.isValid()) {
+        const int h = handleAt(hit.index);
+        const SceneTreeRow *row = m_model->row(h);
+        const QList<TreeItem> shown = row ? row->shownItems() : QList<TreeItem>{};
+        if (hit.item >= 0 && hit.item < shown.size() && shown[hit.item].deletable()) {
+            emit contextMenuForProperty(h, shown[hit.item], e->globalPos());
+            return;
+        }
+    }
     // 0 = the empty area (Paste, ui/editor-m6.md §3).
     emit contextMenuForRow(i.isValid() ? handleAt(i) : 0, e->globalPos());
 }
@@ -1165,6 +1189,7 @@ SceneTreeDock::SceneTreeDock(SceneSession *session, SceneTreeModel *model, Engin
         showOverlay(targets);
     });
     connect(m_view, &SceneTreeView::contextMenuForRow, this, &SceneTreeDock::showContextMenu);
+    connect(m_view, &SceneTreeView::contextMenuForProperty, this, &SceneTreeDock::showPropertyMenu);
     connect(m_view, &SceneTreeView::assetDropped, this, &SceneTreeDock::assetDropped);
     connect(m_view, &SceneTreeView::propertyClicked, this, &SceneTreeDock::propertyClicked);
     connect(m_overlay, &PluginOverlay::pluginChosen, this, [this](const QList<int> &handles, const PluginInfo &p) {
@@ -1253,6 +1278,23 @@ void SceneTreeDock::updateActions()
     m_ungroup->setEnabled(anyChildren);
     m_merge->setEnabled(primary && primary->hasChildren() && !primary->merged());
     m_split->setEnabled(primary && primary->merged());
+}
+
+void SceneTreeDock::propertyMenu(QMenu *menu, int handle, const TreeItem &item)
+{
+    // The docs' property menu is Delete property / Tree Search / Database Search (ui §3.2, not
+    // captured); the editor has the delete: `#c*<KIND> DELETE` (P-14), as a drop on the trash.
+    if (!item.deletable())
+        return;
+    menu->addAction(tr("Delete %1").arg(item.displayName()), this, [this, handle, item] { m_session->deleteProperty(handle, item); });
+}
+
+void SceneTreeDock::showPropertyMenu(int handle, const TreeItem &item, const QPoint &globalPos)
+{
+    QMenu menu(this);
+    propertyMenu(&menu, handle, item);
+    if (!menu.isEmpty())
+        menu.exec(globalPos);
 }
 
 void SceneTreeDock::showContextMenu(int handle, const QPoint &globalPos)

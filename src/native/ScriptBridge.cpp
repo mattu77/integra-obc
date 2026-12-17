@@ -443,29 +443,68 @@ void ScriptBridge::tick()
 void ScriptBridge::containerGone(Handle container)
 {
     m_host->destroyHolder(container);
+    m_geometrySubscriptions.removeIf([container](const GeometrySubscription &g) { return g.container == container; });
 }
 
-void ScriptBridge::evaluationStarting(Scene &)
+bool ScriptBridge::parameterWritten(Container &k, const QByteArray &name, double value, Callback mode)
 {
-    if (m_evaluating++ == 0)
-        m_written.clear();
+    const vs::Host::Notify n = mode == Callback::Always ? vs::Host::Notify::Always
+                               : mode == Callback::Never ? vs::Host::Notify::Never
+                                                         : vs::Host::Notify::IfChanged;
+    return m_host->animatedValue(k.handle, name, value, n);
 }
 
-void ScriptBridge::parameterWritten(Container &k, const QByteArray &name, double value)
+void ScriptBridge::geometryChanged(Container &k, bool text)
 {
-    m_written << Pending{k.handle, name, value};
-}
-
-void ScriptBridge::evaluationDone(Scene &)
-{
-    if (--m_evaluating > 0)
+    // VR§4.6 [V m04_geometry_callbacks]: synchronously, per subscription; a text change calls
+    // both kinds, a parameter change the plain one; a replaced geometry ends the subscription.
+    if (m_geometrySubscriptions.isEmpty())
         return;
-    QList<vs::Host::AnimatedValue> values;
-    for (const Pending &p : std::as_const(m_written))
-        values << vs::Host::AnimatedValue{p.owner, p.name, p.value};
-    m_written.clear();
-    if (!values.isEmpty())
-        m_host->animatedValues(values);
+    const Handle geometry = k.get().objects.value(QStringLiteral("GEOM"));
+    QList<std::pair<std::shared_ptr<vs::Instance>, int>> calls;
+    for (qsizetype i = 0; i < m_geometrySubscriptions.size();) {
+        GeometrySubscription &g = m_geometrySubscriptions[i];
+        std::shared_ptr<vs::Instance> inst = g.instance.lock();
+        if (!inst || !inst->alive || (g.container == k.handle && g.geometry != geometry)) {
+            m_geometrySubscriptions.removeAt(i);
+            continue;
+        }
+        if (g.container == k.handle) {
+            const int n = (text && g.text ? 1 : 0) + (g.changed ? 1 : 0);
+            if (n)
+                calls.append({inst, n});
+        }
+        ++i;
+    }
+    const vs::Value arg = vs::Value::fromObject({k.handle, m_cls.geometry});
+    for (const auto &[inst, n] : std::as_const(calls))
+        for (int i = 0; i < n && inst->alive; ++i)
+            m_host->callback(*inst, vs::Callback::OnGeometryChanged, {arg});
+}
+
+void ScriptBridge::subscribeGeometry(Handle container, int kind)
+{
+    vs::Instance *inst = m_host->current();
+    const Container *k = container ? rt().container(container) : nullptr;
+    if (!inst || !inst->holder || inst->holder->instance.get() != inst || !k)
+        return;
+    const Handle geometry = k->get().objects.value(QStringLiteral("GEOM"));
+    qsizetype at = -1;
+    for (qsizetype i = 0; i < m_geometrySubscriptions.size(); ++i)
+        if (m_geometrySubscriptions[i].container == container && m_geometrySubscriptions[i].instance.lock().get() == inst)
+            at = i;
+    if (kind == 0) { // both kinds end
+        if (at >= 0)
+            m_geometrySubscriptions.removeAt(at);
+        return;
+    }
+    if (at < 0 || m_geometrySubscriptions[at].geometry != geometry) {
+        if (at >= 0)
+            m_geometrySubscriptions.removeAt(at);
+        m_geometrySubscriptions.append({inst->holder->instance, container, geometry, false, false});
+        at = m_geometrySubscriptions.size() - 1;
+    }
+    (kind == 1 ? m_geometrySubscriptions[at].text : m_geometrySubscriptions[at].changed) = true; // twice: once
 }
 
 void ScriptBridge::channelCreated(Container &k, const QString &name)
@@ -510,6 +549,7 @@ vs::Value ScriptBridge::get(vs::ObjRef o, const vs::MemberInfo *m)
 {
     if (Getter g = m_get[size_t(m->id)])
         return g(*this, o, m);
+    stubUsed(m);
     return vs::defaultValue(m->type);
 }
 
@@ -517,12 +557,15 @@ void ScriptBridge::set(vs::ObjRef o, const vs::MemberInfo *m, const vs::Value &v
 {
     if (Setter s = m_set[size_t(m->id)])
         s(*this, o, m, v);
+    else
+        stubUsed(m);
 }
 
 vs::Value ScriptBridge::call(vs::ObjRef o, const vs::MemberInfo *m, vs::Value *args, int n)
 {
     if (Method f = m_call[size_t(m->id)])
         return f(*this, o, m, args, n);
+    stubUsed(m);
     return vs::defaultValue(m->type);
 }
 
@@ -535,6 +578,18 @@ bool ScriptBridge::valid(vs::ObjRef o)
     if (o.cls == m_cls.scene)
         return rt().scene(o.handle) != nullptr;
     return rt().ref(o.handle) != nullptr || rt().container(o.handle) != nullptr;
+}
+
+qint64 ScriptBridge::vizId(vs::ObjRef o)
+{
+    // A Geometry is reached through its container; its VizId is the geometry's handle
+    // (`#c*GEOM GET`), −1 when the container has none (VR§4.6 [V m04_geometry_callbacks]).
+    if (o.cls == m_cls.geometry) {
+        const Container *k = o.handle ? rt().container(o.handle) : nullptr;
+        const Handle g = k ? k->get().objects.value(QStringLiteral("GEOM")) : 0;
+        return g && model::hasGeometry(const_cast<Element *>(&k->get().el)) ? g : -1;
+    }
+    return o.handle;
 }
 
 QByteArray ScriptBridge::sendCommand(const QByteArray &command, bool wantReply)

@@ -228,7 +228,15 @@ Reply Commands::dispatch(ParsedCommand &c)
     if (root == QLatin1String("IMPORTER"))
         return importerGroup(c);
     if (root == QLatin1String("FONT_LIBRARY"))
-        return fontLibraryGroup(c); // AD§5.2
+        return fontLibraryGroup(c); // AD§5.2, TV§3.5
+    // A font face object by its uuid (TV§3.5): FONT_FACE*<uuid>*FONT_FAMILY GET …
+    if (root == QLatin1String("FONT_FACE") && c.steps.size() >= 3 && c.steps[1].startsWith(u'<')) {
+        bool okId = false;
+        const codec::AssetId id = codec::AssetId::parse(c.steps[1], &okId);
+        if (!okId)
+            return fail(why::invalidLocation());
+        return fontFaceObject(id, c, 2);
+    }
     if ((root == QLatin1String("IMAGE") || root == QLatin1String("GEOM") || root == QLatin1String("FONT")
          || root == QLatin1String("AUDIO_CLIP") || root == QLatin1String("VIDEO_CLIP") || root == QLatin1String("SUBSTANCE"))
         && c.verb != QLatin1String("GET_BUILT_IN_GROUPS"))
@@ -315,6 +323,9 @@ Reply Commands::handleObject(Handle h, const HandleRef &r, ParsedCommand &c, int
             return ok(okId ? m_rt.assets.value(id).name : QString());
         if (prop == QLatin1String("OBJECT_TYPE"))
             return ok(QStringLiteral("FONT")); // [I]
+        // The face of a V4 text (TV§3.5): FONT_FAMILY, FONT_STYLE, FONT_NAME.
+        if (okId && (prop == QLatin1String("FONT_FAMILY") || prop == QLatin1String("FONT_STYLE") || prop == QLatin1String("FONT_NAME")))
+            return fontFaceObject(id, c, first);
         return fail(why::invalidCommand(c.verb));
     }
     // A V4 image slot's TEXTURE_IMAGE object, shared per scene (P§5.2, M-30 … M-33).

@@ -1,10 +1,15 @@
 // obcrender: command-line front end of the OBC Renderer (specs/render/).
 //
 //   obcrender render <scene.vdb|.via> -o out.png [--time T] [--size WxH] [--camera N]
-//                    [--assets DIR|FILE]… [--item NAME] [--engine v3|v4] [--wireframe]
+//                    [--assets DIR|FILE]… [--store DIR] [--item NAME] [--engine v3|v4] [--wireframe]
 //                    [--frame v3window|v4snapshot|v4half] [--ids ids.png] [--info]
 //                    [--plugins off|animated|live] [--classic-shaders guess|off]
 //                    [--ssao] [--ssao-culling C] [--ssr] [--bloom] [--glares] [--ca]
+//       --store DIR: the assets also come from an OBC Database store directory (the folder with
+//       meta.sqlite and blobs/), opened read-only: the current revision of every file. With it a
+//       saved scene renders with the fonts and images it references, e.g. a text-effects case
+//       against its private reference frame (specs/render/text-effects.md TE§12 item 4):
+//         obcrender render te_sh_on.vdb --store ~/.local/share/obc-db --size 640x360 -o te_sh_on.png
 //       renders a scene offscreen: with --time the animation is evaluated at stage
 //       time T, without it the stored values are drawn (the scene as loaded). --frame renders in a
 //       reference layout (v3window: 1475 × 846; v4half: 1920 × 1080 boxed to 960 × 540).
@@ -17,7 +22,8 @@
 //       force GLOBALS*BLOOM, *LIGHT_GLARES, *CHROMATIC_ABERRATION on (R4P§3–5; the file has
 //       the bloom switch and parameters and the aberration offsets, no glare or aberration
 //       switch is known). With SSR the frame is drawn until its history settles.
-//       --classic-shaders off draws classic shader plugins of V3 scenes as no-ops
+//       --classic-shaders off draws the classic shader plugins of V3 scenes whose maths is
+//       inferred as no-ops (SoftMask, FilterColorBalance and FilterBlur are measured and always drawn)
 //       (specs/plugins/README.md).
 //   obcrender diff <ours.png> <reference.png> [--kind v3window|v4snapshot|v4half]
 //                  [--class flat|lit] [--ids ids.png] [--out diff.png]
@@ -61,6 +67,7 @@
 //
 // Environment: OBC_RHI=vulkan|gl picks the QRhi backend (default: Vulkan, then OpenGL).
 #include "Dumps.h"
+#include "StoreAssets.h"
 #include "V4Probes.h"
 
 #include "render/AssetLibrary.h"
@@ -175,6 +182,7 @@ int cmdRender(QStringList args)
     const QString sizeText = optionValue(args, QStringLiteral("--size"));
     const int camera = optionValue(args, QStringLiteral("--camera"), QStringLiteral("0")).toInt();
     const QStringList assets = optionValues(args, QStringLiteral("--assets"));
+    const QString store = optionValue(args, QStringLiteral("--store"));
     const QString item = optionValue(args, QStringLiteral("--item"));
     const QString engine = optionValue(args, QStringLiteral("--engine"));
     const QString frame = optionValue(args, QStringLiteral("--frame"));
@@ -199,6 +207,17 @@ int cmdRender(QStringList args)
     AssetLibrary library;
     for (const QString &a : assets)
         library.addPath(a);
+    if (!store.isEmpty()) {
+        // The current blob of every file of an OBC Database store, read-only (StoreAssets.h).
+        QString why;
+        const QList<obc::storero::StoreFile> files = obc::storero::currentFiles(store, {}, &why);
+        if (files.isEmpty()) {
+            err() << "--store " << store << ": " << (why.isEmpty() ? QStringLiteral("no files") : why) << "\n";
+            return 1;
+        }
+        for (const obc::storero::StoreFile &f : files)
+            library.addPath(f.blobPath);
+    }
     library.addPath(QFileInfo(args[0]).absolutePath()); // neighbours of the scene
     QString e;
     auto scene = AssetLibrary::loadScene(args[0], item, &library, &e);

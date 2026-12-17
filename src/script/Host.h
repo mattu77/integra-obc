@@ -12,6 +12,7 @@
 #include <QList>
 #include <QLoggingCategory>
 #include <QMap>
+#include <QSet>
 #include <QStringList>
 
 #include <functional>
@@ -214,12 +215,10 @@ public:
     // Animation (VR§5.3): a channel of parameter `name` was created / the
     // evaluator wrote new values; then the change callbacks.
     void channelCreated(Holder &h, const QByteArray &name);
-    struct AnimatedValue {
-        qint64 owner = 0;
-        QByteArray name;
-        double value = 0;
-    };
-    void animatedValues(const QList<AnimatedValue> &values);
+    // One written value (VR§5.3, §5.4): stored, then OnParameterChanged when it changed (or the
+    // channel is new) for IfChanged, always for Always, never for Never. True: a callback ran.
+    enum class Notify { IfChanged, Always, Never };
+    bool animatedValue(qint64 owner, const QByteArray &name, double value, Notify notify);
 
     // INVOKE (VC§3): the formatted return value, or an error.
     bool invoke(Holder &h, const QByteArray &proc, const QList<QByteArray> &args, QByteArray *reply);
@@ -250,6 +249,11 @@ public:
     // x.Script.Proc(args) and Scene.<member> (VL§9.3).
     Value dynamicCall(Instance &caller, ObjRef target, const QByteArray &lowerName, QList<Value> args);
     Instance *sceneInstance(qint64 scene);
+    // The instance whose code runs now (the innermost entry through call()), else null.
+    Instance *current() const { return m_current; }
+    // A member without an implementation (a T3 stub, VO§1) was used: logged at info level once
+    // per member and script (`inst`: the calling one, else current()).
+    void stubUsed(const MemberInfo *m, const Instance *inst = nullptr);
     Instance *instanceOf(qint64 owner);
     void println(const Instance &inst, const QByteArray &text) { m_model->println(inst, text); }
 
@@ -291,6 +295,8 @@ private:
     QHash<qint64, TreeOrder> m_treeOrders;
     quint64 m_holdersGeneration = 1;
     int m_nextOrder = 0;
+    Instance *m_current = nullptr;
+    QSet<QPair<qint64, int>> m_stubsLogged;
     int m_watchdogMs = 250;
 };
 

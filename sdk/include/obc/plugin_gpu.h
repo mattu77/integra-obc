@@ -57,7 +57,10 @@ typedef struct OBCGpuInfo {
 } OBCGpuInfo;
 
 /* --- 10.2 stage shaders ----------------------------------------------------------------- */
-#define OBC_STAGE_TEMPLATE_VERSION 2 /* ABI 1.6 (SKA§18): ObcStageIn fields appended; version-1 stages compile unchanged */
+/* 2: ABI 1.6 (SKA§18), ObcStageIn fields appended. 3: ABI 1.18 (SKA§30), the texel hook: a stage source that
+   defines OBC_STAGE_TEXEL implements obc_stage_texel(ObcStageTexel), which filters the container's texture
+   sample inside the texturing step (GSTG version 2). Stages of older versions compile unchanged. */
+#define OBC_STAGE_TEMPLATE_VERSION 3
 
 typedef struct OBCStageParams {
     uint32_t struct_size;
@@ -72,7 +75,8 @@ typedef struct OBCStageParams {
 
 typedef struct OBCGpuStageApi {
     uint32_t struct_size, version;
-    /* init time: attach the stage source (bundle-relative GLSL 440) to a class */
+    /* init time: attach the stage source (bundle-relative GLSL 440) to a class. Version 2 (ABI 1.18): the
+       host's template is version 3 (the texel hook, SKA§30); the table itself is unchanged. */
     OBCResult (*register_stage)(OBCClass cls, OBCStr glsl_path);
 } OBCGpuStageApi;
 

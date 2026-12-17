@@ -93,10 +93,20 @@ void noggi(const Values &p, MeshOut &m)
     }
     Pt centre = place({0, 0});
     if (crop) {
-        // 6. Intersect with the crop box (final coordinates).
-        shape = clipPolygon(shape, p.number(P_crop_left), p.number(P_crop_right), p.number(P_crop_bottom), p.number(P_crop_top));
+        // 6. Intersect the centred, sheared shape with the (unsheared) crop box in object units,
+        // then translate by the alignment (dx + dy·s, dy): the box moves with the alignment
+        // (RP§1.1 [V]). An inverted box leaves nothing.
+        const double cl = p.number(P_crop_left), cr = p.number(P_crop_right), cb = p.number(P_crop_bottom), ct = p.number(P_crop_top);
+        if (cl > cr || cb > ct)
+            return;
+        std::vector<Pt> centred;
+        for (const Pt &c : poly)
+            centred.push_back({c.x + c.y * shear, c.y});
+        shape = clipPolygon(centred, cl, cr, cb, ct);
         if (shape.empty())
             return;
+        for (Pt &c : shape)
+            c = {c.x + dx + dy * shear, c.y + dy};
         BoundingBox b;
         for (const Pt &s : shape)
             b.add(s.x, s.y, 0);

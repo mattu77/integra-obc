@@ -8,7 +8,7 @@
 #include "abi_asserts.h"
 
 static_assert(sizeof(OBCVertex) == 48, "OBCVertex is the renderer's vertex");
-static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10010u, "ABI 1.16");
+static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10012u, "ABI 1.18");
 // ABI 1.1 only appends (SKA§13): the 1.0 callback table is the prefix of the 1.1 one.
 static_assert(offsetof(OBCCallbacks, on_data) == 160, "OBCCallbacks of ABI 1.0 ended at 160 bytes");
 // ABI 1.2 only appends (SKA§14): TEXT version 1 is the prefix of version 2.
@@ -23,7 +23,9 @@ static_assert(offsetof(OBCCharFx, shadow) == 152, "OBCCharFx of ABI 1.2 … 1.3 
 static_assert(offsetof(OBCSceneApi, set_box_override) == 312, "OBCSceneApi of ABI 1.3 … 1.4 ended at 312 bytes");
 // ABI 1.6 only appends values (SKA§18): the stored shader-uniform kinds and stage template 2.
 static_assert(OBC_PARAM_UNIFORM_20 == 20 && OBC_PARAM_UNIFORM_23 == 23 && OBC_PARAM_UNIFORM_25 == 25 && OBC_PARAM_UNIFORM_26 == 26, "uniform kinds");
-static_assert(OBC_STAGE_TEMPLATE_VERSION == 2, "stage template 2");
+static_assert(OBC_STAGE_TEMPLATE_VERSION >= 2, "stage template 2");
+// ABI 1.18 only appends (SKA§30): stage template 3, the texel hook (no struct changed; GSTG version 2).
+static_assert(OBC_STAGE_TEMPLATE_VERSION == 3, "stage template 3");
 // ABI 1.7 only appends (SKA§19): SCEN version 4 is the prefix of version 5; the stored FILE / DROPDOWN kinds.
 static_assert(offsetof(OBCSceneApi, set_texture_override) == 384, "OBCSceneApi of ABI 1.5 … 1.6 ended at 384 bytes");
 static_assert(OBC_PARAM_STORED_FILE == 7 && OBC_PARAM_STORED_DROPDOWN == 31 && OBC_PF_INT32_STRICT == 128, "stored kinds 7 / 31");

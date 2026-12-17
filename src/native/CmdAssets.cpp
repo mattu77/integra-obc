@@ -145,8 +145,9 @@ void Commands::loadingInformation(const codec::AssetId &id, const char *kind)
 std::optional<codec::AssetId> Commands::assetIdOf(const QString &token)
 {
     QString t = fmt::engineString(token);
-    // MATERIAL*<uuid>, MATERIAL_DEFINITION*<uuid>, FONT*<uuid> (MA-1).
-    for (const char *prefix : {"MATERIAL_DEFINITION*", "MATERIAL*", "FONT*"})
+    // MATERIAL*<uuid>, MATERIAL_DEFINITION*<uuid>, FONT*<uuid> (MA-1), FONT_FACE*<uuid> (TV§3.2),
+    // GEOM*<uuid> (`GEOM SET GEOM*<uuid>`, ML§5a.1 vectors [V]).
+    for (const char *prefix : {"MATERIAL_DEFINITION*", "MATERIAL*", "FONT_FACE*", "FONT*", "GEOM*"})
         if (t.startsWith(QLatin1String(prefix)) && t.mid(int(qstrlen(prefix))).startsWith(u'<')) {
             t = t.mid(int(qstrlen(prefix)));
             break;
@@ -193,6 +194,9 @@ Reply Commands::assetObject(const QString &uuid, ParsedCommand &c, int first)
         return fail(why::invalidLocation());
     const QString prop = c.steps.mid(first).join(u'*');
     const QString v = c.verb;
+    // A font face by its bare uuid (TV§3.5).
+    if (prop == QLatin1String("FONT_FAMILY") || prop == QLatin1String("FONT_STYLE") || prop == QLatin1String("FONT_NAME"))
+        return fontFaceObject(id, c, first);
     return withAssets({id}, [id, prop, v](Commands &cmd) -> Reply {
         auto it = cmd.rt().assets.find(id);
         if (it == cmd.rt().assets.end())

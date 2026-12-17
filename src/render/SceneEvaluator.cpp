@@ -1,5 +1,7 @@
 #include "SceneEvaluator.h"
 
+#include "TextTexture.h"
+
 #include "CustomGeometry.h"
 
 #include "Animation.h"
@@ -8,9 +10,11 @@
 #include "LiveDve.h"
 #include "LiveInputs.h"
 #include "LiveScene.h"
+#include "WindowMask.h"
 #include "TextGeometry.h"
 
 #include "codec/AssetData.h"
+#include "codec/ImageConvert.h"
 #include "codec/SceneData.h"
 
 #include <QColor>
@@ -52,9 +56,29 @@ Affine affineRotate(double rad)
 }
 std::array<double, 6> toRows(const Affine &a) { return {a[0], a[1], a[2], a[3], a[4], a[5]}; }
 
+// The alpha a material gives its item: the classic material's ALPHA; the alpha of a V4
+// material's base colour (R4M§2: α_b · container alpha · texture alpha; measured on geometry
+// and text — TV§7.3, RK§1.3, §1.6, §7: BASE_COLOR alpha 0.5 draws 186 0 0 127).
+double materialAlpha(const MaterialInfo &m)
+{
+    if (m.kind == MaterialInfo::Classic)
+        return m.alpha;
+    if (m.kind == MaterialInfo::Phong || m.kind == MaterialInfo::Pbr)
+        return std::clamp(m.base[3], 0.0, 1.0);
+    return 1.0;
+}
+
+// What a container's own geometry is for the masks (RK§1.3): `source` — mask geometry, not
+// drawn; `layers` — the usable layers it covers (0: hidden only); `shown` — a scene editor's
+// view draws it as well (RK§5).
+struct OwnMask {
+    bool source = false;
+    quint8 layers = 0;
+    bool shown = false;
+};
+
 struct Inherited {
     Mat4d world = Mat4d::identity();
-    bool insideAsset = false; // a node of a merged / imported geometry's tree (its materials are part of the geometry)
     double alpha = 1;
     std::optional<StageBinding> shader;
     std::optional<MaterialInfo> material;
@@ -62,25 +86,37 @@ struct Inherited {
     std::optional<TextureInfo> v4Texture; // the V4 material's colour texture
     V4Maps v4Maps;                        // its further slots (R4M§2.1)
     QString path;
-    quint8 maskSource = 0; // layers of an INHERITED source above (RK§1)
+    // Masks (RK§1.4): under an INHERITED source the sub-containers are mask geometry
+    // (`maskGeometry`: not drawn) on the usable layers `maskSource` of the sources above,
+    // which add up; `maskShown`: such a source is shown in a scene editor's view (RK§5).
+    bool maskGeometry = false;
+    bool maskShown = false;
+    quint8 maskSource = 0;
     quint8 maskTarget = 0; // target layers of this container and its ancestors
     // R2h (R4H§4, §8–10) [I: a built-in applies to its container's subtree].
     quint32 lightMask = 1;
     std::optional<quint32> casterLights;
     std::optional<double> receiverAlpha;
     bool receiverShow = true;
-    double maskTonemap = 0, maskGamma = 0;
+    // Masking (RK§7): the amounts of tone mapping and gamma correction applied, (1, 1)
+    // without an active built-in; `masking`: one is in force.
+    double maskTonemap = 1, maskGamma = 1;
+    bool masking = false;
     QList<TextureLayer> textureLayers;
     // The Key function (PC§4.3) of the container or the nearest ancestor with an active one
     // [I: it applies to the container's subtree; an inactive one counts as none].
     struct KeyState {
         bool drawRgb = true, drawKey = true;
         double scale = 1; // ALPHA with AUTOMATIC_ALPHA off
+        double alpha = 1; // ALPHA whatever AUTOMATIC_ALPHA (V4 applies it, RQ§2.2)
     };
     std::optional<KeyState> key;
     // B4f (specs/plugins/b4f.md PB4F) [I: each applies to the container's subtree].
     quint32 clipMask = 0;                            // scene clipper planes (bit n−1 = plane n, §2)
-    std::optional<std::array<double, 4>> screenRect; // Window Mask of an ancestor (§7)
+    // Window Mask (PWM§5): the rectangle of the nearest active one — the container's own or an
+    // ancestor's, never an intersection — as left, right, top, bottom in pixels of the output
+    // frame (top-down, right / bottom exclusive); an empty one: nothing is drawn.
+    std::optional<std::array<int, 4>> window;
     struct GlowState {
         Color4 color;
         bool useColor = false;
@@ -109,6 +145,29 @@ Mat4d expertMirrored(const codec::SceneContainer &c, const Mat4d &world)
     s.at(int(m - 1), int(m - 1)) = -1;
     return world * s;
 }
+
+// The camera a frame is evaluated with is the scene's current camera for the plugin host during
+// that evaluation (SCEN.camera, frame_position: SoftMask tracking, PSH§2.4), unless the host set one.
+class FrameCamera
+{
+public:
+    FrameCamera(LiveScene &live, const CameraParams &camera) : m_live(live), m_set(!live.cameraOverride())
+    {
+        if (m_set)
+            m_live.setCamera(camera);
+    }
+    ~FrameCamera()
+    {
+        if (m_set)
+            m_live.setCamera(std::nullopt);
+    }
+    FrameCamera(const FrameCamera &) = delete;
+    FrameCamera &operator=(const FrameCamera &) = delete;
+
+private:
+    LiveScene &m_live;
+    bool m_set;
+};
 
 class Evaluator
 {
@@ -235,16 +294,34 @@ private:
     std::shared_ptr<const Mesh> geometry(const LiveNode &n, const QString &path, std::optional<TextureInfo> *ownTexture);
     // The container's material and texture into `state` (inherited by its subtree).
     void applyMaterial(const LiveNode &n, const SceneContainer &c, Inherited &state);
+    // One part of a classic text drawn in parts (TE§2.3, §3.3; LiveScene::textDraw).
+    struct TextPartDraw {
+        int part = 0;                         // DrawItem::textPart
+        bool fallback = false;                // DrawItem::textFallback
+        bool merged = false;                  // DrawItem::textMerged
+        bool planar = false;                  // DrawItem::depthWithColour
+        std::optional<MaterialInfo> material; // the shadow's colour in place of the container's material
+        bool plain = false;                   // no texture of the container (a shadow of glyph triangles)
+        bool afterShadow = false;             // drawn blended so that it stays after its blended shadow
+        bool noDepthWrite = false;            // a Texture shadow in front of the text: it never covers it (TE§2.3)
+        bool shadowBehind = false;            // DrawItem::textShadowBehind
+        bool transparent = false;             // out: the pass the item went into
+    };
     void emitItem(const LiveNode &n, const QString &path, const std::shared_ptr<const Mesh> &mesh, const Mat4d &world,
-                  const Inherited &here, const std::optional<TextureInfo> &ownTexture, quint8 ownSource, bool forceVisible);
-    void imageQuadSurface(const LiveGeometry &g, DrawItem &item) const;
+                  const Inherited &here, const std::optional<TextureInfo> &ownTexture, const OwnMask &ownMask,
+                  TextPartDraw *text = nullptr);
+    bool emitTextParts(const LiveNode &n, const QString &path, const Inherited &here, const OwnMask &ownMask);
+    void imageQuadSurface(DrawItem &item) const;
+    void linearImageAspect(const LiveGeometry &g, DrawItem &item);
 
     quint8 maskLayers() const; // the available layers (RK§1: 6 with shadows on)
     // B4f (PB4F): node worlds before look-at (tracking, projectors), the scene
     // clipper planes, the projectors; the billboard of a Look-At container.
     void prepareGlobalBuiltIns();
     void collectWorlds(const LiveNode &n, const Mat4d &parent);
-    std::optional<std::array<double, 4>> trackedRect(const LiveNode &n, quint32 origin, const QString &custom);
+    void applyWindowMask(const LiveNode &n, const SceneContainer::WindowMask &w, Inherited &here);
+    const LiveNode *trackedNode(const LiveNode &n, quint32 origin, const QString &custom) const;
+    std::optional<TrackedBox> screenBox(const BoundingBox &b, const LiveNode &t) const;
     Mat4d billboard(const SceneContainer::LookAt &la, const Mat4d &world);
     QHash<const LiveNode *, Mat4d> m_worlds;
     QHash<QString, const LiveNode *> m_byTree; // "1/2" → node
@@ -352,6 +429,22 @@ bool sortDrawItems(EvaluatedScene &s)
     // the background before them and the Glow splats after them stay there.
     QList<int> places = flat;
     std::sort(places.begin(), places.end());
+    {
+        // An opaque Sharp text's place among the opaque items (DrawItem::sharpPlace): after the
+        // opaque items that come before it in draw order.
+        const auto firstTransparent = std::lower_bound(places.cbegin(), places.cend(), s.opaqueCount);
+        qsizetype before = 0; // opaque items so far
+        for (const int i : std::as_const(flat)) {
+            if (i < s.opaqueCount) {
+                ++before;
+            } else if (s.items[i].sharp && s.items[i].sharpOpaque) {
+                const bool any = firstTransparent != places.cbegin();
+                s.items[i].sharpPlace = !any ? -0.5 : before == 0 ? places[0] - 0.5 : places[before - 1] + 0.5;
+            } else {
+                s.items[i].sharpPlace = -1;
+            }
+        }
+    }
     QList<int> from(s.items.size());
     std::iota(from.begin(), from.end(), 0);
     const auto split = std::lower_bound(places.begin(), places.end(), s.opaqueCount);
@@ -381,8 +474,13 @@ bool sortDrawItems(EvaluatedScene &s)
 void indexItems(EvaluatedScene &s)
 {
     s.itemOf.clear();
-    for (int i = 0; i < int(s.items.size()); ++i)
-        s.itemOf.insert(s.items[i].owner, i);
+    s.textPartsOf.clear();
+    for (int i = 0; i < int(s.items.size()); ++i) {
+        if (s.items[i].textPart > 0 && s.items[i].owner)
+            s.textPartsOf[s.items[i].owner].append(i); // a text drawn in parts (TE§2.3, §3.3)
+        else
+            s.itemOf.insert(s.items[i].owner, i);
+    }
 }
 
 std::optional<MaterialInfo> Evaluator::classicMaterial(const codec::SceneMaterial &m) const
@@ -403,6 +501,8 @@ std::optional<MaterialInfo> Evaluator::classicMaterial(const codec::SceneMateria
         i.alpha = m.alpha.value;
     if (m.lit.present())
         i.lit = m.lit.value != 0;
+    if (m.color.present())
+        i.unlit = color(m.color.value);
     return i;
 }
 
@@ -421,36 +521,89 @@ QImage Evaluator::imageForRef(quint32 index)
     return img;
 }
 
+namespace {
+
+// The stored picture of a procedural dynamic texture as an image (DT§5 item 3), kept per thread
+// by content (the same bytes are drawn every frame).
+QImage dynamicPicture(const codec::SceneTexture &t)
+{
+    codec::ImagePicture p;
+    p.width = t.dynamicWidth;
+    p.height = t.dynamicHeight;
+    p.glFormat = t.dynamicFormat;
+    p.pixels = t.dynamicPixels;
+    if (!p.isValid() || p.isFloat())
+        return {};
+    thread_local QHash<quint64, QImage> cache;
+    const quint64 key = (quint64(qHash(p.pixels)) << 32) ^ (quint64(p.width) << 20) ^ (quint64(p.height) << 4) ^ p.glFormat;
+    if (auto it = cache.constFind(key); it != cache.cend())
+        return *it;
+    QImage img = codec::pictureToImage(p);
+    const quint32 f = codec::textureFormat(img);
+    img = img.convertToFormat(QImage::Format_RGBA8888);
+    if (f)
+        img.setText(QStringLiteral("obc.gl"), QString::number(f, 16));
+    if (cache.size() > 32)
+        cache.clear();
+    cache.insert(key, img);
+    return img;
+}
+
+} // namespace
+
 std::optional<TextureInfo> Evaluator::classicTexture(const codec::SceneTexture &t)
 {
     if (!t.hasImage())
         return std::nullopt;
     TextureInfo x;
-    if (!t.imageRef.present()) {
+    if (t.dynamicKind != 0 && !t.imageRef.present() && t.liveChannel <= 0) {
+        // A dynamic texture (dynamic-texture.md DT§3, §5): a sub-scene source is not applied in
+        // an off-air render (the material alone); a procedural one draws its stored pixel bytes.
+        if (t.dynamicKind != 2)
+            return std::nullopt;
+        x.image = dynamicPicture(t);
+        if (x.image.isNull())
+            return std::nullopt;
+        x.hasAlpha = m_live.imageHasAlpha(x.image);
+        const QString gl = x.image.text(QStringLiteral("obc.gl"));
+        x.format = gl == QLatin1String("1906") ? 1 : (gl == QLatin1String("1909") || gl == QLatin1String("190a")) ? 2 : 0;
+    } else if (!t.imageRef.present()) {
         // A Live channel as the image (LI§4.1, §4.4).
         liveTexture(t.liveChannel, x);
+        x.media = true;
     } else {
         x.image = imageForRef(t.imageRef.value);
         if (x.image.isNull())
             return std::nullopt;
         x.hasAlpha = m_live.imageHasAlpha(x.image);
+        // RT§2.5.1: the stored format (codec::textureFormat, the image's text "obc.gl").
+        const QString gl = x.image.text(QStringLiteral("obc.gl"));
+        x.format = gl == QLatin1String("1906") ? 1 : (gl == QLatin1String("1909") || gl == QLatin1String("190a")) ? 2 : 0;
     }
+    // RT§2.6: 1 LINEAR, 2 VERTEX, 3 SPHERE, 4 SPHERIC, 5 CYLINDRIC, 6 CUBE; another value as LINEAR [I].
     const quint32 mapping = t.mapping.present() ? t.mapping.value : 1;
-    x.linearMapping = mapping != 2;
-    if (mapping > 2)
-        approximate(QStringLiteral("classic texture mapping %1 drawn as LINEAR (R-T2)").arg(mapping));
+    x.linearMapping = mapping != TextureInfo::MapVertex && (mapping < TextureInfo::MapSphere || mapping > TextureInfo::MapCube);
+    x.generated = mapping >= TextureInfo::MapSphere && mapping <= TextureInfo::MapCube ? int(mapping) : 0;
+    if (x.generated)
+        x.linearMapping = false;
+    if (x.generated == TextureInfo::MapCube)
+        approximate(QStringLiteral("classic CUBE mapping: the OpenGL cube-face rule with t flipped, the law is not settled (RD-D1)"));
+    else if (mapping < 1 || mapping > 6)
+        approximate(QStringLiteral("classic texture mapping %1 drawn as LINEAR").arg(mapping));
+    // RT§2.5: all seven environments; INTERPOLATE draws as REPLACE.
     x.environment = t.environment.present() ? t.environment.value : TextureInfo::Modulate;
+    if (x.environment == TextureInfo::Interpolate)
+        x.environment = TextureInfo::Replace;
     if (x.environment != TextureInfo::Modulate && x.environment != TextureInfo::Decal && x.environment != TextureInfo::Blend
-        && x.environment != TextureInfo::Add) {
-        approximate(QStringLiteral("texture environment 0x%1 drawn as MODULATE (R-T2)").arg(x.environment, 0, 16));
+        && x.environment != TextureInfo::Add && x.environment != TextureInfo::AddSigned && x.environment != TextureInfo::Replace) {
+        approximate(QStringLiteral("texture environment 0x%1 drawn as MODULATE").arg(x.environment, 0, 16));
         x.environment = TextureInfo::Modulate;
     }
     x.clampU = x.clampV = t.wrap.present() && t.wrap.value == 0x2900;
     const quint32 quality = t.quality.present() ? t.quality.value : 3;
     x.filter = quality == 1 ? TextureInfo::Nearest : (quality == 2 ? TextureInfo::Linear : TextureInfo::Mipmap);
     x.mipmaps = x.filter == TextureInfo::Mipmap;
-    // BLEND mixes towards black in the frames (x3_blend_red, which stores
-    // 078E = 1 1 1 1): 078E is not the blend colour (QUESTIONS.md R-I6) [I].
+    // BLEND is Cf·(1 − Ct) whatever TEXTURE*CONSTANT_COLOR holds (RT§2.5 [V]).
     x.constant = Color4{0, 0, 0, 0};
     if (x.linearMapping) {
         // RT§2.2: p' = Rz(rot_z)·(p − 10·position); st = p'/(100·scaling) + 0.5.
@@ -462,6 +615,10 @@ std::optional<TextureInfo> Evaluator::classicTexture(const codec::SceneTexture &
                                        affineMul(affineRotate(radians(rz)), affineTranslate(-10 * px, -10 * py))));
         x.affine = toRows(a);
     }
+    if (x.generated && ((t.scale.present() && (t.scale.value[0] != 1 || t.scale.value[1] != 1))
+                        || (t.position.present() && (t.position.value[0] != 0 || t.position.value[1] != 0))
+                        || (t.rotation.present() && t.rotation.value[2] != 0)))
+        approximate(QStringLiteral("classic texture position / scaling / rotation with a generated mapping ignored (not measured, RT§2.6)"));
     if (t.rotation.present() && (t.rotation.value[0] != 0 || t.rotation.value[1] != 0))
         approximate(QStringLiteral("classic texture rotation about x/y ignored"));
     if (t.center.present() && (t.center.value[0] != 0 || t.center.value[1] != 0))
@@ -608,7 +765,7 @@ V4LightInfo Evaluator::v4Light(const codec::SceneContainer &c, const Mat4d &worl
     return l;
 }
 
-void Evaluator::imageQuadSurface(const LiveGeometry &g, DrawItem &item) const
+void Evaluator::imageQuadSurface(DrawItem &item) const
 {
     if (m_out.engine == RenderEngine::V4) {
         // RP§13: V4 scenes draw the quad but not the classic texture; without
@@ -622,18 +779,130 @@ void Evaluator::imageQuadSurface(const LiveGeometry &g, DrawItem &item) const
         }
         return;
     }
-    // Interim rule until R-T4 is settled (RP§13, RT§2.2): LINEAR shows the
-    // image once on the quad, u = x/100 + 0.5, v = y/(100·h/w) + 0.5, i.e.
-    // the object y is scaled by w/h before the texture's own transform.
-    if (item.texture && item.texture->linearMapping && !g.imageSize.isEmpty() && g.imageSize.width() != g.imageSize.height()) {
-        const double k = double(g.imageSize.width()) / g.imageSize.height();
-        std::array<double, 6> &a = item.texture->affine;
-        a[1] *= k;
-        a[4] *= k;
-    }
 }
 
-std::shared_ptr<const Mesh> Evaluator::geometry(const LiveNode &n, const QString &path, std::optional<TextureInfo> * /*ownTexture: none of the current geometry sources sets one*/)
+// RT§2.2, R-T4 [V 2026-12-16, classic scenes]: the LINEAR tile of a w × h image is 100 × 100·h/w
+// object units (64 × 48 → 100 × 75, 32 × 16 → 100 × 50, PB4G§2.1.1) and TEXTURE*POSITION moves
+// it by 10 units per unit on both axes: v = p'.y / (100·scaling_y·h/w) + 0.5. The texture's own
+// transform is built with a 100-unit period (classicTexture, applyTextureOverride); the image's
+// height enters here, where the picture the item really draws is known. On the image quad
+// (RP§13) this is the image exactly once.
+// Not measured, left as they were: a media channel as the image on a geometry (its tile stays
+// 100 × 100; on the image quad the picture once, LI§4.4 [I]).
+namespace {
+
+// The mesh as a triangle list whose texture coordinates are the SPHERIC (or CYLINDRIC, t over
+// the box height h) mapping of each vertex, the seam taken per triangle (RT§2.6).
+std::shared_ptr<const Mesh> sphericMesh(const Mesh &in, bool cylindric, double h)
+{
+    auto out = std::make_shared<Mesh>();
+    out->vertexColors = in.vertexColors;
+    out->vertexAlpha = in.vertexAlpha;
+    out->vertexTint = in.vertexTint;
+    out->vertexFlat = in.vertexFlat;
+    out->vertexMaterial = in.vertexMaterial;
+    out->layoutKnown = in.layoutKnown;
+    out->note = in.note;
+    const bool tangents = in.tangents.size() == in.vertices.size();
+    auto st = [&](const MeshVertex &v) {
+        const double s = std::atan2(double(v.px), double(v.pz)) / (2 * M_PI) + 0.5;
+        const double len = std::sqrt(double(v.px) * v.px + double(v.py) * v.py + double(v.pz) * v.pz);
+        const double t = cylindric ? (h > 0 ? v.py / h + 0.5 : 0.5) : (len > 0 ? std::asin(std::clamp(v.py / len, -1.0, 1.0)) / M_PI + 0.5 : 0.5);
+        return std::array<double, 2>{s, t};
+    };
+    auto triangle = [&](int a, int b, int c) {
+        const int idx[3] = {a, b, c};
+        std::array<double, 2> uv[3];
+        double lo = 2, hi = -1;
+        for (int k = 0; k < 3; ++k) {
+            uv[k] = st(in.vertices[idx[k]]);
+            lo = std::min(lo, uv[k][0]);
+            hi = std::max(hi, uv[k][0]);
+        }
+        const bool wrap = hi - lo >= 0.5;
+        for (int k = 0; k < 3; ++k) {
+            MeshVertex v = in.vertices[idx[k]];
+            v.u = float(wrap && uv[k][0] < 0.5 ? uv[k][0] + 1 : uv[k][0]);
+            v.v = float(uv[k][1]);
+            out->vertices.append(v);
+            if (tangents)
+                out->tangents.append(in.tangents[idx[k]]);
+        }
+    };
+    const int n = int(in.vertices.size());
+    for (const MeshPrimitive &p : in.primitives) {
+        if (p.first < 0 || p.first + p.count > n)
+            return {};
+        if (p.type == MeshPrimitive::Triangles) {
+            for (int i = 0; i + 2 < p.count; i += 3)
+                triangle(p.first + i, p.first + i + 1, p.first + i + 2);
+        } else if (p.type == MeshPrimitive::TriangleStrip) {
+            for (int i = 0; i + 2 < p.count; ++i)
+                i % 2 ? triangle(p.first + i + 1, p.first + i, p.first + i + 2) : triangle(p.first + i, p.first + i + 1, p.first + i + 2);
+        } else {
+            for (int i = 1; i + 1 < p.count; ++i)
+                triangle(p.first, p.first + i, p.first + i + 1);
+        }
+    }
+    out->primitives.append(MeshPrimitive{MeshPrimitive::Triangles, 0, int(out->vertices.size())});
+    return out;
+}
+
+} // namespace
+
+void Evaluator::linearImageAspect(const LiveGeometry &g, DrawItem &item)
+{
+    if (item.texture && item.texture->generated && !item.texture->v4 && !item.texture->stream) {
+        // RT§2.6: SPHERE scales t by the image's w/h (about 0); CYLINDRIC's t is p.y over the
+        // height of the geometry's box. The others take (s, t) as generated.
+        TextureInfo &t = *item.texture;
+        t.affine = {1, 0, 0, 0, 1, 0};
+        if (t.generated == TextureInfo::MapSphere) {
+            const QSize size = g.source == LiveGeometry::ImageQuad && !g.imageSize.isEmpty() ? g.imageSize : (t.media ? QSize() : t.image.size());
+            if (!size.isEmpty())
+                t.affine[4] = double(size.width()) / size.height();
+        } else if (t.generated == TextureInfo::MapSpheric || t.generated == TextureInfo::MapCylindric) {
+            double lo = 0, hi = 0;
+            bool any = false;
+            if (item.mesh)
+                for (const MeshVertex &v : item.mesh->vertices) {
+                    lo = any ? std::min(lo, double(v.py)) : v.py;
+                    hi = any ? std::max(hi, double(v.py)) : v.py;
+                    any = true;
+                }
+            const double h = hi - lo;
+            if (t.generated == TextureInfo::MapCylindric) {
+                t.affine[4] = h > 0 ? 1.0 / h : 0;
+                t.affine[5] = 0.5;
+            }
+            // Object-type mappings with a seam: generated here per triangle, so that a triangle
+            // whose s values span half a turn or more takes the short way across the seam (the
+            // flat Rectangle on z = 0: s = −x/600 mod 1, RT§2.6 [V]; the Sphere's front has no
+            // seam). A skinned mesh keeps the shader's per-vertex values [I].
+            if (item.mesh && item.mesh->skinBones.isEmpty())
+                if (auto m = sphericMesh(*item.mesh, t.generated == TextureInfo::MapCylindric, h)) {
+                    item.mesh = m;
+                    t.generated = 0;
+                    t.affine = {1, 0, 0, 0, 1, 0};
+                }
+        }
+        return;
+    }
+    if (m_out.engine != RenderEngine::V3 || !item.texture || !item.texture->linearMapping || item.texture->v4 || item.texture->stream)
+        return;
+    TextureInfo &t = *item.texture;
+    const QSize size = g.source == LiveGeometry::ImageQuad && !g.imageSize.isEmpty() ? g.imageSize : (t.media ? QSize() : t.image.size());
+    if (size.isEmpty() || size.width() == size.height())
+        return;
+    const double k = double(size.width()) / size.height();
+    if (t.affine[3] != 0)
+        approximate(QStringLiteral("classic texture rotation with a non-square image: the tile is rotated as a whole (R-T4)"));
+    t.affine[3] *= k;
+    t.affine[4] *= k;
+    t.affine[5] = 0.5 + (t.affine[5] - 0.5) * k;
+}
+
+std::shared_ptr<const Mesh> Evaluator::geometry(const LiveNode &n, const QString &path, std::optional<TextureInfo> *ownTexture)
 {
     const LiveGeometry &g = n.geometry;
     switch (g.source) {
@@ -680,12 +949,31 @@ std::shared_ptr<const Mesh> Evaluator::geometry(const LiveNode &n, const QString
         const auto t = m_live.textGeometry(n);
         if (!t)
             return {};
-        if (t->approximate)
+        // A V4 text is shaped and drawn by TV§5 and §7; it is approximate only with a stand-in
+        // font or a character its face lacks (TV§4.4), without the shaper (TV§5.1), and with
+        // variable-font coordinates, which OBC does not draw (TV§8).
+        if (t->approximate || (g.source == LiveGeometry::V4Text && !t->mesh.note.isEmpty()))
             approximate(t->mesh.note);
-        if (g.source == LiveGeometry::V4Text)
-            approximate(QStringLiteral("V4 text laid out by the classic rules (R-X4)"));
+        if (g.source == LiveGeometry::V4Text && g.v4UndrawnEffects)
+            approximate(QStringLiteral("V4 text with variable-font coordinates: drawn without them (TV§8)"));
         if (g.source == LiveGeometry::V4Text && !g.charFx.isEmpty())
             approximate(QStringLiteral("TFx per-character effects in V4 text: the V3 model (PB4A-Q4)"));
+        // TV§7.1 "Draw as Texture": the picture of the text on one rectangle, for every pass.
+        if (const LiveScene::OffscreenText *off = ownTexture ? m_live.offscreenText(n) : nullptr) {
+            TextureInfo tex;
+            tex.image = off->image;
+            tex.hasAlpha = true;
+            tex.v4 = true;
+            tex.linearMapping = false;
+            tex.clampU = tex.clampV = true;
+            tex.filter = TextureInfo::Mipmap;
+            tex.mipmaps = true;
+            *ownTexture = tex;
+            approximate(QStringLiteral("V4 text drawn as a texture: the level of detail and the blur follow OBC's own rule (TV§7.1)"));
+            return off->mesh;
+        }
+        if (g.source == LiveGeometry::V4Text && g.v4Method == 0 && g.v4TexGen == 1)
+            approximate(QStringLiteral("V4 text with Cubic texture coordinates: mapped by OBC's own rule (TV§7.2)"));
         return m_live.textMesh(n);
     }
     case LiveGeometry::Other:
@@ -708,13 +996,12 @@ quint64 nodeState(const LiveNode &n)
 
 void Evaluator::applyMaterial(const LiveNode &n, const SceneContainer &c, Inherited &here)
 {
-    // Each pipeline draws only its own materials (user decision 2026-11-20): a V3 scene ignores
-    // V4 material definitions, a V4 scene ignores classic materials and classic textures, as if
-    // the container had none (the parent's material is inherited instead).
-    // The materials inside a merged / imported geometry belong to the geometry and are drawn by
-    // both pipelines (R2i).
+    // Each pipeline draws only its own materials (ML§5a, user decision 2026-12-17): a V3 scene
+    // ignores V4 material definitions, a V4 scene ignores classic materials and classic textures,
+    // as if the container had none (the parent's material is inherited instead) — inside merged
+    // and referenced geometry too (ML§5a.1 [V]).
     const bool v4 = m_out.engine == RenderEngine::V4;
-    const bool classicOk = !v4 || here.insideAsset, v4Ok = v4 || here.insideAsset;
+    const bool classicOk = !v4, v4Ok = v4;
     if (c.material && classicOk) {
         here.material = classicMaterial(*c.material);
         here.v4Texture.reset();
@@ -774,12 +1061,14 @@ void Evaluator::applyTextureOverride(const LiveNode &n, Inherited &here)
         }
         here.texture->image = o.image;
         here.texture->hasAlpha = m_live.imageHasAlpha(o.image);
+        here.texture->media = true; // a plugin's own picture (MoViz, Noise, LightBlur): the tile not measured
     } else if (o.imageOf && here.texture && own) {
         if (const LiveNode *src = m_live.nodeOf(o.imageOf)) {
             const QImage img = m_live.textureImage(*src);
             if (!img.isNull()) {
                 here.texture->image = img;
                 here.texture->hasAlpha = m_live.imageHasAlpha(img);
+                here.texture->media = false;
             }
         }
     }
@@ -916,8 +1205,146 @@ void Evaluator::place(const DrawItem &item, bool transparentPass)
     m_out.drawGroups[m_group].items.append(transparentPass ? ~i : i);
 }
 
+// A classic text drawn from its glyph texture and / or with a drop shadow (TE§2, §3): one item
+// per part, the shadow's first. False: the text is one item like any geometry.
+bool Evaluator::emitTextParts(const LiveNode &n, const QString &path, const Inherited &here, const OwnMask &ownMask)
+{
+    // Classic text effects belong to the classic pipeline (TE scope): in a V4 scene a classic
+    // text stays the one item of glyph triangles it was.
+    if (n.geometry.source != LiveGeometry::ClassicText || m_out.engine != RenderEngine::V3)
+        return false;
+    const ClassicTextStyle &style = n.geometry.style;
+    // The texture stage belongs to a texture of the container: texture text would lose it, so
+    // such a text keeps its glyph triangles (TE-Q9: a container texture on texture text is open).
+    const bool v4Material = here.material && (here.material->kind == MaterialInfo::Phong || here.material->kind == MaterialInfo::Pbr);
+    const bool taken = v4Material ? here.v4Texture.has_value() : here.texture.has_value();
+    const auto draw = m_live.textDraw(n, taken);
+    if (!draw)
+        return false;
+    if (const QString note = m_live.textNote(n); !note.isEmpty())
+        approximate(note);
+    if (taken && style.type == ClassicTextStyle::Texture)
+        approximate(QStringLiteral("texture text on a container with a texture drawn as geometry (TE-Q9)"));
+    if (style.type == ClassicTextStyle::Path || style.type == ClassicTextStyle::Razor)
+        approximate(QStringLiteral("Path / Razor text drawn as geometry (TE§3.2)"));
+    // The shadow and the text as one item (TextDraw::merged) when the item's own state is the
+    // text's alone and leaves the shadow's vertices as they are: no shader stage, Glow or
+    // projection on the container, and no alpha or colour hook of the text's material that
+    // would reach the shadow.
+    bool merge = !draw->merged.isEmpty() && !here.shader && !here.glow && !here.projTarget && !ownMask.source;
+    if (merge) {
+        const TextPart &both = draw->merged.first();
+        if (!both.colored && !(style.lit && !here.material)) {
+            std::array<float, 4> hook{1, 1, 1, 1};
+            if (here.material ? here.material->kind == MaterialInfo::Classic && here.material->alpha != 1.0 : m_live.adjustColor(n, hook))
+                merge = false;
+        }
+    }
+    const QList<TextPart> &parts = merge ? draw->merged : draw->parts;
+    bool blendedShadow = false, frontTextureShadow = false;
+    for (int i = 0; i < int(parts.size()); ++i) {
+        const TextPart &part = parts[i];
+        if (!part.mesh || part.mesh->vertexCount() == 0)
+            continue;
+        TextPartDraw tp;
+        tp.part = i + 1;
+        tp.fallback = taken;
+        tp.merged = merge;
+        tp.planar = part.planar;
+        std::optional<TextureInfo> atlas;
+        if (part.atlas) {
+            // The page as it is now.
+            TextureInfo t;
+            t.stream = part.atlas->page(part.page);
+            if (!t.stream)
+                continue;
+            t.hasAlpha = true; // the quads overlap and carry a margin: always blended (TE§3.3)
+            t.linearMapping = false;
+            t.environment = TextureInfo::Modulate;
+            t.clampU = t.clampV = true;
+            t.filter = TextureInfo::Mipmap;
+            t.mipmaps = true;
+            t.anisotropy = part.anisotropy;
+            t.lodBias = part.lodBias;
+            atlas = t;
+        }
+        const auto c4 = [](const std::array<double, 4> &c) { return Color4{c[0], c[1], c[2], 1}; };
+        if (part.shadow) {
+            // TE§2.3 [V 2026-12-14]: the shadow's own colour and alpha, flat (0.8 grey while its
+            // colour is not enabled). Lit: the classic light model with ambient = diffuse = the
+            // colour, specular 0.2, shininess 25.6 (the text's own material's); lit without an
+            // enabled colour: the text's own material (139 at the default light).
+            MaterialInfo m;
+            m.kind = MaterialInfo::Classic;
+            const Color4 c = draw->shadowColor;
+            m.diffuse = Color4{c[0], c[1], c[2], 1};
+            m.ambient = m.diffuse;
+            m.specular = draw->shadowLit ? c4(style.ownSpecular) : Color4{0, 0, 0, 1};
+            m.emission = Color4{0, 0, 0, 1};
+            m.shininess = style.ownShininess;
+            if (draw->shadowLit && !draw->shadowOwnColor) {
+                m.ambient = c4(style.ownAmbient);
+                m.diffuse = c4(style.ownDiffuse);
+                m.emission = c4(style.ownEmission);
+            }
+            m.alpha = std::clamp(c[3], 0.0, 1.0);
+            m.lit = draw->shadowLit;
+            tp.material = m;
+            tp.plain = !part.atlas;
+            // TE§2.3: a Texture shadow never covers the text, whatever its z offset: in front of
+            // the text's plane it writes no depth, and the text is drawn after it.
+            tp.noDepthWrite = part.atlas && style.shadowZ > 0;
+            tp.shadowBehind = style.shadowZ < 0;
+        } else {
+            // TE§4.2: the text's colour and lighting.
+            if (part.colored) {
+                // A colour of its own (the text's enabled colour, a character's) replaces the
+                // container's material; it is in the vertex colours, so the material is white.
+                // Unlit: flat. Lit [V 2026-12-14]: the classic light model with ambient = diffuse
+                // = the colour (Mesh::vertexMaterial), the text's own specular and shininess.
+                MaterialInfo m;
+                m.kind = MaterialInfo::Classic;
+                m.diffuse = Color4{1, 1, 1, 1};
+                m.ambient = m.diffuse;
+                m.specular = style.lit ? c4(style.ownSpecular) : Color4{0, 0, 0, 1};
+                m.emission = Color4{0, 0, 0, 1};
+                m.shininess = style.ownShininess;
+                m.alpha = 1;
+                m.lit = style.lit;
+                tp.material = m;
+            } else if (style.lit && !here.material) {
+                // Lit without a colour and without a container material: the text's own material
+                // 0761 under the scene lights (0.8 grey: 139 at the default light, TE§4.2).
+                MaterialInfo m;
+                m.kind = MaterialInfo::Classic;
+                m.ambient = c4(style.ownAmbient);
+                m.diffuse = c4(style.ownDiffuse);
+                m.specular = c4(style.ownSpecular);
+                m.emission = c4(style.ownEmission);
+                m.shininess = style.ownShininess;
+                m.alpha = 1;
+                m.lit = true;
+                tp.material = m;
+            }
+            // TE§2.3: the shadow first, the text over it. A blended shadow is drawn after an opaque
+            // text; behind the text's depth that changes nothing, at the same depth (z offset 0) it
+            // would win, so there the text is drawn blended too, after its shadow. In front of the
+            // text's depth a Texture shadow (which writes no depth) is treated alike; a Geometry
+            // shadow there covers the text [V 2026-12-14].
+            tp.afterShadow = (blendedShadow && style.shadowZ == 0) || frontTextureShadow;
+        }
+        emitItem(n, path, part.mesh, here.world, here, atlas, ownMask, &tp);
+        if (part.shadow || part.withShadow)
+            blendedShadow = blendedShadow || tp.transparent;
+        if (part.shadow && tp.noDepthWrite)
+            frontTextureShadow = true;
+    }
+    return true;
+}
+
 void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shared_ptr<const Mesh> &mesh, const Mat4d &world,
-                         const Inherited &here, const std::optional<TextureInfo> &ownTexture, quint8 ownSource, bool forceVisible)
+                         const Inherited &here, const std::optional<TextureInfo> &ownTexture, const OwnMask &ownMask,
+                         TextPartDraw *text)
 {
     DrawItem item;
     item.path = path;
@@ -928,16 +1355,29 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
         item.skin.reset(); // not the node's own geometry
     item.bounds = item.skin ? skinnedBounds(*mesh, item.skin->matrices) : mesh->bounds();
     item.material = here.material.value_or(MaterialInfo{});
+    if (text) {
+        item.textPart = text->part;
+        item.textShadowBehind = text->shadowBehind;
+        item.textFallback = text->fallback;
+        item.textMerged = text->merged;
+        item.depthWithColour = text->planar;
+        if (text->material)
+            item.material = *text->material;
+    }
     item.vertexColorReplaces = mesh->vertexColors;
     if (ownTexture)
         item.texture = ownTexture;
+    else if (text && text->plain)
+        item.texture.reset();
     else if (item.material.kind == MaterialInfo::Phong || item.material.kind == MaterialInfo::Pbr) {
         item.texture = here.v4Texture;
         item.v4Maps = here.v4Maps;
     } else
         item.texture = here.texture;
     if (n.geometry.source == LiveGeometry::ImageQuad && (item.material.kind == MaterialInfo::White || item.material.kind == MaterialInfo::Classic))
-        imageQuadSurface(n.geometry, item);
+        imageQuadSurface(item);
+    if (!ownTexture && item.texture && item.material.kind != MaterialInfo::Phong && item.material.kind != MaterialInfo::Pbr)
+        linearImageAspect(n.geometry, item);
     if (item.texture) {
         // Texture hooks of function plugins (Temo, SK-Q17): applied after the stored transform.
         std::array<double, 6> affine = item.texture->affine;
@@ -957,20 +1397,30 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             colorAlpha = std::clamp(double(c[3]), 0.0, 1.0);
         }
     }
-    item.alpha = here.alpha * colorAlpha * (item.material.kind == MaterialInfo::Classic ? item.material.alpha : 1.0);
-    if (m_out.renderSequence != RenderSequence::Fullscreen) {
-        if (here.key) {
-            item.drawColour = here.key->drawRgb;
-            item.drawKey = here.key->drawKey;
-            item.keyScale = here.key->scale;
-        } else if (m_out.renderSequence == RenderSequence::Overlay) {
-            item.drawKey = false; // no Key function: the fill only
-        }
+    // REPLACE / INTERPOLATE take the texel's alpha alone: the material's alpha is not applied
+    // (RT§2.5 [V]; the container's own alpha still is [I]).
+    const bool replaced = item.texture && !item.texture->v4 && item.texture->environment == TextureInfo::Replace
+                          && item.material.kind == MaterialInfo::Classic;
+    item.alpha = here.alpha * colorAlpha * (replaced ? 1.0 : materialAlpha(item.material));
+    // The key (RQ§2): a Key built-in (RENDER_MODE ADD) adds a·k in every render sequence (V3: k
+    // only with AUTOMATIC_ALPHA off — KEY*ALPHA changed nothing in V3 frames; V4: KEY*ALPHA); an
+    // item without one writes key only in AUTO_KEY — additively in V3, by its alpha over the key
+    // in V4 (the default key render mode).
+    if (here.key) {
+        item.drawColour = here.key->drawRgb;
+        item.drawKey = here.key->drawKey;
+        item.keyScale = m_out.engine == RenderEngine::V4 ? here.key->alpha : here.key->scale;
+        item.keyAdditive = true;
+    } else if (m_out.renderSequence != RenderSequence::AutoKey) {
+        item.drawKey = false; // no Key function: the fill only
+    } else {
+        item.keyAdditive = m_out.engine == RenderEngine::V3;
     }
     item.wireframe = m_opt.forceWireframe || here.expert.wireframe;
     item.backside = here.expert.backside;
     item.twoSidedLighting = here.expert.twoSided;
-    item.depthWrite = here.expert.depthWrite;
+    item.vertexColourDisplay = n.geometry.source == LiveGeometry::V4Text;
+    item.depthWrite = here.expert.depthWrite && !(text && text->noDepthWrite);
     item.depthTest = here.expert.depthTest;
     item.gbufferWrite = here.expert.gbufferWrite;
     item.shader = here.shader;
@@ -987,7 +1437,31 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
     const bool catcher = item.material.kind == MaterialInfo::Invisible && m_out.engine == RenderEngine::V4;
     item.transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha)
                     || (mesh->vertexAlpha && (!v4Material || mesh->vertexTint)) || item.material.alphaFresnelPower > 0 || catcher;
-    item.maskTarget = ownSource ? 0 : here.maskTarget;
+    if (text) {
+        if (text->afterShadow && !item.transparent) {
+            item.transparent = true;
+            item.orderedAfterShadow = true;
+        }
+        text->transparent = item.transparent;
+    } else if (ownTexture && m_live.offscreenText(n) && m_live.offscreenText(n)->mesh == mesh) {
+        item.textPicture = true; // TV§7.1 "Draw as Texture": the rectangle with the picture, no quads
+    } else if (n.geometry.source == LiveGeometry::V4Text && n.geometry.v4Method == 1 && !item.wireframe) {
+        // The Sharp method (TV§7.1): the text's quads for the colour pass. Its edges are blended,
+        // so it goes with the blended items, writing its depth with its colour.
+        bool full = false;
+        const bool stage = item.shader && item.shader->stageClass && item.shader->stageClass->stageId > 0;
+        if (auto sharp = stage ? nullptr : m_live.sharpText(n, &full)) {
+            item.sharp = sharp;
+            item.sharpOpaque = !item.transparent;
+            item.transparent = true;
+            item.depthWithColour = true;
+        } else if (stage) {
+            approximate(QStringLiteral("Sharp text under a shader plugin drawn as Geometry (TV§7.1)"));
+        } else if (full) {
+            approximate(QStringLiteral("Sharp text drawn as Geometry: the glyph curve store is full (TV§7.1)"));
+        }
+    }
+    item.maskTarget = ownMask.source ? 0 : here.maskTarget;
     item.lightMask = here.lightMask;
     item.casterLights = here.casterLights.value_or(~0u);
     // Only what lies under a Shadow Caster casts, only what lies under a Shadow
@@ -1000,14 +1474,15 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
         item.textureLayers = here.textureLayers;
     if (!item.textureLayers.isEmpty() && item.shader && item.shader->stageClass)
         approximate(QStringLiteral("Texture Slot not drawn on items with a shader-plugin stage (R2h)"));
-    m_out.masking = m_out.masking || item.maskTonemap > 0 || item.maskGamma > 0;
+    m_out.masking = m_out.masking || (here.masking && m_out.engine == RenderEngine::V4 && !ownMask.source);
     m_out.maskTargets = m_out.maskTargets || item.maskTarget != 0;
     // B4f (PB4F§2, §7, §9, §1).
     for (int i = 0; i < 6; ++i)
         if ((here.clipMask >> i) & 1 && m_planes[size_t(i)])
             item.clipPlanes.append(*m_planes[size_t(i)]);
-    item.screenRect = here.screenRect;
-    if (here.projTarget && m_out.engine == RenderEngine::V3 && !ownSource) {
+    // PWM§5: a Mask Source under a Window Mask masks inside the window only in V3.
+    item.windowRect = here.window;
+    if (here.projTarget && m_out.engine == RenderEngine::V3 && !ownMask.source) {
         for (const ProjectorInfo &p : std::as_const(m_projectors)) {
             if (!(p.layers & here.projTarget->first) || p.texture.image.isNull())
                 continue;
@@ -1021,7 +1496,7 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             break;
         }
     }
-    if (here.glow && m_out.engine == RenderEngine::V3 && !ownSource) {
+    if (here.glow && m_out.engine == RenderEngine::V3 && !ownMask.source) {
         const Inherited::GlowState &g = *here.glow;
         const bool classicMat = item.material.kind == MaterialInfo::Classic;
         const Color4 base = g.useColor || !classicMat ? g.color : item.material.diffuse;
@@ -1050,12 +1525,15 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
         for (const Splat &sp : splats) {
             DrawItem h = item;
             h.glowSplat = true;
+            h.sharp.reset();
+            h.sharpOpaque = false;
             h.transparent = true;
             h.material = MaterialInfo{};
             h.texture.reset();
             h.projection.reset();
             h.shader.reset();
             h.owner = nullptr;
+            h.textPart = 0;
             const double f = g.strength * sp.w / sum;
             h.glowColor = Color4{base[0] * f, base[1] * f, base[2] * f, 1};
             h.glowOffset = {sp.dx, sp.dy};
@@ -1063,14 +1541,23 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
         }
         approximate(QStringLiteral("Glow: inferred halo (Gaussian splats, PB4F-Q3)"));
     }
-    if (ownSource) {
+    if (ownMask.source) {
         // The mask item (coverage only, any order: drawn before the
         // colour pass). The editor also shows the source as it is.
-        if (m_opt.editor && (forceVisible || m_opt.selectedNodes.contains(&n))) {
+        if (ownMask.shown) {
             place(item, item.transparent);
             m_out.noFastUpdate = true;
         }
-        item.maskSource = ownSource;
+        // A source without a usable layer (only bits that are no layer, or the
+        // layers stencil shadows hold in V3) is hidden and masks nothing (RK§1.3).
+        if (!ownMask.layers)
+            return;
+        item.maskSource = ownMask.layers;
+        if (m_out.engine == RenderEngine::V4)
+            item.windowRect.reset();
+        item.sharp.reset(); // the mask is the glyph triangles' coverage
+        item.sharpOpaque = false;
+        item.depthWithColour = false;
         item.transparent = false;
         place(item, false);
     } else {
@@ -1118,7 +1605,6 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
     Mat4d local = n.localMatrix();
     m_live.adjustMatrix(n, local);
     Inherited here;
-    here.insideAsset = parent.insideAsset;
     here.path = path;
     here.world = expertMirrored(c, parent.world * local);
     if (c.lookAt && c.lookAt->active && c.lookAt->autoRotation == 1)
@@ -1131,12 +1617,14 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
     m_live.adjustAlpha(n, alpha);
     here.alpha = parent.alpha * std::clamp(alpha, 0.0, 1.0);
 
-    // A classic shader applies to the container's drawing and its children's (PL§3.4) [I].
+    // A classic shader applies to the container's drawing and all its descendants'; a descendant's
+    // own active shader replaces the inherited one, an inactive one inherits (PSH§2.3 [V for SoftMask]).
     here.shader = parent.shader;
     if (n.shader) {
         if (auto stage = m_live.shaderStage(n)) {
             here.shader = stage;
-            approximate(QStringLiteral("classic shader %1: inferred maths (PSH, PL-Q10)").arg(n.shader->name()));
+            if (m_live.shaderGuessed(n)) // not the measured ones: SoftMask, FilterColorBalance, FilterBlur
+                approximate(QStringLiteral("classic shader %1: inferred maths (PSH, PL-Q10)").arg(n.shader->name()));
         }
     }
 
@@ -1159,11 +1647,12 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         m.emission = c4(o.emission);
         m.shininess = o.shininess;
         m.alpha = o.alpha;
+        m.unlit.reset(); // the plugin's colours, not the stored 0603
         here.material = m;
     }
 
     // Key function (PC§4.3): ACTIVE, DRAW_RGB, DRAW_KEY, and ALPHA while AUTOMATIC_ALPHA is off
-    // (with it on the key follows the object's alpha). A FULLSCREEN scene ignores it.
+    // (with it on the key follows the object's alpha; a V4 scene applies ALPHA in any case, RQ§2.2).
     here.key = parent.key;
     if (c.hasKey && (!c.keyActive.present() || c.keyActive.value != 0)) {
         Inherited::KeyState k;
@@ -1171,8 +1660,9 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
             auto flag = [](const codec::Field<quint8> &v, bool def) { return v.present() ? v.value != 0 : def; };
             k.drawRgb = flag(f->drawRgb, true);
             k.drawKey = flag(f->drawKey, true);
+            k.alpha = std::clamp(f->alpha.present() ? double(f->alpha.value) : 1.0, 0.0, 1.0);
             if (!flag(f->automaticAlpha, true))
-                k.scale = std::clamp(f->alpha.present() ? double(f->alpha.value) : 1.0, 0.0, 1.0);
+                k.scale = k.alpha;
             if ((f->renderMode.present() && f->renderMode.value != 0) || flag(f->alphaAsKeyOnly, false) || flag(f->secondKey, false)
                 || flag(f->combineWithBgKey, false) || flag(f->drawDepthOnly, false) || flag(f->separateDepthPass, false))
                 approximate(QStringLiteral("Key: RENDER_MODE, AAKO, SECOND_KEY, COMBINE_WITH_BG_KEY, DRAW_DEPTH_ONLY and "
@@ -1198,22 +1688,40 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         m_out.v4Lights.append(v4Light(c, here.world));
     }
 
-    // Masks (RK§1): an active source masks with its own geometry and, when
-    // INHERITED, with its sub-containers'; a target's layers apply to its
-    // subtree [I: the stored target "inherited" = 1, RK§1 / R2-21 (b)].
+    // Masks (RK§1.3–1.5, measured). An active source masks with its own geometry
+    // and, when INHERITED, with its sub-containers'; nested sources add their
+    // layers. Whether the container is a source is decided by the stored 32-bit
+    // word: 0 — the built-in does nothing (an ordinary object); otherwise it is
+    // not drawn, and masks on the usable layers of the word (none: hidden only).
+    // INHERITED 0 — V3: only the own geometry masks; V4: the source is no source
+    // at all, the container and its children are ordinary objects, also below an
+    // inherited source. A target's layers apply to its subtree and add up.
+    here.maskGeometry = parent.maskGeometry;
+    here.maskShown = parent.maskShown;
     here.maskSource = parent.maskSource;
     here.maskTarget = parent.maskTarget;
-    quint8 ownSource = parent.maskSource;
-    bool forceVisible = false;
+    const bool selected = m_opt.editor && m_opt.selectedNodes.contains(&n);
+    OwnMask ownMask{parent.maskGeometry, parent.maskSource, m_opt.editor && parent.maskGeometry && (parent.maskShown || selected)};
     auto activeFlag = [](const codec::Field<quint8> &f) { return !f.present() || f.value != 0; };
     if (c.maskSource && activeFlag(c.maskSourceActive)) {
-        const quint8 l = quint8(c.maskSource->layers.present() ? c.maskSource->layers.value : 1) & m_maskLayers;
-        ownSource = l;
+        const quint32 word = c.maskSource->layers.present() ? c.maskSource->layers.value : 1;
         const bool inherited = !c.maskSource->inherited.present() || c.maskSource->inherited.value != 0;
-        here.maskSource = inherited ? l : 0;
-        forceVisible = c.maskSource->forceVisible.present() && c.maskSource->forceVisible.value != 0;
+        if (m_out.engine == RenderEngine::V4 && !inherited) {
+            ownMask = {};
+            here.maskGeometry = here.maskShown = false;
+            here.maskSource = 0;
+        } else if (word != 0) {
+            const quint8 l = quint8(word & 0xFF) & m_maskLayers;
+            const bool shown = m_opt.editor && (parent.maskShown || selected || (c.maskSource->forceVisible.present() && c.maskSource->forceVisible.value != 0));
+            ownMask = {true, quint8(parent.maskSource | l), shown};
+            if (inherited) {
+                here.maskGeometry = true;
+                here.maskSource |= l;
+                here.maskShown = shown;
+            }
+        }
     } else if (c.maskTarget && activeFlag(c.maskTargetActive)) {
-        here.maskTarget |= quint8(c.maskTarget->layers.present() ? c.maskTarget->layers.value : 1) & m_maskLayers;
+        here.maskTarget |= quint8((c.maskTarget->layers.present() ? c.maskTarget->layers.value : 1) & 0xFF) & m_maskLayers;
     }
 
     // R2h built-ins (R4H§4.2, §8–10), each for the container's subtree [I].
@@ -1223,6 +1731,7 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
     here.receiverShow = parent.receiverShow;
     here.maskTonemap = parent.maskTonemap;
     here.maskGamma = parent.maskGamma;
+    here.masking = parent.masking;
     here.textureLayers = parent.textureLayers;
     if (c.lightLayer && activeFlag(c.lightLayerActive))
         here.lightMask = c.lightLayer->mask.present() ? c.lightLayer->mask.value : 1;
@@ -1238,12 +1747,16 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         approximate(QStringLiteral("Shadow Receiver: only ALPHA and SHOW apply in V4 shadow maps (CLIPPING, CULLING, DRAW_KEY, KEY_VALUE, LAYER ignored; R2-7)"));
     }
     if (c.masking && activeFlag(c.maskingActive)) {
+        // The nearest active built-in (RK§7); the stored values are not clamped, the picture's are.
+        here.masking = true;
         here.maskTonemap = std::clamp(c.masking->tonemap.present() ? double(c.masking->tonemap.value) : 0.0, 0.0, 1.0);
         here.maskGamma = std::clamp(c.masking->gamma.present() ? double(c.masking->gamma.value) : 0.0, 0.0, 1.0);
     }
     // B4f (PB4F§1, §2, §9).
     here.clipMask = parent.clipMask;
-    here.screenRect = parent.screenRect;
+    here.window = parent.window;
+    if (c.windowMask && c.windowMask->active)
+        applyWindowMask(n, n.animWindowMask ? *n.animWindowMask : *c.windowMask, here);
     here.glow = parent.glow;
     here.projTarget = parent.projTarget;
     if (c.clipperPlanes)
@@ -1339,33 +1852,15 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         if (!n.assetChildren.isEmpty()) {
             // A merged / imported tree (AD§3.3): its containers are drawn in
             // place of the geometry, inheriting this container's state.
-            Inherited inner = here;
-            inner.insideAsset = true;
             for (const LiveNode *k : n.assetChildren)
-                visit(*k, inner);
-        } else {
+                visit(*k, here);
+        } else if (!emitTextParts(n, path, here, ownMask)) {
             std::optional<TextureInfo> ownTexture;
             if (auto mesh = geometry(n, path, &ownTexture); mesh && mesh->vertexCount() > 0)
-                emitItem(n, path, mesh, here.world, here, ownTexture, ownSource, forceVisible);
+                emitItem(n, path, mesh, here.world, here, ownTexture, ownMask);
         }
     }
-    // Window Mask (PB4F§7): the sub-containers are drawn inside the rectangle.
     Inherited kids = here;
-    if (c.windowMask && c.windowMask->active) {
-        const SceneContainer::WindowMask &w = n.animWindowMask ? *n.animWindowMask : *c.windowMask;
-        std::optional<std::array<double, 4>> r;
-        if (w.track)
-            r = trackedRect(n, w.origin, w.trackObject);
-        else
-            r = std::array<double, 4>{std::min(w.x, w.x + w.width) / 100.0, std::min(w.y, w.y + w.height) / 100.0,
-                                      std::max(w.x, w.x + w.width) / 100.0, std::max(w.y, w.y + w.height) / 100.0};
-        if (r && kids.screenRect) {
-            const auto &p = *kids.screenRect;
-            r = std::array<double, 4>{std::max((*r)[0], p[0]), std::max((*r)[1], p[1]), std::min((*r)[2], p[2]), std::min((*r)[3], p[3])};
-        }
-        if (r)
-            kids.screenRect = r;
-    }
     kids.textureLayers.clear(); // a container built-in: not inherited (PTS§5)
     for (const LiveNode *k : n.children)
         visit(*k, kids);
@@ -1464,37 +1959,80 @@ void Evaluator::prepareGlobalBuiltIns()
     }
 }
 
-std::optional<std::array<double, 4>> Evaluator::trackedRect(const LiveNode &n, quint32 origin, const QString &custom)
+const LiveNode *Evaluator::trackedNode(const LiveNode &n, quint32 origin, const QString &custom) const
 {
-    // PB4F§7: the screen projection of the tracking object's bounding box.
-    const LiveNode *t = nullptr;
+    // PWM§4: the previous / next sibling, the first child, or TRACK*OBJECT (which may be the
+    // mask's own container).
     const QList<LiveNode *> &sib = n.siblings(m_live);
-    if (origin == 0 && n.index > 0)
-        t = sib.value(n.index - 1);
-    else if (origin == 1)
-        t = sib.value(n.index + 1);
-    else if (origin == 2)
-        t = n.children.value(0);
-    else if (origin == 3)
-        t = m_byTree.value(custom);
-    if (!t)
-        return std::nullopt;
-    auto mesh = m_live.geometryMesh(*t);
-    if (!mesh)
-        return std::nullopt;
-    const BoundingBox b = mesh->bounds();
-    if (!b.valid)
-        return std::nullopt;
-    const Mat4d vp = m_out.camera.viewProjection() * m_worlds.value(t, Mat4d::identity());
-    double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    for (int i = 0; i < 8; ++i) {
-        const Vec3d p = vp.mapPoint({i & 1 ? b.max[0] : b.min[0], i & 2 ? b.max[1] : b.min[1], i & 4 ? b.max[2] : b.min[2]});
-        x0 = std::min(x0, (p.x + 1) / 2);
-        x1 = std::max(x1, (p.x + 1) / 2);
-        y0 = std::min(y0, (1 - p.y) / 2);
-        y1 = std::max(y1, (1 - p.y) / 2);
+    switch (origin) {
+    case 0: return n.index > 0 ? sib.value(n.index - 1) : nullptr;
+    case 1: return sib.value(n.index + 1);
+    case 2: return n.children.value(0);
+    case 3: return custom.isEmpty() ? nullptr : m_byTree.value(custom);
+    default: return nullptr;
     }
-    return std::array<double, 4>{x0, y0, x1, y1};
+}
+
+// PWM§4: the screen box of the eight corners of a box in the tracked container's space, in
+// top-down pixels of the output frame, not rounded. None when a corner is not in front of the
+// camera (PWM§4.3: outside the definition).
+std::optional<TrackedBox> Evaluator::screenBox(const BoundingBox &b, const LiveNode &t) const
+{
+    const Mat4d vp = m_out.camera.viewProjection() * m_worlds.value(&t, Mat4d::identity());
+    const double n = m_out.outputSize.width(), m = m_out.outputSize.height();
+    TrackedBox r{HUGE_VAL, -HUGE_VAL, HUGE_VAL, -HUGE_VAL};
+    for (int i = 0; i < 8; ++i) {
+        const auto p = vp.mapPoint4({i & 1 ? b.max[0] : b.min[0], i & 2 ? b.max[1] : b.min[1], i & 4 ? b.max[2] : b.min[2]});
+        if (!(p[3] > 1e-9))
+            return std::nullopt;
+        const double x = (p[0] / p[3] + 1) / 2 * n, y = (1 - p[1] / p[3]) / 2 * m;
+        r.xmin = std::min(r.xmin, x);
+        r.xmax = std::max(r.xmax, x);
+        r.ymin = std::min(r.ymin, y);
+        r.ymax = std::max(r.ymax, y);
+    }
+    return r;
+}
+
+void Evaluator::applyWindowMask(const LiveNode &n, const SceneContainer::WindowMask &w, Inherited &here)
+{
+    const QSize out = m_out.outputSize;
+    const bool v4 = m_out.engine == RenderEngine::V4;
+    std::optional<WindowScissor> s;
+    if (const LiveNode *t = w.track ? trackedNode(n, w.origin, w.trackObject) : nullptr) {
+        bool hidden = false;
+        for (const LiveNode *a = t; a; a = a->parent)
+            hidden = hidden || !a->active;
+        if (v4) {
+            // PWM§4.2: the box of the visible subtree in the tracked container's space, as
+            // pixels; a hidden or empty one draws nothing.
+            const BoundingBox b = hidden ? BoundingBox{} : m_live.box(*t);
+            const auto box = b.valid ? screenBox(b, *t) : std::nullopt;
+            s = box ? trackedScissorV4(*box, out) : WindowScissor{WindowScissor::Nothing};
+        } else if (!hidden) {
+            // PWM§4.1: the tracked container's own geometry (a container without one: a box
+            // of no size at its origin, nothing is drawn), through the percent values a save
+            // stores; a hidden one leaves the manual rectangle.
+            BoundingBox b = m_live.geometryBox(*t);
+            if (!b.valid)
+                b.min = b.max = {0, 0, 0};
+            if (const auto box = screenBox(b, *t)) {
+                const std::array<float, 4> e = trackedPercentV3(*box, out);
+                m_out.windowMaskStored.insert(&n, e);
+                s = windowScissor(e[0], e[1], e[2], e[3], out, false);
+            } else {
+                s = WindowScissor{WindowScissor::Nothing};
+            }
+        }
+    }
+    // PWM§3: the manual rectangle, also when there is nothing to track.
+    if (!s)
+        s = windowScissor(w.x, w.y, w.width, w.height, out, v4);
+    switch (s->kind) {
+    case WindowScissor::Unclipped: here.window.reset(); break; // also below an outer Window Mask
+    case WindowScissor::Nothing: here.window = std::array<int, 4>{0, 0, 0, 0}; break;
+    case WindowScissor::Rect: here.window = s->lrtb(out); break;
+    }
 }
 
 Mat4d Evaluator::billboard(const SceneContainer::LookAt &la, const Mat4d &world)
@@ -1562,9 +2100,12 @@ Mat4d Evaluator::billboard(const SceneContainer::LookAt &la, const Mat4d &world)
 
 quint8 Evaluator::maskLayers() const
 {
-    // NUMBER_OF_MASK_BITS (RK§1): 6 with ENABLE_SHADOWS on (stencil shadows
-    // hold layers 7 and 8), 8 without; V3 and V4 alike [V]. A source or
-    // target on layer 7 / 8 while they are taken has no effect [I].
+    // The usable layers (RK§1.5, measured): V3 with ENABLE_SHADOWS on has six —
+    // layers 7 and 8 are dead for sources, targets and MASK_INVERT (whatever
+    // SHADOW_TYPE says); V4 always has all eight, although NUMBER_OF_MASK_BITS
+    // reads 6 there too.
+    if (m_out.engine == RenderEngine::V4)
+        return 0xFF;
     const codec::SceneSetting *sh = m_doc.globals.setting(QStringLiteral("ENABLE_SHADOWS"));
     return !sh || sh->value[0] != 0 ? 0x3F : 0xFF;
 }
@@ -1588,7 +2129,8 @@ CameraParams Evaluator::camera() const
             if (v->kind == ChannelValue::Position)
                 out.position = v->vector;
             else if (prop == QLatin1String("ZOOM"))
-                out.fovy = std::clamp(v->scalar, 0.0001, 179.999);
+                out.fovy = CameraParams::sceneAspect(g).verticalCut ? CameraParams::cutFovy(std::clamp(v->scalar, 0.0001, 179.999))
+                                                                    : std::clamp(v->scalar, 0.0001, 179.999);
             else if (prop == QLatin1String("PAN"))
                 out.pan = v->scalar;
             else if (prop == QLatin1String("TILT"))
@@ -1632,16 +2174,63 @@ bool Evaluator::update(const LiveNode &n, const Mat4d &parentWorld, double paren
         l.scale = {Vec3d{world.at(0, 0), world.at(1, 0), world.at(2, 0)}.length(), Vec3d{world.at(0, 1), world.at(1, 1), world.at(2, 1)}.length(),
                    Vec3d{world.at(0, 2), world.at(1, 2), world.at(2, 2)}.length()};
     }
-    if (const auto it = m_out.itemOf.constFind(&n); it != m_out.itemOf.cend()) {
+    if (const auto parts = m_out.textPartsOf.constFind(&n); parts != m_out.textPartsOf.cend()) {
+        // A text drawn in parts (TE§2.3, §3.3): the same parts, moved; their meshes follow the
+        // per-character effects.
+        const auto draw = m_live.textDraw(n, m_out.items[parts->first()].textFallback);
+        if (!draw)
+            return false;
+        const bool merged = m_out.items[parts->first()].textMerged;
+        if (merged && draw->merged.isEmpty())
+            return false;
+        const QList<TextPart> &list = merged ? draw->merged : draw->parts;
+        int drawn = 0;
+        for (const TextPart &part : list)
+            drawn += part.mesh && part.mesh->vertexCount() > 0 ? 1 : 0;
+        if (drawn != parts->size())
+            return false;
+        for (const int index : *parts) {
+            DrawItem &item = m_out.items[index];
+            if (item.textPart > list.size())
+                return false;
+            const TextPart &part = list[item.textPart - 1];
+            if (!part.mesh || part.mesh->vertexCount() == 0 || bool(part.atlas) != (item.texture && item.texture->stream))
+                return false;
+            item.world = world;
+            item.alpha = here * materialAlpha(item.material);
+            item.shader = shader;
+            if (part.mesh != item.mesh) {
+                if (part.mesh->vertexAlpha != item.mesh->vertexAlpha || part.mesh->vertexTint != item.mesh->vertexTint)
+                    return false;
+                item.mesh = part.mesh;
+                item.bounds = part.mesh->bounds();
+            }
+            const bool transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || item.mesh->vertexAlpha
+                                  || item.orderedAfterShadow;
+            if (transparent != item.transparent && !item.maskSource)
+                return false;
+        }
+    } else if (const auto it = m_out.itemOf.constFind(&n); it != m_out.itemOf.cend()) {
         DrawItem &item = m_out.items[*it];
         item.world = world;
-        item.alpha = here * (item.material.kind == MaterialInfo::Classic ? item.material.alpha : 1.0);
+        item.alpha = here * materialAlpha(item.material);
         item.shader = shader;
         const LiveGeometry &g = n.geometry;
         if (g.source == LiveGeometry::PluginGeometry || g.source == LiveGeometry::Asset || g.source == LiveGeometry::ImageQuad
             || g.source == LiveGeometry::BuiltInRect || g.source == LiveGeometry::Custom || g.isText()) {
             std::shared_ptr<const SkinPose> pose;
             auto mesh = g.isText() ? m_live.textMesh(n) : m_live.drawMesh(n, &pose);
+            if (g.source == LiveGeometry::V4Text) {
+                // A text drawn as a texture (TV§7.1) stays one while its picture is the same.
+                const LiveScene::OffscreenText *off = m_live.offscreenText(n);
+                if (bool(off) != item.textPicture)
+                    return false;
+                if (off) {
+                    if (!item.texture || item.texture->image.cacheKey() != off->image.cacheKey())
+                        return false;
+                    mesh = off->mesh;
+                }
+            }
             if (!mesh || mesh->vertexCount() == 0)
                 return false;
             if (mesh != item.mesh) {
@@ -1657,9 +2246,19 @@ bool Evaluator::update(const LiveNode &n, const Mat4d &parentWorld, double paren
             }
         }
         const bool v4Material = item.material.kind == MaterialInfo::Phong || item.material.kind == MaterialInfo::Pbr;
-        const bool transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || (item.mesh->vertexAlpha && (!v4Material || item.mesh->vertexTint))
-                              || item.material.alphaFresnelPower > 0
-                              || (item.material.kind == MaterialInfo::Invisible && m_out.engine == RenderEngine::V4);
+        bool transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || (item.mesh->vertexAlpha && (!v4Material || item.mesh->vertexTint))
+                        || item.material.alphaFresnelPower > 0
+                        || (item.material.kind == MaterialInfo::Invisible && m_out.engine == RenderEngine::V4);
+        if (item.sharp) {
+            // A Sharp text (TV§7.1): its quads follow the per-character effects; it stays with
+            // the blended items whatever its alpha.
+            const auto sharp = m_live.sharpText(n);
+            if (!sharp)
+                return false;
+            item.sharp = sharp;
+            item.sharpOpaque = !transparent;
+            transparent = true;
+        }
         if (transparent != item.transparent && !item.maskSource)
             return false;
     } else if (n.geometry.source != LiveGeometry::None && n.geometry.on && !n.geometry.isText()) {
@@ -1677,6 +2276,7 @@ EvaluatedScene Evaluator::run()
 {
     m_out.engine = m_live.engine();
     m_out.structure = m_live.structureRevision();
+    m_out.outputSize = m_opt.outputSize.isEmpty() ? QSize(1920, 1080) : m_opt.outputSize;
     if (m_opt.v4)
         m_out.v4 = *m_opt.v4;
     else
@@ -1685,16 +2285,27 @@ EvaluatedScene Evaluator::run()
         m_out.environment = environment();
 
     m_out.camera = camera();
+    const FrameCamera frameCamera(m_live, m_out.camera);
 
-    // Render sequence (S§13.1): 1 FULLSCREEN, 2 OVERLAY; every other value is drawn as AUTO_KEY.
+    // Render sequence (RQ§2): VIRTUAL 0 and OVERLAY 2 draw alike, FULLSCREEN 1, BACKGROUND_IMAGE 3;
+    // AUTO_KEY 4 and the values not measured (LIBERO …) as AUTO_KEY. Outside AUTO_KEY the frame
+    // starts as the background colour with the key BACKGROUND*COLOR*ALPHA (V3) or 0 (V4; 1 in
+    // FULLSCREEN, whatever the alpha).
     if (const codec::SceneSetting *rs = m_doc.globals.setting(QStringLiteral("BACKGROUND*ALPHA"))) {
-        if (rs->value[0] == 1) {
-            m_out.renderSequence = RenderSequence::Fullscreen;
-            if (const auto &bg = m_doc.globals.background; bg && bg->color.present())
-                m_out.background = color(bg->color.value);
-        } else if (rs->value[0] == 2) {
-            m_out.renderSequence = RenderSequence::Overlay;
-        }
+        const int v = int(rs->value[0]);
+        m_out.renderSequence = v == 0 || v == 2 ? RenderSequence::Overlay
+                             : v == 1           ? RenderSequence::Fullscreen
+                             : v == 3           ? RenderSequence::BackgroundImage
+                                                : RenderSequence::AutoKey;
+    }
+    if (m_out.renderSequence != RenderSequence::AutoKey) {
+        const auto &bg = m_doc.globals.background;
+        Color4 b = bg && bg->color.present() ? color(bg->color.value) : Color4{0, 0, 0, 1};
+        if (m_out.engine == RenderEngine::V4)
+            b[3] = m_out.renderSequence == RenderSequence::Fullscreen ? 1 : 0;
+        else
+            b[3] = bg && bg->alpha.present() ? std::clamp(double(bg->alpha.value), 0.0, 1.0) : 0.0;
+        m_out.background = b;
     }
 
     // Classic scene lights (RM§2.1).
@@ -1856,7 +2467,9 @@ bool SceneEvaluator::update(LiveScene &live, const EvalOptions &options, Evaluat
     Evaluator e(live, options);
     std::swap(e.out(), scene);
     bool ok = e.out().engine == live.engine() && e.out().structure == live.structureRevision() && !e.out().noFastUpdate;
+    ok = ok && e.out().outputSize == (options.outputSize.isEmpty() ? QSize(1920, 1080) : options.outputSize); // Window Mask pixels (PWM§3)
     int v4Light = 0;
+    const FrameCamera frameCamera(live, e.camera());
     if (ok)
         for (const LiveNode *n : live.roots())
             if (!(ok = e.update(*n, Mat4d::identity(), 1.0, std::nullopt, &v4Light)))

@@ -103,6 +103,9 @@ public:
     std::string failMessage;       // CORE.fail of the running callback
     std::array<uint64_t, 4> rng{}; // xoshiro256** (SKA§4.1)
     uint64_t lastLogHash = 0, lastLogNs = 0;
+    // PARM.set_saved_number (ABI 1.17, SKA§29): parameter index → the number a scene save writes
+    // in place of the current value.
+    QHash<int, double> savedNumbers;
 
 private:
     void initValue(int i);

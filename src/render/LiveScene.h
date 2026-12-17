@@ -49,6 +49,7 @@ namespace obc::render {
 class AssetLibrary;
 class LiveScene;
 struct TextGeometry;
+struct SharpMesh;
 struct GeometryModel;
 enum class RenderEngine;
 
@@ -65,11 +66,93 @@ struct CharFx {
     std::array<double, 2> alpha{0, 0};        // 0559 per layer, percent
     std::array<quint32, 2> color{0, 0};       // 055B per layer, 0xRRGGBBAA
     std::array<double, 3> shadow{0, 0, 0};    // 0564: direction (degrees), distance, z offset (ABI 1.4, TextParam PB4D§5)
-    enum Use : quint32 { UseMarkFg = 0x4, UseMarkBg = 0x8, UseGlyph = 0x10, UseShadow = 0x60, UseBgLayerColor = 0x400, UseTransform = 0x8000,
+    double kerning = 0;                       // 055F: extra advance after the character (PROP*KERNING, TE§7.2)
+    std::array<float, 4> textColor{1, 1, 1, 1}; // 055C entry 0 colour 0574, drawn with UseTextColor (PROP*COLOR, TE§4.2)
+    enum Use : quint32 { UseMarkFg = 0x4, UseMarkBg = 0x8, UseGlyph = 0x10, UseShadow = 0x60, UseTextColor = 0x200, UseBgLayerColor = 0x400,
+                         UseTransform = 0x8000,
                          UseAbsolute = 0x10000, UseAlphaFg = 0x20000, UseAlphaBg = 0x40000, UseColorFg = 0x80000, UseColorBg = 0x100000,
                          UseEffect = 0x200000 };
     bool operator==(const CharFx &o) const = default;
     bool neutral() const { return *this == CharFx{}; }
+};
+
+// How a classic text and its drop shadow are drawn (specs/render/text-effects.md TE§1–§3):
+// read from the character record at the cursor (0555 → 0558), where every text-wide value is.
+struct ClassicTextStyle {
+    enum Type { Geometry = 0, Texture = 1, Path = 2, Razor = 3 }; // 055C entry 1844; anything else draws as Geometry
+    int type = Geometry;
+    double anisotropy = 4, sharpen = 0;      // 0579, 056C
+    bool shadow = false;                     // 0565 bit 0x40
+    int shadowType = Texture;
+    double shadowDirection = 320, shadowDistance = 10, shadowZ = -0.5; // 0564
+    int shadowFontRef = -1;                  // the font of 0760 slot 1 as a link index; −1: the text's font
+    std::array<double, 4> shadowColor{1, 1, 1, 1}; // 055C entry 1 colour 0574
+    bool shadowColorEnabled = false;         // 0565 bit 0x400
+    bool shadowLit = false;                  // entry 1 1843
+    double shadowAnisotropy = 4, shadowSharpen = 0; // 057A, 056D
+    // Text colour and lighting (TE§4): the colour of 055C entry 0 (0574) is drawn when it is
+    // enabled (0565 bit 0x200); lit (entry 0 1843), the scene lights shade the text — with the
+    // text's own material 0761 when its container has none.
+    bool colorEnabled = false, lit = false;
+    std::array<double, 4> color{1, 1, 1, 1};
+    std::array<double, 4> ownAmbient{0.2, 0.2, 0.2, 1}, ownDiffuse{0.8, 0.8, 0.8, 1}, ownSpecular{0.2, 0.2, 0.2, 1}, ownEmission{0, 0, 0, 1};
+    double ownShininess = 25.6;
+    // TE§6: underline (0565 bit 0x800; 056F position offset, 0570 thickness factor, 1835
+    // 1 = spaces underlined too) and fixed pitch (bit 0x4000).
+    bool underline = false, underlineSpaces = false, fixedPitch = false;
+    double underlinePosition = 0, underlineSize = 1;
+    // TE§8: 0554 direction (0 … 3), 0553 the justification character, 057C = 0 BBOX_METHOD OLD.
+    int direction = 0;
+    quint32 justifyChar = '.';
+    bool bboxOld = false;
+    // TE§3.2: the detail level 1 … 6 of the glyph triangles (0581/051D + 1; 999 AUTO = 1).
+    int detail = 1;
+    bool operator==(const ClassicTextStyle &) const = default;
+};
+
+class TextureFont;
+struct TextureStream;
+
+// One draw of a classic text with effects (TE§2.3, §3.3): the shadow's parts come first, one
+// part per atlas page for texture quads.
+struct TextPart {
+    std::shared_ptr<const Mesh> mesh;
+    bool shadow = false;
+    // The characters with a colour of their own (TE§4.2, §7.2: the text's enabled colour, or a
+    // character's): it is in the vertex colours and replaces the container's material.
+    bool colored = false;
+    // A part of TextDraw::merged that holds the shadow too: the shadow's quads come first in
+    // `mesh`, with a zero normal and the shadow's colour and alpha as vertex colour
+    // (Mesh::vertexFlat), then the text's quads as they are.
+    bool withShadow = false;
+    // Texture quads all on the text's plane (no character moved by its record): nothing of the
+    // part hides anything else of it (DrawItem::depthWithColour).
+    bool planar = false;
+    // The underline's bar (TE§6): not counted by STATISTICS, always in the text's colour.
+    bool underline = false;
+    // Texture quads: the font whose atlas page `page` they sample; null: glyph triangles.
+    std::shared_ptr<TextureFont> atlas;
+    int page = 0;
+    double anisotropy = 0, lodBias = 0;
+};
+struct TextDraw {
+    QList<TextPart> parts;
+    // The same drawing in fewer draw items, when it can be: a Texture shadow and the Texture
+    // text of the same atlas page and filter as one part (shadow quads first), the other parts
+    // after it. Empty: nothing to merge. The evaluator takes it when the text's material allows
+    // (SceneEvaluator::emitTextParts); `vertices` / `primitives` count `parts` either way.
+    QList<TextPart> merged;
+    // The colour the shadow draws (TE§2.3) and whether the scene lights shade it.
+    std::array<double, 4> shadowColor{0.8, 0.8, 0.8, 1};
+    bool shadowLit = false;
+    bool shadowOwnColor = false; // the shadow's colour is enabled (0565 bit 0x400); off and lit: the text's own material
+    int vertices = 0, primitives = 0; // what STATISTICS counts (TE§2.2, §3.2)
+};
+
+// The letter spacing of a V4 character (TV§5.4): advance' = scale · advance + rel · em + abs.
+struct V4LetterSpacing {
+    double scale = 1, rel = 0, abs = 0;
+    friend bool operator==(const V4LetterSpacing &a, const V4LetterSpacing &b) { return a.scale == b.scale && a.rel == b.rel && a.abs == b.abs; }
 };
 
 // The geometry of a container as the host sees it.
@@ -88,22 +171,77 @@ struct LiveGeometry {
     mutable QByteArray textUtf8;     // the text as plugins read it (SCEN.text), by revision
     mutable quint64 textUtf8Revision = ~0ull;
     int horizontal = 1, vertical = 6; // classic text orientation (0557)
+    ClassicTextStyle style;          // classic text: type, shadow (TE)
     // Classic text spacing (GEOM*KERNING = tracking per character, GEOM*LINE_SPACING, GEOM*WORD_SPACING;
     // written live by TextParam, PB4D§5; also SCEN.set_geometry_param / geometry_param by these names).
     double tracking = 0, lineSpacing = 0, wordSpacing = 0;
     // Classic text box (TBOX*, RTS§1, interim rule §4.2).
     bool tboxActive = false, tboxAny = false, tboxScaling = true;
     double tboxWidth = 500, tboxHeight = 500;
-    // V4 spacing (RTS§5): LINE_HEIGHT*SCALE / EXTEND_REL / EXTEND_ABS (20F4 0x4001–3), letter spacing
-    // of the editor style or the first character (key 0x2001 scale [unused], 0x2002 rel, 0x2003 abs).
-    double v4LineScale = 1, v4LineRel = 0, v4LineAbs = 0, v4LetterRel = 0, v4LetterAbs = 0;
+    // V4 spacing (RTS§5, TV§5.3–5.4): LINE_HEIGHT*SCALE / EXTEND_REL / EXTEND_ABS (20F4 0x4001–3);
+    // letter spacing (record keys 0x2001 scale, 0x2002 rel, 0x2003 abs) of the first character,
+    // and per character in `v4CharLetter` where the records differ (else empty).
+    double v4LineScale = 1, v4LineRel = 0, v4LineAbs = 0;
+    V4LetterSpacing v4Letter;
+    QList<V4LetterSpacing> v4CharLetter;
+    int v4BoxType = 0;               // V4 RENDERING*BOUNDING_BOX*TYPE (0x3002, TV§5.9): 0 TYPOGRAPHIC, 1 GEOMETRIC, 2 TEXT_BOX
+    int v4Method = 1;                // V4 RENDERING*METHOD (0x3001, TV§7): 0 GEOMETRY, 1 RAZOR (Sharp)
+    // V4 text colour (TV§6, §7.3): per character of the text, straight RGBA, where a character's
+    // colour is not white (else empty). It multiplies the material's colour, or is the unlit
+    // colour of a text without a material.
+    QList<std::array<float, 4>> v4CharColor;
+    // V4 per-character formatting (TV§6, M7), each by the character's index in the text and
+    // empty when the text does not use it: the records' font sizes (× 10) where they differ,
+    // their faces as indices into the link list where they differ (−1: no face), the
+    // modifiers (1 NONE, 2 SUBSCRIPT, 3 SUPERSCRIPT) where one is not NONE, and the
+    // underlines where one is on. `v4UnderlinePosition`: UNDERLINE*POSITIONING (0x5002).
+    struct V4Underline {
+        bool on = false;
+        float thicknessRel = 0.08f, thicknessAbs = 0, offsetRel = 0, offsetAbs = 0;
+        friend bool operator==(const V4Underline &a, const V4Underline &b)
+        {
+            return a.on == b.on && a.thicknessRel == b.thicknessRel && a.thicknessAbs == b.thicknessAbs && a.offsetRel == b.offsetRel && a.offsetAbs == b.offsetAbs;
+        }
+    };
+    QList<double> v4CharSize;
+    QList<int> v4CharFace;
+    QList<quint8> v4CharModifier;
+    QList<V4Underline> v4CharUnderline;
+    int v4UnderlinePosition = 5;
+    // Variable-font coordinates the text stores and OBC does not draw (TV§8).
+    bool v4UndrawnEffects = false;
+    // V4 font effects (TV§8; keys 0x5201 / 0x5202): per face of the text that has a record
+    // that is not neutral, the face as an index into the link list (−1: none) and the effect.
+    struct V4Effect {
+        int ref = -1;
+        V4FontEffect fx;
+        bool operator==(const V4Effect &o) const = default;
+    };
+    QList<V4Effect> v4Effects;
+    // The Sharp method's "Draw as Texture" (TV§7.1; RENDERING*RAZOR*OFFSCREEN*ENABLE / LOD /
+    // BLUR, keys 0x3203–0x3205).
+    bool v4Offscreen = false;
+    double v4OffscreenLod = 4, v4OffscreenBlur = 0;
+    // Texture coordinates of the Geometry method (TV§7.2; TEXGEN*MODE 0x3301: 0 OFF, 1 CUBIC;
+    // TEXGEN*CUBIC*SCALING / TRANSLATION / ROTATION, 0x3302–0x3304).
+    int v4TexGen = 0;
+    std::array<double, 3> v4TexScaling{1, 1, 1}, v4TexTranslation{0, 0, 0}, v4TexRotation{0, 0, 0};
     int fontRef = -1;                // the text's font: an index into the link list (V4: the first face of 20F4 key 2; classic: 0760, R2k-1), −1 none
-    double v4FontSize = 600;         // V4: the font size (text-fix.md §2: record key 2 if ≠ 600, else key 4 → 20F5 key 2), 10 × units
+    double v4FontSize = 600;         // V4: the font size of the first character (TV§2.3), 10 × units
     codec::AssetId fontId;           // the asset fontRef pointed at when read (a font change keeps the index, text-fix.md §4)
     // V4 layout keys of 20F4 (text-fix.md §1): 0x2003 H align 1 LEFT 2 CENTER 3 RIGHT, 0x2004 V align
     // 1 TOP 2 MIDDLE 3 BOTTOM, 0x1001 / 0x1002 box, 0x1003 adjustment, 0x1101 wrapping.
     int v4HAlign = 1, v4VAlign = 1, v4Wrap = 1, v4Adjustment = 3;
     double v4BoxWidth = 0, v4BoxHeight = 0;
+    // V4 automatic font size (TV§5.6; 0x1201 active, 0x1202 / 0x1203 minimum and maximum, × 10).
+    bool v4AutoSize = false;
+    int v4AutoMin = 100, v4AutoMax = 600;
+    // V4 tabs (TV§5.7; 0x1301: 1 GLYPH, 2 SPACE, 3 TAB_STOP; 0x1302 the tab stop width).
+    int v4TabMode = 3;
+    double v4TabStop = 240;
+    // V4 orientation and direction (TV§5.8; 0x2001 / 0x2002, see v4TextFont): LAYOUT VERTICAL,
+    // COLUMN_PROGRESSION RIGHT_TO_LEFT, SCRIPT_DIRECTION RIGHT_TO_LEFT.
+    bool v4Columns = false, v4ColumnsRtl = true, v4Rtl = false;
     QList<float> skin;               // bone matrices of a skinned mesh, from VertexSkin (SCEN.set_skin); empty: as stored
     bool on = true;                  // geometry active flag (030E)
     int generation = 0;              // bumped when the geometry is replaced (GEOM SET)
@@ -113,6 +251,10 @@ struct LiveGeometry {
     QSize imageSize;                 // ImageQuad: the pixel size of the container's classic texture image (RP§13)
     // The container's EXTRUSION (PB4A§1; in V4 an OBC extension, LiveOptions::v4Extrusion).
     std::optional<ExtrusionParams> extrusion;
+    // A V4 text's own extrusion (TV§2.1 keys 0x3101–0x3107) while it is switched on; it is
+    // `extrusion` when the text's method is Geometry (`v4OwnExtrusion`).
+    std::optional<ExtrusionParams> v4Extrusion;
+    bool v4OwnExtrusion = false;
     // Texts: the per-character effect state (as stored in the classic records, then as
     // the TFx plugins write it); empty = neutral. Changes do not touch the layout caches.
     QList<CharFx> charFx;
@@ -203,13 +345,15 @@ struct LiveOptions {
     PluginMode mode = PluginMode::Live; // PL§2.1: live with the text-measurement gate
     std::optional<RenderEngine> engine; // override of the scene's render engine
     // Classic shader plugins in V3 scenes: the maths of shaders.md is inferred
-    // (PSH§1–§3, PL-Q10); off draws them as no-ops (the host does not call
-    // shade for the classes of guessedShaders). In V4 they never act [V].
+    // (PSH§3, PL-Q10) except that of SoftMask (PSH§2), FilterColorBalance (PSH§1)
+    // and FilterBlur (PB4G§2.1), which is measured; off draws the inferred ones as
+    // no-ops (the host does not call shade for the classes of guessedShaders). In
+    // V4 they never act [V].
     bool classicShaderGuess = true;
-    QStringList guessedShaders{QStringLiteral("FilterColorBalance"), QStringLiteral("SoftMask"), QStringLiteral("ImageMask"),
+    QStringList guessedShaders{QStringLiteral("ImageMask"),
                                QStringLiteral("FilterSepia"), QStringLiteral("FilterBlendImage"),
                                // B4g (PB4G): approximate models except FrameMask / Cartoon levels / ChromaKeyer without video
-                               QStringLiteral("FilterBlur"), QStringLiteral("FilterRadialBlur"), QStringLiteral("FilterSharpen"), QStringLiteral("DropShadow"), QStringLiteral("Emboss"), QStringLiteral("FrameMask"), QStringLiteral("BumpMap"), QStringLiteral("SimpleBumpMap"), QStringLiteral("Cartoon"), QStringLiteral("Gooch"), QStringLiteral("LightingShader"), QStringLiteral("AnisotropicLight"), QStringLiteral("MultiTextureBlend"), QStringLiteral("ChromaKeyer"), QStringLiteral("LEDPanel")};
+                               QStringLiteral("FilterRadialBlur"), QStringLiteral("FilterSharpen"), QStringLiteral("DropShadow"), QStringLiteral("Emboss"), QStringLiteral("FrameMask"), QStringLiteral("BumpMap"), QStringLiteral("SimpleBumpMap"), QStringLiteral("Cartoon"), QStringLiteral("Gooch"), QStringLiteral("LightingShader"), QStringLiteral("AnisotropicLight"), QStringLiteral("MultiTextureBlend"), QStringLiteral("ChromaKeyer"), QStringLiteral("LEDPanel")};
     // Non-finite transformation writes of plugins are rejected instead of applied (SK§7.4.6).
     bool strict = false;
     // Pure plugin geometry rebuilt on workers without waiting for them (prebuildMeshes):
@@ -326,6 +470,8 @@ public:
     // Queries.
     BoundingBox geometryBox(const LiveNode &n, bool *textMeasured = nullptr) const;
     BoundingBox box(const LiveNode &n, const LiveNode *exclude = nullptr, bool *textMeasured = nullptr) const;
+    // The box scripts and `#c*BOUNDING_BOX GET` read (script/object-model.md VO§2.2.1).
+    BoundingBox measuredBox(const LiveNode &n) const;
     // Caches valid until the container's geometry changes (never rebuilt per frame):
     std::shared_ptr<const Mesh> geometryMesh(const LiveNode &n) const; // plugin / asset / quad geometry (not text)
     // The same for drawing: of a skinned geometry the mesh as stored and, in *pose, its bone
@@ -338,9 +484,38 @@ public:
     // for the nodes of a geometry asset's tree the asset's own (R2i).
     const QList<codec::AssetId> &referencesOf(const LiveNode &n) const;
     std::shared_ptr<const TextGeometry> textGeometry(const LiveNode &n) const; // a text's tessellated mesh
+    // The layout of a text (characters, box), with its triangles only when the text draws them:
+    // a text drawn from its glyph texture has none (TE§3.2).
+    std::shared_ptr<const TextGeometry> textLayout(const LiveNode &n) const;
     // The drawn mesh of a text: the layout's mesh, extruded (EXTRUSION) and with the
     // per-character effects applied (PB4A§2.2, §2.6). Cached per layout / effect revision.
     std::shared_ptr<const Mesh> textMesh(const LiveNode &n) const;
+    // A V4 text of the Sharp method (TV§7.1): its quads, one per glyph, with the per-character
+    // colours and effects of textMesh(). Null: the text draws its triangles — another method,
+    // a classic text, an extruded text (Sharp is flat), no glyph, or the curve store is full
+    // (`*storeFull`).
+    std::shared_ptr<const SharpMesh> sharpText(const LiveNode &n, bool *storeFull = nullptr) const;
+    // A V4 text of the Sharp method with "Draw as Texture" on (TV§7.1, OffscreenText.h): the
+    // picture of the text and the rectangle it is drawn on, coloured with the text's colour
+    // when the characters share one (else the colours are in the picture). Null: the text is
+    // not drawn that way — the switch is off, another method, an empty text, or a text with
+    // per-character effects of the TFx plugins (those move single glyphs).
+    struct OffscreenText {
+        std::shared_ptr<const Mesh> mesh;
+        QImage image;
+        double texelsPerUnit = 0;
+    };
+    const OffscreenText *offscreenText(const LiveNode &n) const;
+    // A classic text drawn from its glyph texture and / or with a drop shadow (TE§2, §3): the
+    // parts to draw in order. Null: the text is one item of textMesh(). `textAsGeometry`: the
+    // text itself as glyph triangles although its type is Texture (the container's own texture
+    // takes the texture stage, TE-Q9).
+    std::shared_ptr<const TextDraw> textDraw(const LiveNode &n, bool textAsGeometry = false) const;
+    // Vertices and primitives of a text as STATISTICS counts them (TE§3.2: 4 and 1 per glyph of
+    // texture text; a shadow adds its own).
+    void textStatistics(const LiveNode &n, int *vertices, int *primitives) const;
+    // Why the text's drawing is approximate (a stand-in font); empty when it is not.
+    QString textNote(const LiveNode &n) const;
     // Per-character effects (TEXT v2): `fields` OBCCharFxField bits of `fx` written into
     // character `index`; true when anything changed. resetCharFx: all neutral.
     bool setCharFx(LiveNode &n, int index, quint32 fields, const CharFx &fx, quint32 usedClear = 0);
@@ -364,6 +539,12 @@ public:
     InstanceRecord *function(const LiveNode &n, const QString &plugin) const;
     // The classic shader stage of a container (V3 scenes with the guess on).
     std::optional<StageBinding> shaderStage(const LiveNode &n);
+    // Its maths is inferred, not measured (LiveOptions::guessedShaders): drawn frames are approximate.
+    bool shaderGuessed(const LiveNode &n) const { return n.shader && m_options.guessedShaders.contains(n.shader->name()); }
+    // The numbers a save writes in place of the shader's current values (PARM.set_saved_number,
+    // SKA§29; SoftMask's tracked centre, PSH§2.4): parameter name → value, after a shade call
+    // with `camera` as the scene's current camera. Empty without an active stage.
+    QHash<QString, double> shaderSavedNumbers(const LiveNode &n, const CameraParams &camera);
     // The container hooks of the owner's function plugins (draw time).
     void adjustMatrix(const LiveNode &n, Mat4d &local);
     void adjustAlpha(const LiveNode &n, double &alpha);
@@ -466,6 +647,7 @@ public:
     // without an asset library (tests).
     CameraParams camera() const;
     void setCamera(std::optional<CameraParams> camera) { m_camera = std::move(camera); }
+    const std::optional<CameraParams> &cameraOverride() const { return m_camera; }
     bool hasAnimation(const LiveNode &n) const;
     void setPathAnimation(LiveNode &n, std::shared_ptr<const PathAnimation> path);
     void registerImage(const QString &reference, const QImage &image);
@@ -650,11 +832,22 @@ private:
     mutable QList<const LiveNode *> m_changedGeometry;                    // geometryChanged since the last prebuildMeshes()
     mutable QHash<const LiveNode *, quint64> m_submitted;                 // asyncGeometry: node → geometry revision built
     std::shared_ptr<const Mesh> collectBuild(const QByteArray &key) const;
-    mutable QHash<const LiveNode *, BoundingBox> m_textBoxes;
+    struct CachedTextBox {
+        BoundingBox box;
+        quint64 revision = 0; // charFxRevision: a character's transform moves the box (TE§7.3)
+    };
+    mutable QHash<const LiveNode *, CachedTextBox> m_textBoxes;
     mutable QHash<const Mesh *, std::pair<std::shared_ptr<const Mesh>, BoundingBox>> m_meshBoxes;
     int m_refreshBatch = 0;
     bool m_refreshPending = false;
     mutable QHash<const LiveNode *, std::shared_ptr<const struct TextGeometry>> m_texts;
+    struct CachedTextDraw {
+        const void *base = nullptr; // the layout it was made from
+        quint64 revision = 0;       // charFxRevision
+        bool asGeometry = false;
+        std::shared_ptr<const TextDraw> draw;
+    };
+    mutable QHash<const LiveNode *, CachedTextDraw> m_textDraws;
     struct DerivedMesh {
         const void *base = nullptr; // the input it was made from
         quint64 revision = 0;       // charFxRevision (text) / extrusion inputs
@@ -663,6 +856,20 @@ private:
     };
     mutable QHash<const LiveNode *, DerivedMesh> m_extruded;  // EXTRUSION of plugin / custom / text meshes
     mutable QHash<const LiveNode *, DerivedMesh> m_textMeshes; // texts with per-character effects
+    struct CachedSharp {
+        std::shared_ptr<const TextGeometry> base;
+        quint64 revision = 0; // charFxRevision
+        std::shared_ptr<const SharpMesh> mesh;
+        bool full = false;
+    };
+    mutable QHash<const LiveNode *, CachedSharp> m_sharpTexts;
+    struct CachedOffscreen {
+        std::shared_ptr<const TextGeometry> base;
+        double lod = 0, blur = 0;
+        QList<std::array<float, 4>> colours;
+        OffscreenText text;
+    };
+    mutable QHash<const LiveNode *, CachedOffscreen> m_offscreenTexts;
     std::shared_ptr<const Mesh> extruded(const LiveNode &n, const std::shared_ptr<const Mesh> &base, const QList<int> *groups,
                                          const QList<int> **outGroups = nullptr) const;
     struct CharWrite {

@@ -194,6 +194,7 @@ void PostController::Job::run(std::function<void(QString)> opened)
         eo.waitForEnvironment = true;
         eo.camera = camera;
         eo.directorTimes = &times;
+        eo.outputSize = ws.size; // Window Mask pixels (PWM§3)
         const render::EvaluatedScene evaluated = render::SceneEvaluator::evaluate(live, eo);
         render::RenderOptions ro;
         ro.size = ws.size;
@@ -811,6 +812,16 @@ QByteArray PostController::preview(int maxW, int maxH, qint64 since) const
     maxH = std::clamp(maxH, 16, 2160);
     if (img.width() > maxW || img.height() > maxH)
         img = img.scaled(maxW, maxH, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    // PR§6: the preview shows what is written. An RGB file keeps the premultiplied colour
+    // without its alpha (the fill over black), so the preview is opaque, not keyed.
+    if (!m_job->ws.alpha) {
+        img.detach();
+        for (int y = 0; y < img.height(); ++y) {
+            uchar *o = img.scanLine(y);
+            for (int x = 0; x < img.width(); ++x)
+                o[4 * x + 3] = 255;
+        }
+    }
     // The 6998 frame holds at most 65535 bytes (BinaryServer::framePayload): PNG when it
     // fits (exact, with alpha), else a JPEG pair (fill over black, alpha as grey),
     // smaller until it fits. "<frame> png\n<png>" / "<frame> jpg <fill bytes>\n<fill><alpha>".

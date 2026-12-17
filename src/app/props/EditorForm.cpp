@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSettings>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -67,14 +68,14 @@ EditorForm::EditorForm(props::PropertyModel *model, const QString &settingsKind,
 
 QVBoxLayout *EditorForm::currentLayout() const
 {
-    return m_sections.isEmpty() ? m_root : m_sections.last()->body();
+    return m_layouts.isEmpty() ? m_root : m_layouts.last();
 }
 
 Section *EditorForm::beginSection(const QString &title, bool collapsedByDefault)
 {
     auto *s = new Section(title, m_kind + u'/' + title, collapsedByDefault, this);
     currentLayout()->addWidget(s);
-    m_sections.append(s);
+    m_layouts.append(s->body());
     return s;
 }
 
@@ -120,8 +121,53 @@ Section *EditorForm::beginSwitchSection(const QString &title, const QString &swi
 
 void EditorForm::endSection()
 {
-    if (!m_sections.isEmpty())
-        m_sections.removeLast();
+    if (!m_layouts.isEmpty())
+        m_layouts.removeLast();
+}
+
+void EditorForm::beginTabs(const QStringList &titles)
+{
+    if (m_tabBar)
+        return; // one set of tabs per form
+    m_tabBar = new Segmented(titles, this);
+    m_tabBar->setObjectName(QStringLiteral("editorTabs"));
+    currentLayout()->addWidget(m_tabBar);
+    for (int i = 0; i < titles.size(); ++i) {
+        auto *page = new QWidget(this);
+        page->setObjectName(QStringLiteral("editorTabPage"));
+        auto *l = new QVBoxLayout(page);
+        l->setContentsMargins(0, 2, 0, 0);
+        l->setSpacing(3);
+        currentLayout()->addWidget(page);
+        m_tabPages.append(page);
+    }
+    connect(m_tabBar, &Segmented::activated, this, [this](int i) {
+        setCurrentTab(i);
+        QSettings().setValue(QStringLiteral("props/tab/") + m_kind, i);
+    });
+    setCurrentTab(QSettings().value(QStringLiteral("props/tab/") + m_kind, 0).toInt());
+}
+
+void EditorForm::beginTab(int index)
+{
+    if (QWidget *page = m_tabPages.value(index))
+        m_layouts.append(static_cast<QVBoxLayout *>(page->layout()));
+}
+
+void EditorForm::endTab()
+{
+    if (!m_layouts.isEmpty())
+        m_layouts.removeLast();
+}
+
+void EditorForm::setCurrentTab(int index)
+{
+    if (!m_tabBar)
+        return;
+    m_tab = index >= 0 && index < m_tabPages.size() ? index : 0;
+    m_tabBar->setCurrent(m_tab);
+    for (int i = 0; i < m_tabPages.size(); ++i)
+        m_tabPages[i]->setVisible(i == m_tab);
 }
 
 void EditorForm::addStretch()
@@ -457,6 +503,7 @@ QWidget *EditorForm::addFloats(const QString &key, const QStringList &axisLabels
             h->addWidget(ax);
         }
         auto *nf = new NumberField(content);
+        nf->setObjectName(QStringLiteral("%1[%2]").arg(key).arg(i)); // in-process automation (self-test)
         if (f)
             nf->setRange(f->min, f->max);
         fields << nf;
@@ -595,6 +642,30 @@ QWidget *EditorForm::addCombo(const QString &key, const QString &labelIn)
     return row;
 }
 
+QWidget *EditorForm::addEnumBool(const QString &key, const QString &onValue, const QString &offValue, const QString &labelIn)
+{
+    auto *cb = new QCheckBox(this);
+    m_checks.insert(key, cb);
+    FieldLabel *l = nullptr;
+    QWidget *row = makeRow(labelFor(key, labelIn), key, cb, &l);
+    connect(cb, &QCheckBox::clicked, this, [this, key, cb, onValue, offValue] {
+        const bool on = cb->checkState() != Qt::Unchecked;
+        cb->setTristate(false);
+        cb->setChecked(on);
+        commitValue(key, on ? onValue : offValue);
+    });
+    bind(key, row, [this, key, cb, l, onValue] {
+        const props::FieldValue v = m_model->value(key);
+        cb->setTristate(v.mixed);
+        if (v.mixed)
+            cb->setCheckState(Qt::PartiallyChecked);
+        else
+            cb->setChecked(v.value.toString() == onValue);
+        l->setNonDefault(m_model->isNonDefault(key));
+    });
+    return row;
+}
+
 QWidget *EditorForm::addSegmented(const QString &key, const QString &labelIn)
 {
     const props::FieldDef *f = m_model->field(key);
@@ -606,6 +677,7 @@ QWidget *EditorForm::addSegmented(const QString &key, const QString &labelIn)
             names << it.name;
         }
     auto *seg = new Segmented(labels, this);
+    m_segments.insert(key, seg);
     FieldLabel *l = nullptr;
     QWidget *row = makeRow(labelFor(key, labelIn), key, seg, &l);
     connect(seg, &Segmented::activated, this, [this, key, names](int i) { commitValue(key, names.value(i)); });
@@ -667,9 +739,52 @@ QWidget *EditorForm::addColor(const QString &key, const QString &labelIn)
     return row;
 }
 
+QWidget *EditorForm::addSwitchColor(const QString &switchKey, const QString &colorKey, const QString &labelIn, bool alpha)
+{
+    auto *content = new QWidget(this);
+    auto *h = new QHBoxLayout(content);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(6);
+    auto *cb = new QCheckBox(content);
+    auto *well = new ColorWell(content);
+    well->setAlphaEnabled(alpha);
+    h->addWidget(cb);
+    h->addWidget(well, 1);
+    m_checks.insert(switchKey, cb);
+    m_colors.insert(colorKey, well);
+    const QString label = labelFor(colorKey, labelIn);
+    FieldLabel *l = nullptr;
+    QWidget *row = makeRow(label, QString(), content, &l, {colorKey});
+    const QStringList keys{switchKey, colorKey};
+    connect(l, &FieldLabel::resetRequested, this, [this, keys, label] { m_model->resetToDefault(keys, QStringLiteral("Reset ") + label); });
+    connect(cb, &QCheckBox::clicked, this, [this, switchKey, cb] {
+        const bool on = cb->checkState() != Qt::Unchecked;
+        cb->setTristate(false);
+        cb->setChecked(on);
+        commitValue(switchKey, on);
+    });
+    colorGesture(colorKey, well);
+    bind(switchKey, row, [this, switchKey, colorKey, cb, well, l] {
+        const props::FieldValue on = m_model->value(switchKey), v = m_model->value(colorKey);
+        cb->setTristate(on.mixed);
+        if (on.mixed)
+            cb->setCheckState(Qt::PartiallyChecked);
+        else
+            cb->setChecked(on.value.toBool());
+        if (v.mixed)
+            well->setMixed();
+        else if (v.available)
+            well->setColor(listOf(v.value));
+        well->setEnabled(on.mixed || on.value.toBool());
+        l->setNonDefault(m_model->isNonDefault(switchKey) || m_model->isNonDefault(colorKey));
+    });
+    return row;
+}
+
 QWidget *EditorForm::addLine(const QString &key, const QString &labelIn)
 {
     auto *le = new QLineEdit(this);
+    m_lines.insert(key, le);
     FieldLabel *l = nullptr;
     QWidget *row = makeRow(labelFor(key, labelIn), key, le, &l);
     connect(le, &QLineEdit::editingFinished, this, [this, key, le] {
@@ -692,8 +807,12 @@ QWidget *EditorForm::addTextEdit(const QString &key, const QString &labelIn, int
 {
     auto *te = new CommitTextEdit(this);
     te->setFixedHeight(height);
+    // A text edit wants to grow; with a fixed height that made its row take every spare pixel
+    // of the form, the box centred in a tall empty area. The row is as high as the box.
+    te->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     FieldLabel *l = nullptr;
     QWidget *row = makeRow(labelFor(key, labelIn), key, te, &l);
+    row->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     // The view follows every keystroke; focus-out or Ctrl+Enter closes the one undo step (P§8).
     connect(te, &CommitTextEdit::typed, this, [this, key](const QString &t) {
         if (!m_model->gestureActive())

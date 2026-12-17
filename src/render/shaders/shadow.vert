@@ -58,7 +58,7 @@ layout(location = 0) out vec2 vTex;
 
 void main()
 {
-    vec2 src = u.flags.w > 0.5 ? aPos.xy : aUv;
+    vec2 src = abs(u.flags.w - 1.0) < 0.5 ? aPos.xy : aUv; // generated mappings: the vertex coordinates [I]
     vTex = vec2(dot(u.texRow0.xyz, vec3(src, 1.0)), dot(u.texRow1.xyz, vec3(src, 1.0)));
     gl_Position = sm.viewProj * (u.model * vec4(aPos, 1.0));
 }

@@ -17,6 +17,8 @@ namespace obc::codec {
 // Picture 0591 (AD§2.2): rows bottom-up, no padding, OpenGL pixel format.
 struct ImagePicture {
     static constexpr quint32 GlRgba = 0x1908, GlRgb = 0x1907, GlLuminance = 0x1909;
+    // One- and two-channel pictures (AD§2.2, RT§2.5.1): alpha only; luminance then alpha.
+    static constexpr quint32 GlAlpha = 0x1906, GlLuminanceAlpha = 0x190A;
     // Float pictures (HDR environment images): little-endian f32 / f16 per channel.
     static constexpr quint32 GlRgba32F = 0x8814, GlRgb32F = 0x8815, GlRgba16F = 0x881A, GlRgb16F = 0x881B;
     quint32 width = 0;

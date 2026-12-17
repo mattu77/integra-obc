@@ -93,6 +93,9 @@ struct ViaLinkName {
 };
 
 struct ViaUnit {
+    // A writer of the original software cuts a unit into fragments of at most
+    // this many bytes (AR§5.4); its reader stops at a longer one.
+    static constexpr qsizetype MaxFragment = 51200;
     struct Fragment {
         quint16 index = 0;
         QByteArray data;
@@ -109,6 +112,10 @@ struct ViaUnit {
     QByteArray name() const { return attributes.value(0); }
     QByteArray bytes() const; // fragments concatenated (= the blob's unit bytes)
     qsizetype dataSize() const;
+    // Replaces the unit's bytes: fragments 0, 1, … of MaxFragment bytes, the
+    // last one shorter, none for an empty unit; sets `size`. Every writer of
+    // an archive goes through here.
+    void setBytes(const QByteArray &bytes);
 };
 
 struct ViaFile {

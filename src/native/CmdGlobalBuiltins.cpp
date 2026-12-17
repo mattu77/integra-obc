@@ -315,7 +315,12 @@ Reply Commands::globalBuiltIn(Container &k, const QString &kind, ParsedCommand &
     // --- add / remove / presence -----------------------------------------------------
     if (steps.isEmpty()) {
         if (cb) {
-            if (set && c.args.value(0) == QStringLiteral("%1*%1").arg(kind)) {
+            // Window Mask (PWM§2 [V]): the location decides — `SET`, `SET abc` and the id all add
+            // it, and adding one that is there keeps it and its values.
+            const bool anyArgument = kind == QLatin1String("WINDOW_MASK");
+            if (set && anyArgument && present)
+                return ok();
+            if (set && (anyArgument || c.args.value(0) == QStringLiteral("%1*%1").arg(kind))) {
                 Element *c0 = &k.mut().el;
                 removeChildren(c0, cb->object);
                 if (!kid(c0, cb->flag))
@@ -367,8 +372,17 @@ Reply Commands::globalBuiltIn(Container &k, const QString &kind, ParsedCommand &
             return present ? ok(C + u'*' + kind) : ok();
         return fail(why::invalidCommand(v));
     }
-    if (!present)
+    if (!present) {
+        // PWM§2 [V]: without the built-in ACTIVE answers 0 and a SET of it does nothing;
+        // every other property is the location error.
+        if (kind == QLatin1String("WINDOW_MASK") && prop == QLatin1String("ACTIVE") && (get || set))
+            return get ? ok(QStringLiteral("0")) : ok();
         return fail(why::atLocation(kind));
+    }
+    const bool windowMask = kind == QLatin1String("WINDOW_MASK");
+    // A location without a verb is answered with the location (PWM§2 [V]).
+    if (windowMask && v.isEmpty())
+        return fail(why::invalidCommand(c.location));
 
     if (prop == QLatin1String("OBJECT_TYPE") && get)
         return ok(QString::fromLatin1(cb ? cb->objectType : sk->objectType));
@@ -380,6 +394,8 @@ Reply Commands::globalBuiltIn(Container &k, const QString &kind, ParsedCommand &
         if (get)
             return ok(getU8(flagEl(false), 1) ? QStringLiteral("1") : QStringLiteral("0"));
         if (set) {
+            if (windowMask && c.args.isEmpty())
+                return fail(why::arguments()); // PWM§2 [V]
             setU8(flagEl(true), boolArg(c.args) ? 1 : 0);
             return changed();
         }
@@ -558,38 +574,73 @@ Reply Commands::globalBuiltIn(Container &k, const QString &kind, ParsedCommand &
             if (!set)
                 return fail(why::invalidCommand(v));
             QString why;
-            const auto f = parseFloats(c.args, 2, &why);
+            const auto f = parseFloats(c.args.mid(0, 2), 2, &why); // further numbers are ignored (PWM§2 [V])
             if (!f)
                 return fail(why);
             setF32(child(true, a), (*f)[0]);
             setF32(child(true, b), (*f)[1]);
             return changed();
         }
-        if (prop == QLatin1String("TRACK*ACTIVE"))
+        if (prop == QLatin1String("TRACK*ACTIVE")) {
+            if (set && c.args.isEmpty())
+                return fail(why::arguments());
             return boolField(RD(0x0A06), 0);
-        if (prop == QLatin1String("TRACK*OBJECT_ORIGIN"))
+        }
+        if (prop == QLatin1String("TRACK*OBJECT_ORIGIN")) {
+            if (set && c.args.isEmpty())
+                return fail(why::arguments());
             return enumField(kOrigin, RT(1), 3, false);
+        }
         if (prop == QLatin1String("TRACK*OBJECT")) {
-            // `CONTAINER|T0/<path>` in 0A07, present only when set (PB4F§7).
+            // `CONTAINER|T0/<path>` in 0A07, present only when set (PB4F§7). GET answers the
+            // handle, a space and the container's name; a SET that names no container of the
+            // scene — nothing, a bare name, an unknown handle, text — clears it (PWM§2 [V]).
             if (get) {
                 const QString ref = getString(child(false, 0x0A07));
                 if (ref.isEmpty())
                     return ok();
                 Scene *s = m_rt.scene(k.scene);
                 Container *t = s ? m_rt.byPath(*s, ref.section(QLatin1String("T0/"), 1)) : nullptr;
-                return ok(t ? loc(t->handle) : QString());
+                return ok(t ? loc(t->handle) + u' ' + getString(kid(&t->get().el, 0x0317)) : QString());
             }
             if (!set)
                 return fail(why::invalidCommand(v));
             const QString t = c.raw.trimmed();
             Element *h = holder(true);
-            if (t.isEmpty()) {
+            // A container handle, or the scene's tree path `#s*TREE*$name` / `#s*TREE*/1/2`.
+            Container *target = nullptr;
+            Scene *own = m_rt.scene(k.scene);
+            const QStringList parts = t.split(u'*');
+            if (parts.size() == 1 && t.startsWith(u'#')) {
+                target = containerOf(t);
+            } else if (own && parts.size() == 3 && parts[1] == QLatin1String("TREE") && sceneOf(parts[0]) == own) {
+                if (parts[2].startsWith(u'/')) {
+                    target = m_rt.byPath(*own, parts[2].mid(1));
+                } else if (parts[2].startsWith(u'$')) {
+                    const QList<Container *> *level = &own->roots;
+                    for (const QString &n : parts[2].mid(1).split(u'$')) {
+                        std::function<Container *(const QList<Container *> &)> find = [&](const QList<Container *> &l) -> Container * {
+                            for (Container *x : l) {
+                                if (getString(kid(&x->get().el, 0x0317)) == n)
+                                    return x;
+                                if (Container *f = find(x->children))
+                                    return f;
+                            }
+                            return nullptr;
+                        };
+                        target = find(*level);
+                        if (!target)
+                            break;
+                        level = &target->children;
+                    }
+                }
+            }
+            if (target && target->scene != k.scene)
+                target = nullptr;
+            if (!target) {
                 removeChildren(h, 0x0A07);
                 return changed();
             }
-            Container *target = containerOf(t);
-            if (!target)
-                return fail(why::invalidLocation());
             const QString ref = QStringLiteral("CONTAINER|T0/") + m_rt.pathOf(*target);
             if (Element *e = kid(h, 0x0A07))
                 setString(e, ref);

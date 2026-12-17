@@ -41,22 +41,33 @@ QList<FolderRecord> parseFolderPool(const QByteArray &blob, int count, qint32 ma
 {
     QList<FolderRecord> out;
     BlobReader r(blob);
-    const bool full = (mask & 0x600) != 0;
-    const bool withOwner = (mask & 0x10) != 0;
+    // G§7.5: id and a zero byte, then one field per set bit in ascending bit order.
     for (int i = 0; i < count && r.ok() && !r.atEnd(); ++i) {
         FolderRecord f;
         f.id = r.uuid();
         r.u8();
-        f.name = r.lstring();
-        f.kind = r.u8();
-        r.u8();
-        if (withOwner)
+        if (mask & 0x2)
+            f.name = r.lstring();
+        if (mask & 0x4)
+            f.kind = r.u16();
+        if (mask & 0x8)
+            r.u16(); // access
+        if (mask & 0x10)
             f.owner = r.u16();
-        f.childCount = r.u32();
-        if (full) {
+        if (mask & 0x20)
+            r.u16();
+        if (mask & 0x40)
+            f.childCount = r.u32();
+        if (mask & 0x80)
+            r.skip(8);
+        if (mask & 0x100)
+            r.skip(42);
+        if (mask & 0x200)
             f.created = r.u32();
+        if (mask & 0x400)
             f.modified = r.u32();
-        }
+        if (mask & 0x800)
+            r.u16();
         if (r.ok())
             out.append(f);
     }

@@ -850,6 +850,174 @@ void PropSelfTest::run(const QString &imagePathIn, int holdMs, std::function<voi
                  });
              });
          }},
+        {QStringLiteral("shader plugin page (SoftMask)"),
+         [this, cp, s, link, loc, grab](Next next) {
+             // A shader dragged from the Plugins panel onto the row (ui/scene-tree.md §3.5,
+             // specs/plugins/shaders.md PSH§2.5): `SHADER SET` in an undo bracket, the row's item with
+             // the class of its icon, then the generated page with the Active box.
+             s->addProperty({m_rect}, PropertySource::fromId(QStringLiteral("BUILT_IN*SHADER*SoftMask"), QStringLiteral("SoftMask")));
+             waitIdle([this, cp, s, link, loc, grab, next] {
+                 link->send(loc(m_rect) + QStringLiteral("*SHADER GET"), this, [this, cp, s, loc, grab, next](const EngineReply &r) {
+                 check(r.ok() && r.payload.trimmed() == loc(m_rect) + QStringLiteral("*SHADER*SoftMask"), QStringLiteral("shader added by the drop path (SHADER GET %1)").arg(r.payload.trimmed()));
+                 check(s->undoState().undoLabel().endsWith(QLatin1String("Add SoftMask")), QStringLiteral("undo step \"Add SoftMask\" (%1)").arg(s->undoState().undoLabel()));
+                 const SceneTreeRow *row = s->model()->row(m_rect);
+                 QString cls;
+                 for (const TreeItem &i : row ? row->items : QList<TreeItem>{})
+                     if (i.isShader())
+                         cls = i.cls;
+                 check(cls == QLatin1String("SoftMask"), QStringLiteral("tree row carries the shader with its class (%1)").arg(cls));
+                 waitIdle([this, cp, loc, grab, next] {
+                     select(m_rect, QStringLiteral("SHADER"), [this, cp, loc, grab, next] {
+                         check(cp->currentKind() == EditorKind::ShaderPlugin, QStringLiteral("generated shader page shown (SoftMask)"));
+                         PluginEditorModel *pm = cp->currentPage() ? cp->currentPage()->pluginModel() : nullptr;
+                         if (!pm) {
+                             next();
+                             return;
+                         }
+                         QStringList names, labels;
+                         for (const plugin::ParamDescriptor &d : pm->params()) {
+                             if (d.type == plugin::ParamType::Info)
+                                 continue; // the class's info text, the last entry of every descriptor
+                             names << d.name;
+                             labels << d.label();
+                         }
+                         check(names == QStringList{QStringLiteral("Progress"), QStringLiteral("Rotation"), QStringLiteral("KeepAspect"), QStringLiteral("CenterX"),
+                                                    QStringLiteral("CenterY"), QStringLiteral("GradientWidth"), QStringLiteral("Invert"),
+                                                    QStringLiteral("MirrorGradient"), QStringLiteral("Blank"), QStringLiteral("trackedObject")},
+                               QStringLiteral("SoftMask parameters as declared (%1)").arg(names.join(u' ')));
+                         check(labels.value(2) == QLatin1String("Keep Aspect") && labels.value(9) == QLatin1String("Tracking"),
+                               QStringLiteral("SoftMask labels (%1)").arg(labels.join(QStringLiteral(" | "))));
+                         const int t = pm->indexOf(QStringLiteral("trackedObject"));
+                         check(t >= 0 && pm->params()[t].type == plugin::ParamType::Container, QStringLiteral("Tracking is a container reference"));
+                         check(pm->hasActive() && pm->active(), QStringLiteral("shader Active shown and on after SHADER SET"));
+                         pm->commit(QStringLiteral("Rotation"), 51);
+                         pm->commit(QStringLiteral("GradientWidth"), 16);
+                         pm->commit(QStringLiteral("Invert"), true);
+                         pm->commit(QStringLiteral("trackedObject"), loc(m_rect));
+                         waitIdle([this, pm, loc, grab, next] {
+                             grab(QStringLiteral("plugin-shader"));
+                             waitIdle([this, pm, loc, next] { // the picture is taken before the shader is switched off
+                             expectNum(QStringLiteral("shader FLOAT Rotation = 51"), loc(m_rect) + QStringLiteral("*SHADER*Rotation"), 51, [this, pm, loc, next] {
+                                 expectEq(QStringLiteral("shader BOOL Invert = 1"), loc(m_rect) + QStringLiteral("*SHADER*Invert"), QStringLiteral("1"), [this, pm, loc, next] {
+                                     expectEq(QStringLiteral("shader Tracking = the container"), loc(m_rect) + QStringLiteral("*SHADER*trackedObject"), loc(m_rect), [this, pm, loc, next] {
+                                         pm->setActive(false);
+                                         waitIdle([this, pm, loc, next] {
+                                             expectEq(QStringLiteral("shader switched off"), loc(m_rect) + QStringLiteral("*SHADER*ACTIVE"), QStringLiteral("0"), [this, pm, next] {
+                                                 pm->setActive(true);
+                                                 waitIdle(next, 400);
+                                             });
+                                         });
+                                     });
+                                 });
+                             });
+                             }, 500);
+                         });
+                     });
+                 }, 300);
+                 });
+             });
+         }},
+        {QStringLiteral("shader plugin page (FilterColorBalance)"),
+         [this, cp, s, link, loc, grab](Next next) {
+             // PSH§1.5: the four declared parameters with the original's labels; the hidden Mode
+             // (not in the descriptor) has no row.
+             link->send(loc(m_rect) + QStringLiteral("*SHADER SET BUILT_IN*SHADER*FilterColorBalance"), this, [this, cp, s, loc, grab, next](const EngineReply &r) {
+                 check(r.ok(), QStringLiteral("SHADER SET BUILT_IN*SHADER*FilterColorBalance"));
+                 s->refresh();
+                 waitIdle([this, cp, loc, grab, next] {
+                     select(m_rect, QStringLiteral("SHADER"), [this, cp, loc, grab, next] {
+                         check(cp->currentKind() == EditorKind::ShaderPlugin, QStringLiteral("generated shader page shown (FilterColorBalance)"));
+                         PluginEditorModel *pm = cp->currentPage() ? cp->currentPage()->pluginModel() : nullptr;
+                         if (!pm) {
+                             next();
+                             return;
+                         }
+                         QStringList names, labels;
+                         for (const plugin::ParamDescriptor &d : pm->params()) {
+                             if (d.type == plugin::ParamType::Info)
+                                 continue;
+                             names << d.name;
+                             labels << d.label();
+                         }
+                         const QStringList four{QStringLiteral("Brightness"), QStringLiteral("Contrast"), QStringLiteral("Saturation"), QStringLiteral("Hue")};
+                         check(names == four, QStringLiteral("FilterColorBalance parameters as declared, no Mode row (%1)").arg(names.join(u' ')));
+                         check(labels == four, QStringLiteral("FilterColorBalance labels (%1)").arg(labels.join(QStringLiteral(" | "))));
+                         check(pm->hasActive() && pm->active(), QStringLiteral("shader Active shown and on after SHADER SET"));
+                         pm->commit(QStringLiteral("Brightness"), 76);
+                         pm->commit(QStringLiteral("Hue"), 19);
+                         waitIdle([this, loc, grab, next] {
+                             grab(QStringLiteral("plugin-shader-colorbalance"));
+                             waitIdle([this, loc, next] {
+                                 expectNum(QStringLiteral("shader FLOAT Brightness = 76"), loc(m_rect) + QStringLiteral("*SHADER*Brightness"), 76, [this, loc, next] {
+                                     expectNum(QStringLiteral("shader FLOAT Hue = 19"), loc(m_rect) + QStringLiteral("*SHADER*Hue"), 19, [this, loc, next] {
+                                         expectEq(QStringLiteral("hidden Mode untouched"), loc(m_rect) + QStringLiteral("*SHADER*Mode"), QStringLiteral("0"), next);
+                                     });
+                                 });
+                             }, 500);
+                         });
+                     });
+                 }, 300);
+             });
+         }},
+        {QStringLiteral("shader plugin page (FilterBlur)"),
+         [this, cp, s, link, loc, grab](Next next) {
+             // PB4G§2.1.3: Quality (Low / Normal / High) and Range.
+             link->send(loc(m_rect) + QStringLiteral("*SHADER SET BUILT_IN*SHADER*FilterBlur"), this, [this, cp, s, loc, grab, next](const EngineReply &r) {
+                 check(r.ok(), QStringLiteral("SHADER SET BUILT_IN*SHADER*FilterBlur"));
+                 s->refresh();
+                 waitIdle([this, cp, loc, grab, next] {
+                     select(m_rect, QStringLiteral("SHADER"), [this, cp, loc, grab, next] {
+                         check(cp->currentKind() == EditorKind::ShaderPlugin, QStringLiteral("generated shader page shown (FilterBlur)"));
+                         PluginEditorModel *pm = cp->currentPage() ? cp->currentPage()->pluginModel() : nullptr;
+                         if (!pm) {
+                             next();
+                             return;
+                         }
+                         QStringList names;
+                         for (const plugin::ParamDescriptor &d : pm->params())
+                             if (d.type != plugin::ParamType::Info)
+                                 names << d.name;
+                         check(names == QStringList{QStringLiteral("Quality"), QStringLiteral("Range")}, QStringLiteral("FilterBlur parameters as declared (%1)").arg(names.join(u' ')));
+                         const int q = pm->indexOf(QStringLiteral("Quality"));
+                         check(q >= 0 && pm->params()[q].type == plugin::ParamType::Radio, QStringLiteral("Quality is a choice"));
+                         pm->commit(QStringLiteral("Quality"), 2);
+                         pm->commit(QStringLiteral("Range"), 100);
+                         waitIdle([this, loc, grab, next] {
+                             grab(QStringLiteral("plugin-shader-blur"));
+                             waitIdle([this, loc, next] {
+                                 expectEq(QStringLiteral("shader RADIO Quality = 2"), loc(m_rect) + QStringLiteral("*SHADER*Quality"), QStringLiteral("2"), [this, loc, next] {
+                                     expectNum(QStringLiteral("shader FLOAT Range = 100"), loc(m_rect) + QStringLiteral("*SHADER*Range"), 100, next);
+                                 });
+                             }, 500);
+                         });
+                     });
+                 }, 300);
+             });
+         }},
+        {QStringLiteral("shader removed from the row, undone"),
+         [this, s, loc](Next next) {
+             // The icon's menu / the trash: `#c*SHADER DELETE` (P-14) in an undo bracket.
+             const SceneTreeRow *row = s->model()->row(m_rect);
+             TreeItem shader;
+             for (const TreeItem &i : row ? row->items : QList<TreeItem>{})
+                 if (i.isShader())
+                     shader = i;
+             check(shader.isShader() && shader.cls == QLatin1String("FilterBlur"), QStringLiteral("row shows the replacing shader (%1)").arg(shader.cls));
+             s->deleteProperty(m_rect, shader);
+             waitIdle([this, s, loc, next] {
+                 expectEq(QStringLiteral("shader deleted"), loc(m_rect) + QStringLiteral("*SHADER"), QString(), [this, s, loc, next] {
+                     bool left = false;
+                     if (const SceneTreeRow *r = s->model()->row(m_rect))
+                         for (const TreeItem &i : r->items)
+                             left = left || i.isShader();
+                     check(!left, QStringLiteral("row without the shader icon"));
+                     s->undo();
+                     waitIdle([this, loc, next] {
+                         expectEq(QStringLiteral("delete undone"), loc(m_rect) + QStringLiteral("*SHADER"), loc(m_rect) + QStringLiteral("*SHADER*FilterBlur"), next);
+                     }, 500);
+                 });
+             });
+         }},
         {QStringLiteral("push button (INVOKE)"),
          [this, cp](Next next) {
              makeContainer(QStringLiteral("obc_prop_line"), {QStringLiteral("BUILT_IN*GEOM*2DLine")}, [this, cp, next](int h) {

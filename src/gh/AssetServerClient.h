@@ -185,6 +185,17 @@ public:
 
     // --- writes (each sends the SendUpdateIn* notifications of §10.7) -----------------
     void createFolder(const GhUuid &parent, const QString &name, QObject *ctx, Callback<GhUuid> cb);
+    // CreateSubProject, the arguments of CreateSubFolder (W§12). The parent has
+    // to be a project (the root is one): inside a folder the server refuses
+    // ("Invalid FunctionCall") and the caller makes a folder.
+    void createProject(const GhUuid &parent, const QString &name, QObject *ctx, Callback<GhUuid> cb);
+    // What Viz Artist's archive import sends after a file or folder exists
+    // (W§12a). SetDate(node, which, Unix seconds): 0 = created, 1 = modified;
+    // a time of 0 means now. SetOwner puts the access mask back to 0x0FFF, so
+    // SetAccess goes after it.
+    void setDate(const GhUuid &node, int which, quint32 seconds, QObject *ctx, Done cb);
+    void setAccess(const GhUuid &node, int access, QObject *ctx, Done cb);
+    void setOwner(const GhUuid &node, int user, QObject *ctx, Done cb);
     void renameFolder(const GhUuid &folder, const QString &name, QObject *ctx, Done cb);
     void deleteFolder(const GhUuid &parent, const GhUuid &folder, QObject *ctx, Done cb);
     void duplicateFile(const GhUuid &folder, const GhUuid &file, const QString &newName, QObject *ctx,
@@ -265,7 +276,9 @@ public:
 
     // --- links and deletes (W§4.2, §7) -----------------------------------------------------------
     // Links an existing file into another folder under `linkName`.
-    void linkFile(const GhUuid &file, const GhUuid &folder, const QString &linkName, QObject *ctx, Done cb);
+    // `asStored`: a name from an archive, sent as it is (not checked as an editor's name).
+    void linkFile(const GhUuid &file, const GhUuid &folder, const QString &linkName, QObject *ctx, Done cb,
+                  bool asStored = false);
     // Computes what a delete of `file` from `folder` would do, with all the
     // W§7.2 pre-checks; nothing is changed.
     void planDelete(const GhUuid &folder, const GhUuid &file, const GhDeleteOptions &options, QObject *ctx,

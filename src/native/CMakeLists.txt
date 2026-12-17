@@ -17,7 +17,7 @@ add_library(obcnative STATIC
     Props.cpp           Props.h
     V4Scene.h
     Commands.cpp        Commands.h
-    CmdLive.cpp CmdClip.cpp ClipPlayerControl.h
+    CmdLive.cpp CmdDynamicTexture.cpp CmdClip.cpp ClipPlayerControl.h
     CmdGfx.cpp GfxChannels.cpp GfxChannels.h
     CmdImageChannel.cpp
     CmdMain.cpp
@@ -35,6 +35,9 @@ add_library(obcnative STATIC
     CmdStage.cpp
     CmdChannel.cpp
     CmdPlugin.cpp
+    CmdClassicText.cpp
+    ClassicText.cpp     ClassicText.h
+    V4Text.cpp          V4Text.h
     CmdAssets.cpp
     CmdGeometry.cpp
     CmdFbxImport.cpp

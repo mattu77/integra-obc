@@ -387,6 +387,21 @@ SceneTexture decodeTexture(Element *t) // 0770
             s.builtInImage = QString::fromUtf8(p.mid(2, readU16(p.constData())));
         s.liveChannel = mediaPictureOfImageName(s.builtInImage); // Live n, or 32 + Clip n (CL§3.1)
     }
+    if (Element *img = kid(kid(kid(t, 0x078B), 0x0001), 0x0590)) {
+        // DT§1: the inline dynamic image.
+        const Element *kind = img->child(0x0B00);
+        s.dynamicKind = kind && kind->payloadSize() >= 4 ? readU32(kind->payload().constData()) : 0;
+        Element *pic = kid(kid(img, 0x0592), 0x0591);
+        Element *size = kid(pic, 0x0594), *fmt = kid(pic, 0x0597);
+        Element *blob = kid(kid(pic, 0x0593), Element::BlobId);
+        if (size && size->payloadSize() == 8 && fmt && fmt->payloadSize() == 4) {
+            s.dynamicWidth = readU32(size->payload().constData());
+            s.dynamicHeight = readU32(size->payload().constData() + 4);
+            s.dynamicFormat = readU32(fmt->payload().constData());
+            if (blob && blob->hasBlob)
+                s.dynamicPixels = blob->blob;
+        }
+    }
     s.channels = decodeChannels(kid(t, 0x0223));
     return s;
 }
@@ -735,6 +750,7 @@ SceneContainer decodeContainer(Element *c) // 0300
     // Classic shader slot (plugins B1): <0335 <0A80 <0623 name> <0624 …> …>>.
     if (Element *sh = kid(kid(c, 0x0335), 0x0A80))
         s.shader = decodePlugin(sh);
+    s.shaderActive = field<quint8>(kid(c, 0x0336)); // SHADER*ACTIVE (PSH§2.6 [V])
     // V4 property slots (S§6.2).
     if (Element *v = tableValue(c, 1)) {
         const quint32 cls = objectClass(kid(v, 0x0006));
@@ -971,6 +987,7 @@ void syncContainer(const SceneContainer &s)
     }
     for (const ScenePlugin &p : s.functions)
         syncPlugin(p);
+    put(s.shaderActive);
     if (s.shader)
         syncPlugin(*s.shader);
     if (s.v4Material) {
@@ -2054,11 +2071,15 @@ const SceneSettingKey kSceneSettings[] = {
     // 06B0 › 06B0 children.
     {"AO*MODE", K::Globals, 0x06FF, K::Enum, 1, "INACTIVE SSAO HBAO"},
     {"MASK_INVERT", K::Globals, 0x06A1, K::Layers},
-    // Render sequence (S§13.1) [V for 0, 1, 2, 4; the others by their place in the command's list, I].
+    // Render sequence (S§13.1, RQ§2) [V for 0 … 4; the others by their place in the command's list, I].
     {"BACKGROUND*ALPHA", K::Globals, 0x0695, K::Enum, 1,
      "VIRTUAL FULLSCREEN OVERLAY BACKGROUND_IMAGE AUTO_KEY LIBERO ARENA ARENA_LIBERO ECLIPSE EXTERNAL_VS EXTERNAL_AR "
      "ARENA_LIBERO_FILL_AND_KEY PASSTHROUGH MULTILAYER_VS MULTILAYER_XR MULTILAYER_EXTERNAL_VS"},
     {"ENABLE_SHADOWS", K::Globals, 0x0691, K::Bit16, 1, nullptr, 0x0100},
+    // Camera aspect (render/render-sequence.md RQ§3) [V 2026-12-16].
+    {"CAMERA_ASPECT", K::Globals, 0x06B4, K::Enum, 1,
+     "ASPECT_CONFIG ASPECT_4X3 ASPECT_16X9_HORIZONTAL ASPECT_16X9_VERTICAL ASPECT_USER ASPECT_FORMAT"},
+    {"USER_ASPECT", K::Globals, 0x06BC, K::F32},
     // Globals key/value table.
     {"GLOBALS*TONEMAPPING", K::GlobalsTable, 1, K::U8},
     {"GLOBALS*GAMMA_CORRECTION", K::GlobalsTable, 4, K::U8},

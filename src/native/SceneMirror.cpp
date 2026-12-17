@@ -331,6 +331,12 @@ render::BoundingBox SceneMirror::subtreeBox(qint64 handle)
     return n ? live().box(*n) : render::BoundingBox{};
 }
 
+render::BoundingBox SceneMirror::measuredBox(qint64 handle)
+{
+    render::LiveNode *n = node(handle);
+    return n ? live().measuredBox(*n) : render::BoundingBox{};
+}
+
 SceneMirror::Stats SceneMirror::stats(qint64 handle)
 {
     Stats s;
@@ -347,7 +353,13 @@ SceneMirror::Stats SceneMirror::stats(qint64 handle)
                 walk(k);
             return;
         }
-        if (auto mesh = live().geometryMesh(*n)) {
+        if (n->geometry.source == render::LiveGeometry::ClassicText) {
+            // Texture text counts its quads, a drop shadow its own glyphs (TE§2.2, §3.2).
+            int vertices = 0, primitives = 0;
+            live().textStatistics(*n, &vertices, &primitives);
+            s.vertices += vertices;
+            s.primitives += primitives;
+        } else if (auto mesh = live().geometryMesh(*n)) {
             s.vertices += mesh->vertexCount();
             s.primitives += mesh->primitiveCount();
         }

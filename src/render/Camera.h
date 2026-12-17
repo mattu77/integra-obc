@@ -48,6 +48,16 @@ struct CameraParams {
     Vec3d projectNdc(const Vec3d &world, bool *inFront = nullptr) const;
     // Continuous pixel coordinates (origin top-left) in a W × H viewport (RC§2).
     static std::array<double, 2> ndcToPixel(const Vec3d &ndc, double width, double height);
+
+    // The scene's CAMERA_ASPECT (render/render-sequence.md RQ§3): `aspect` the frustum aspect A
+    // (0: the configured / output format's — ASPECT_CONFIG, ASPECT_FORMAT), `verticalCut` the
+    // vertical field of view reduced to 2·atan(tan(fovy/2)·3/4) (ASPECT_16X9_VERTICAL).
+    struct SceneAspect {
+        double aspect = 0;
+        bool verticalCut = false;
+    };
+    static SceneAspect sceneAspect(const codec::SceneGlobals &globals);
+    static double cutFovy(double fovy);
 };
 
 } // namespace obc::render

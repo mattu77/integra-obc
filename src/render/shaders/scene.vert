@@ -1,20 +1,27 @@
 #version 440
 // OBC Renderer: one shader for every draw item (specs/render/materials-lighting.md,
 // cited RM§n). V3: classic per-vertex lighting (Gouraud, RM§2), unlit
-// max(D, 0.2·A) (RM§3), white without material; V4: base colour, lit per
+// colour in u.base (RM§3), white without material; V4: base colour, lit per
 // fragment (RM§6). The CPU reference of the same formulas is Shading.cpp.
 
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in vec4 aColor;
+#ifdef OBC_SHARP
+// Sharp text (specs/render/text-v4.md TV§7.1; SharpText.h, SharpVertex): one quad per glyph.
+layout(location = 4) in vec4 aGlyph; // xy: the corner in em units of the glyph, zw: column and row of its record in the curve texture
+layout(location = 5) in vec4 aAxisX; // xyz: one em along the glyph's x axis in object space, w: −1 left / +1 right corner
+layout(location = 6) in vec4 aAxisY; // xyz: one em along its y axis, w: −1 bottom / +1 top corner
+#else
 layout(location = 4) in vec3 aTangent; // custom geometry (R2i, AD§3.1); zero: none
+#endif
 
 layout(std140, binding = 0) uniform Draw {
     mat4 mvp;
     mat4 model;
     mat4 normalMatrix;
-    vec4 toViewer;     // world direction to the infinite viewer
+    vec4 toViewer;     // world direction to the infinite viewer; w: 1 the vertex colour of a material-less V4 item is a display value (V4 text)
     vec4 cameraPos;    // xyz camera position, w 1 perspective / 0 orthogonal
     vec4 extra;        // x: faces (PRX§1.5): sign + front = gl_FrontFacing, − the opposite; |x| − 1
                        //    bit 0 back faces culled, bit 1 V3 two-sided lighting; 0 none,
@@ -26,11 +33,13 @@ layout(std140, binding = 0) uniform Draw {
     vec4 base;         // V4 base colour
     vec4 v4diffuse;
     vec4 params;       // x shininess, y item alpha, z material (0 white, 1 classic, 2 Phong, 3 PBR), w lit
-    vec4 flags;        // x V4, y textured, z environment (0 modulate, 1 decal, 2 blend, 3 add), w linear mapping
+    vec4 flags;        // x V4, y textured, z environment (0 modulate, 1 decal, 2 blend, 3 add, 4 add signed, 5 replace),
+                       // w mapping (0 vertex, 1 linear, 3 sphere, 4 spheric, 5 cylindric, 6 cube; RT§2.6)
     vec4 texRow0;      // st = (dot(row0.xyz, (src, 1)), dot(row1.xyz, (src, 1)))
     vec4 texRow1;
     vec4 constColor;
-    vec4 counts;       // x classic lights, y V4 lights, z vertex colour replaces, w id pass
+    vec4 counts;       // x classic lights, y V4 lights, z vertex colour (1 replaces the material, 2 tints a V4 material,
+                       //    3 classic: vertices with a zero normal are flat in their own colour), w id pass
     vec4 idColor;
     vec4 lightPos[8];   // w: type (1 local, 2 spot, 3 infinite)
     vec4 lightDir[8];   // w: spot cutoff (degrees)
@@ -57,11 +66,17 @@ layout(location = 2) out vec3 vNormal;
 layout(location = 3) out vec3 vWorldPos;
 layout(location = 4) out vec3 vTangent; // world space
 layout(location = 5) out vec4 vColorBack; // V3 two-sided lighting: the colour lit with −N (PRX§1.3)
+#ifdef OBC_SHARP
+layout(location = 6) out vec2 vEm;         // the fragment's place in the glyph, em units
+layout(location = 7) flat out vec2 vRecord; // column and row of the glyph's record
+#endif
+layout(location = 8) out vec3 vReflect;    // classic CUBE mapping: the reflection vector, per vertex (RT§2.6)
 
-// Classic per-vertex lighting (RM§2) with the normal n.
-vec3 classicLit(vec3 n, vec3 worldPos)
+// Classic per-vertex lighting (RM§2) with the normal n and the material's ambient and
+// diffuse colours.
+vec3 classicLit(vec3 n, vec3 worldPos, vec3 ambient, vec3 diffuse)
 {
-    vec3 col = u.emission.rgb + 0.2 * u.ambient.rgb; // global ambient 0.2 (RM§2)
+    vec3 col = u.emission.rgb + 0.2 * ambient; // global ambient 0.2 (RM§2)
     vec3 v = normalize(u.toViewer.xyz);
     int count = int(u.counts.x + 0.5);
     for (int i = 0; i < count; ++i) {
@@ -84,19 +99,78 @@ vec3 classicLit(vec3 n, vec3 worldPos)
         vec3 h = normalize(L + v);
         float nh = max(dot(n, h), 0.0);
         float s = u.params.x > 0.0 ? pow(nh, u.params.x) : 1.0;
-        col += spot * u.lightColor[i].rgb * (u.diffuse.rgb * nl + u.specular.rgb * s);
+        col += spot * u.lightColor[i].rgb * (diffuse * nl + u.specular.rgb * s);
     }
     return clamp(col, 0.0, 1.0);
 }
 
 void main()
 {
-    vec4 worldPos = u.model * vec4(aPos, 1.0);
-    vec3 n = normalize((u.normalMatrix * vec4(aNormal, 0.0)).xyz);
+#ifdef OBC_SHARP
+    // The quad covers the outline's box; the pixels of the edge's antialiasing lie up to half a
+    // pixel outside it (and a multisampled pixel is drawn when the quad covers any of its
+    // samples). So each corner moves outwards along the glyph's axes by 1.5 pixels, found from
+    // the screen-space derivative of the two axes at the corner; at most one em (a glyph seen
+    // edge-on). u.stageInfo.yz is the frame size.
+    vec3 pos = aPos;
+    vec2 em = aGlyph.xy;
+    {
+        vec4 p0 = u.mvp * vec4(aPos, 1.0);
+        vec4 dx = u.mvp * vec4(aAxisX.xyz, 0.0), dy = u.mvp * vec4(aAxisY.xyz, 0.0);
+        if (p0.w > 1e-6) {
+            vec2 halfFrame = 0.5 * u.stageInfo.yz;
+            vec2 sx = (dx.xy * p0.w - p0.xy * dx.w) / (p0.w * p0.w) * halfFrame; // pixels per em along x
+            vec2 sy = (dy.xy * p0.w - p0.xy * dy.w) / (p0.w * p0.w) * halfFrame;
+            float area = max(abs(sx.x * sy.y - sx.y * sy.x), 1e-12);
+            vec2 pad = min(1.5 * vec2(length(sy), length(sx)) / area, vec2(1.0)) * vec2(aAxisX.w, aAxisY.w);
+            pos += aAxisX.xyz * pad.x + aAxisY.xyz * pad.y;
+            em += pad;
+        }
+    }
+    vEm = em;
+    vRecord = aGlyph.zw;
+    vec3 aTangent = vec3(0.0);
+#else
+    vec3 pos = aPos;
+#endif
+    vec4 worldPos = u.model * vec4(pos, 1.0);
+    // A text's shadow in the text's own draw item (TE§14): its vertices carry no normal and are
+    // drawn in their vertex colour alone, unlit, whatever the item's material.
+    // Vertex colour modes (u.counts.z): 1 replaces the material, 2 tints a V4 material, 3 flat
+    // shadow vertices, 4 the colour is a lit classic material's ambient and diffuse (a lit
+    // text in a colour of its own, TE§4.2: its specular term stays untinted), 5 = 3 and 4.
+    bool flatVertex = (u.counts.z > 2.5 && u.counts.z < 3.5 || u.counts.z > 4.5) && dot(aNormal, aNormal) < 0.25;
+    bool vertexMaterial = u.counts.z > 3.5;
+    vec3 n = flatVertex ? vec3(0.0, 0.0, 1.0) : normalize((u.normalMatrix * vec4(aNormal, 0.0)).xyz);
     vNormal = n;
     vWorldPos = worldPos.xyz;
     vTangent = (u.model * vec4(aTangent, 0.0)).xyz;
-    vec2 src = u.flags.w > 0.5 ? aPos.xy : aUv;
+    // Classic texture coordinates (RT§2.2, §2.6), per vertex and interpolated.
+    int mapping = int(u.flags.w + 0.5);
+    vec2 src = mapping == 1 ? pos.xy : aUv;
+    vReflect = vec3(0.0, 0.0, 1.0);
+    if (mapping >= 3) {
+        // The eye vector and the reflection in world space (= eye space for the measured,
+        // unrotated camera [I]).
+        vec3 e = u.cameraPos.w > 0.5 ? normalize(worldPos.xyz - u.cameraPos.xyz) : -normalize(u.toViewer.xyz);
+        vec3 r = e - 2.0 * dot(n, e) * n;
+        const float TwoPi = 6.28318530718;
+        const float OnePi = 3.14159265359;
+        if (mapping == 3) {        // SPHERE: the OpenGL sphere map (t scaled by w/h in texRow1)
+            float m = 2.0 * sqrt(r.x * r.x + r.y * r.y + (r.z + 1.0) * (r.z + 1.0));
+            src = vec2(r.x / m + 0.5, r.y / m + 0.5);
+        } else if (mapping == 4 || mapping == 5) {
+            // SPHERIC / CYLINDRIC: object-space angle; s = atan2(x, z)/2π + 0.5 taken in
+            // (−0.5, 0.5] (the flat Rectangle's vertices interpolate across 0, RT§2.6).
+            float s = atan(-pos.x, -pos.z) / TwoPi;
+            float len = length(pos);
+            float t = mapping == 4 ? (len > 0.0 ? asin(clamp(pos.y / len, -1.0, 1.0)) / OnePi + 0.5 : 0.5) : pos.y;
+            src = vec2(s, t);
+        } else {                   // CUBE: the reflection vector, looked up per fragment
+            vReflect = r;
+            src = vec2(0.0);
+        }
+    }
     vTex = vec2(dot(u.texRow0.xyz, vec3(src, 1.0)), dot(u.texRow1.xyz, vec3(src, 1.0)));
 
     vec4 c = vec4(1.0);
@@ -106,24 +180,38 @@ void main()
     if (u.counts.z > 0.5 && u.counts.z < 1.5) {
         c = aColor; // Rectangle vertex colours replace the material
     } else if (kind == 1) {
-        if (u.params.w > 0.5) {
-            c = vec4(classicLit(n, worldPos.xyz), 1.0);
-            if (abs(u.extra.x) > 2.5) // V3 two-sided lighting (PRX§1.3)
-                back = vec4(classicLit(-n, worldPos.xyz), 1.0) * aColor;
+        if (u.params.w > 0.5 && vertexMaterial) {
+            c = vec4(classicLit(n, worldPos.xyz, aColor.rgb, aColor.rgb), aColor.a);
+            if (abs(u.extra.x) > 2.5)
+                back = vec4(classicLit(-n, worldPos.xyz, aColor.rgb, aColor.rgb), aColor.a);
         } else {
-            c = vec4(clamp(max(u.diffuse.rgb, 0.2 * u.ambient.rgb), 0.0, 1.0), 1.0); // RM§3
+            if (u.params.w > 0.5) {
+                c = vec4(classicLit(n, worldPos.xyz, u.ambient.rgb, u.diffuse.rgb), 1.0);
+                if (abs(u.extra.x) > 2.5) // V3 two-sided lighting (PRX§1.3)
+                    back = vec4(classicLit(-n, worldPos.xyz, u.ambient.rgb, u.diffuse.rgb), 1.0) * aColor;
+            } else {
+                c = vec4(clamp(u.base.rgb, 0.0, 1.0), 1.0); // RM§3: the stored colour, or max(D, 0.2·A) (Shading.cpp)
+            }
+            c *= aColor; // Fade_Rectangle colour and alpha (RP§5)
         }
-        c *= aColor; // Fade_Rectangle colour and alpha (RP§5)
     } else if (kind >= 2) {
         c = vec4(u.base.rgb, 1.0); // V4 materials ignore the vertex alpha (RP§5)
         if (u.counts.z > 1.5)
             c *= aColor; // per-character TFx colour / alpha (PB4A§2.6)
     } else {
         c = aColor; // no material: white unlit (RM§1), times the vertex colour
+        // A V4 text without a material shows its colour as stored (TV§7.3, §14.1 D): the value
+        // is undone here for the output curve of the V4 pipeline (exponent 1 / 2.2, Shading.h).
+        if (v4 && u.toViewer.w > 0.5)
+            c.rgb = pow(max(c.rgb, vec3(0.0)), vec3(2.2));
+    }
+    if (flatVertex) {
+        c = aColor;
+        back = vec4(-1.0);
     }
     vColor = c;
     vColorBack = back.x < -0.5 ? c : back;
-    gl_Position = u.mvp * vec4(aPos, 1.0);
+    gl_Position = u.mvp * vec4(pos, 1.0);
     gl_Position.z -= u.extra.y * gl_Position.w;
     gl_Position.xy += u.glowOffset.xy * gl_Position.w; // a Glow splat (PB4F§1)
 }

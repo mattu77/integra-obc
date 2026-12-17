@@ -1,5 +1,7 @@
 #include "Renderer.h"
 
+#include "TextTexture.h"
+
 #include "GfxPass.h"
 #include "LivePass.h"
 
@@ -10,6 +12,7 @@
 #include "RhiMetal.h"
 #include "Shading.h"
 #include "Shadows.h"
+#include "SharpText.h"
 
 #include "pluginhost/StageComposer.h"
 
@@ -99,6 +102,7 @@ constexpr int ShadowBinding = 16;                // scene.frag shadowAtlas (R4H�
 constexpr int ShadowBlockBinding = 17;           // scene.frag Shadows block (R4H§4.3)
 constexpr quint32 ShadowBlockSize = 96;          // shadow.vert ShadowMap block
 constexpr int ShadowTransBinding = 18;           // scene.frag shadowTrans: translucent casters (R4H§4.3a)
+constexpr int SharpBinding = 19;                 // scene.frag sharpCurves: the curve store of Sharp text (TV§7.1)
 
 constexpr int MaxLights = 8;
 constexpr double DepthStep = 1.0 / (1 << 21); // NDC depth per draw item
@@ -213,6 +217,7 @@ struct SceneRenderer::Private {
 
     static constexpr quint64 EvictAfter = 120;      // meshes unused for this many frames are released
     static constexpr quint64 EvictTexturesAfter = 8; // textures (a changing text makes a new one per frame)
+    static constexpr quint64 EvictStreamsAfter = 600; // glyph atlas pages: kept across cuts between scenes
     quint64 frame = 0;
     quint64 generation = 0; // bumped when cached textures or samplers are released
 
@@ -369,6 +374,25 @@ struct SceneRenderer::Private {
     // polygon offset), made when a scene first casts a shadow.
     QShader shadowVs, shadowFs, maskFs;
     QShader fsExt; // scene.frag with OBC_EXTENDED: Texture Slot layers, shadow maps (loaded on first use)
+    // Sharp text (TV§7.1, SharpText.h): the OBC_SHARP variants of scene.vert / scene.frag (loaded
+    // with the first Sharp item), the curve store's texture — one RGBA32F texture, SharpGlyphs::Width
+    // texels wide, of which only the rows added since the last frame are uploaded — the quads'
+    // vertex buffers by content and one index buffer for every text (0 1 2, 2 1 3 per quad).
+    QShader vsSharp, fsSharp, fsSharpExt;
+    bool sharpTried = false, sharpOk = false;
+    QRhiTexture *sharpTex = nullptr;
+    int sharpRows = 0;           // the texture's height
+    qsizetype sharpTexels = 0;   // texels of the store it holds
+    QRhiShaderResourceBindings *layoutSrbSharp = nullptr, *layoutSrbSharpExt = nullptr;
+    QRhiBuffer *sharpIbuf = nullptr;
+    quint32 sharpIbufQuads = 0;
+    struct SharpGpu {
+        QRhiBuffer *vbuf = nullptr;
+        quint32 quads = 0;
+        quint64 used = 0;
+    };
+    QHash<quint64, SharpGpu> sharpMeshes; // by content
+    quint64 sharpCurveUploads = 0, sharpCurveBytes = 0, sharpMeshUploads = 0;
     QRhiShaderResourceBindings *layoutSrbExt = nullptr; // its layout (bindings 14 … 17 too)
     QRhiBuffer *shadowUbuf = nullptr; // the Shadows block (made with the extended layout)
     bool shadowUbufLive = true;       // it holds a frame's maps (else zeros: no shadows)
@@ -696,6 +720,15 @@ struct SceneRenderer::Private {
     };
     QHash<qint64, TexEntry> textures; // by QImage cache key × 2 + mip flag
     QHash<qint64, TexEntry> placeholders; // 1 × 1 average colour, by QImage cache key
+    // Glyph atlas pages of texture text (TE§3.3, TextureStream): one texture per page, kept
+    // while the page grows; only the changed cells are uploaded.
+    struct StreamEntry {
+        QRhiTexture *tex = nullptr;
+        quint64 revision = 0;
+        quint64 used = 0;
+    };
+    QHash<quint64, StreamEntry> streams;
+    quint64 streamUploads = 0, streamBytes = 0; // uploads of atlas pages so far and their bytes
     // Texture Slot atlases (PTS§5), by layer content; the same QImages every
     // frame, so `textures` keeps their GPU copies.
     QHash<QByteArray, TextureSlotImages> slotImages;
@@ -763,11 +796,12 @@ struct SceneRenderer::Private {
         std::array<QRhiTexture *, LayerBindings> layerTex; // Texture Slot layers (R4H§10)
         std::array<QRhiSampler *, LayerBindings> layerSmp;
         bool ext = false; // the OBC_EXTENDED layout (bindings 14 … 16)
+        bool sharp = false; // the OBC_SHARP layout (binding 19)
         bool operator==(const SrbKey &o) const = default;
     };
     friend size_t qHash(const SrbKey &k, size_t seed = 0)
     {
-        size_t h = qHashMulti(seed, k.ubuf, k.lights, k.env, k.tex, k.mask, k.sampler, k.maskSampler, k.ext);
+        size_t h = qHashMulti(seed, k.ubuf, k.lights, k.env, k.tex, k.mask, k.sampler, k.maskSampler, k.ext, k.sharp);
         for (int i = 0; i < V4SlotCount; ++i)
             h = qHashMulti(h, k.mapTex[size_t(i)], k.mapSmp[size_t(i)]);
         for (int i = 0; i < LayerBindings; ++i)
@@ -853,6 +887,22 @@ struct SceneRenderer::Private {
         for (TexEntry &t : placeholders)
             delete t.tex;
         placeholders.clear();
+        for (StreamEntry &t : streams)
+            delete t.tex;
+        streams.clear();
+        for (SharpGpu &m : sharpMeshes)
+            delete m.vbuf;
+        sharpMeshes.clear();
+        delete sharpIbuf;
+        sharpIbuf = nullptr;
+        sharpIbufQuads = 0;
+        delete sharpTex;
+        sharpTex = nullptr;
+        sharpRows = 0;
+        sharpTexels = 0;
+        delete layoutSrbSharp;
+        delete layoutSrbSharpExt;
+        layoutSrbSharp = layoutSrbSharpExt = nullptr;
         slotImages.clear();
         for (QRhiSampler *s : samplers)
             delete s;
@@ -930,6 +980,16 @@ QRhiTexture *SceneRenderer::colourTexture() const { return d->target.colour; }
 QRhiTexture *SceneRenderer::outputTexture() const { return d->target.v4 ? d->target.output : d->target.colour; }
 bool SceneRenderer::targetIsV4() const { return d->target.v4; }
 int SceneRenderer::pendingUploads() const { return d->pendingUploads; }
+void SceneRenderer::sharpUploads(quint64 *curveUploads, quint64 *curveBytes, quint64 *meshUploads) const
+{
+    if (curveUploads)
+        *curveUploads = d->sharpCurveUploads;
+    if (curveBytes)
+        *curveBytes = d->sharpCurveBytes;
+    if (meshUploads)
+        *meshUploads = d->sharpMeshUploads;
+}
+
 bool SceneRenderer::usesHistory() const { return d->usesHistory; }
 bool SceneRenderer::usesLive() const { return d->live && d->live->usedLive(d->frame); }
 int SceneRenderer::settleFrames() const { return d->settleFrames; }
@@ -1469,8 +1529,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                             QRhiTexture *m, QRhiSampler *ms,
                             const std::array<QRhiTexture *, V4SlotCount> &mapTex, const std::array<QRhiSampler *, V4SlotCount> &mapSmp,
                             const std::array<QRhiTexture *, LayerBindings> &layerTex,
-                            const std::array<QRhiSampler *, LayerBindings> &layerSmp, bool ext) {
-        QVarLengthArray<QRhiShaderResourceBinding, 17> b;
+                            const std::array<QRhiSampler *, LayerBindings> &layerSmp, bool ext, bool sharp, QRhiTexture *sharpCurves) {
+        QVarLengthArray<QRhiShaderResourceBinding, 18> b;
         b.append(QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(0, stages, ubuf, sizeof(DrawUniforms)));
         b.append(QRhiShaderResourceBinding::sampledTexture(1, fragment, t, s));
         b.append(QRhiShaderResourceBinding::sampledTexture(2, fragment, m, ms));
@@ -1482,15 +1542,18 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         b.append(QRhiShaderResourceBinding::sampledTexture(DfgBinding, fragment, d->dfgTex, envSampler));
         b.append(QRhiShaderResourceBinding::sampledTexture(SsaoBinding, fragment, aoTex ? aoTex : d->white, envSampler));
         b.append(QRhiShaderResourceBinding::sampledTexture(SsrBinding, fragment, ssrTex ? ssrTex : d->white, envSampler));
-        if (!ext)
-            return b;
-        for (int i = 0; i < LayerBindings; ++i)
-            b.append(QRhiShaderResourceBinding::sampledTexture(LayerBinding + i, fragment, layerTex[size_t(i)], layerSmp[size_t(i)]));
-        b.append(QRhiShaderResourceBinding::sampledTexture(ShadowBinding, fragment, shadowTex ? shadowTex : d->white,
-                                                           d->sampler(QRhiSampler::Nearest, false, true, true)));
-        b.append(QRhiShaderResourceBinding::uniformBuffer(ShadowBlockBinding, fragment, d->shadowUbuf));
-        b.append(QRhiShaderResourceBinding::sampledTexture(ShadowTransBinding, fragment, shadowTransTex ? shadowTransTex : d->white,
-                                                           d->sampler(QRhiSampler::Nearest, false, true, true)));
+        if (ext) {
+            for (int i = 0; i < LayerBindings; ++i)
+                b.append(QRhiShaderResourceBinding::sampledTexture(LayerBinding + i, fragment, layerTex[size_t(i)], layerSmp[size_t(i)]));
+            b.append(QRhiShaderResourceBinding::sampledTexture(ShadowBinding, fragment, shadowTex ? shadowTex : d->white,
+                                                               d->sampler(QRhiSampler::Nearest, false, true, true)));
+            b.append(QRhiShaderResourceBinding::uniformBuffer(ShadowBlockBinding, fragment, d->shadowUbuf));
+            b.append(QRhiShaderResourceBinding::sampledTexture(ShadowTransBinding, fragment, shadowTransTex ? shadowTransTex : d->white,
+                                                               d->sampler(QRhiSampler::Nearest, false, true, true)));
+        }
+        if (sharp) // the curve store of Sharp text (TV§7.1)
+            b.append(QRhiShaderResourceBinding::sampledTexture(SharpBinding, fragment, sharpCurves ? sharpCurves : d->white,
+                                                               d->sampler(QRhiSampler::Nearest, false, true, true)));
         return b;
     };
     std::array<QRhiTexture *, V4SlotCount> whiteSlots;
@@ -1510,7 +1573,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         d->layoutStageUbuf->create();
         d->layoutSrb = rhi->newShaderResourceBindings();
         const auto b = drawBindings(d->layoutUbuf, d->layoutStageUbuf, d->lightsUbuf, envTex, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots,
-                                    whiteLayers, plainLayers, false);
+                                    whiteLayers, plainLayers, false, false, nullptr);
         d->layoutSrb->setBindings(b.begin(), b.end());
         d->layoutSrb->create();
     }
@@ -1530,11 +1593,110 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         if (!d->layoutSrbExt) {
             d->layoutSrbExt = rhi->newShaderResourceBindings();
             const auto b = drawBindings(d->layoutUbuf, d->layoutStageUbuf, d->lightsUbuf, envTex, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots,
-                                        whiteLayers, plainLayers, true);
+                                        whiteLayers, plainLayers, true, false, nullptr);
             d->layoutSrbExt->setBindings(b.begin(), b.end());
             d->layoutSrbExt->create();
         }
         return true;
+    };
+    // Sharp text (TV§7.1): the shaders, the curve texture and the index buffer, made with the
+    // first frame that has such an item; `sharpFrame` false: the frame's Sharp items are drawn
+    // from their triangles (no float textures, or a shader that did not load).
+    bool sharpFrame = false;
+    {
+        quint32 maxQuads = 0;
+        for (const DrawItem &item : scene.items)
+            if (item.sharp)
+                maxQuads = std::max(maxQuads, quint32(item.sharp->quadCount()));
+        if (maxQuads > 0) {
+            if (!d->sharpTried) {
+                d->sharpTried = true;
+                d->vsSharp = loadShader(QStringLiteral("scene_sharp.vert"));
+                d->fsSharp = loadShader(QStringLiteral("scene_sharp.frag"));
+                d->fsSharpExt = loadShader(QStringLiteral("scene_sharp_ext.frag"));
+                d->sharpOk = d->vsSharp.isValid() && d->fsSharp.isValid() && d->fsSharpExt.isValid() && rhi->isTextureFormatSupported(QRhiTexture::RGBA32F)
+                          && qgetenv("OBC_SHARP_TEXT") != "0"; // OBC_SHARP_TEXT=0: every text from its triangles (to compare)
+            }
+            sharpFrame = d->sharpOk;
+        }
+        if (sharpFrame) {
+            // The curve store: only the rows added since the last frame go to the card.
+            const SharpGlyphs &store = SharpGlyphs::instance();
+            const qsizetype texels = store.texels();
+            const int rows = int((texels + SharpGlyphs::Width - 1) / SharpGlyphs::Width);
+            int from = int(d->sharpTexels / SharpGlyphs::Width);
+            if (!d->sharpTex || rows > d->sharpRows) {
+                int height = std::max(64, d->sharpRows);
+                while (height < rows)
+                    height *= 2;
+                if (d->sharpTex) {
+                    d->sharpTex->deleteLater();
+                    d->dropSrbs(); // they name the old texture
+                }
+                d->sharpTex = rhi->newTexture(QRhiTexture::RGBA32F, QSize(SharpGlyphs::Width, height));
+                if (!d->sharpTex->create()) {
+                    delete d->sharpTex;
+                    d->sharpTex = nullptr;
+                    d->sharpRows = 0;
+                    d->sharpTexels = 0;
+                    sharpFrame = false;
+                } else {
+                    d->sharpRows = height;
+                    d->sharpTexels = 0;
+                    from = 0;
+                }
+            }
+            if (sharpFrame && texels > d->sharpTexels) {
+                const QByteArray data = store.rows(from, rows - from);
+                QRhiTextureSubresourceUploadDescription part(data);
+                part.setDestinationTopLeft(QPoint(0, from));
+                part.setSourceSize(QSize(SharpGlyphs::Width, rows - from));
+                updates->uploadTexture(d->sharpTex, QRhiTextureUploadDescription({0, 0, part}));
+                d->sharpTexels = texels;
+                ++d->sharpCurveUploads;
+                d->sharpCurveBytes += quint64(data.size());
+            }
+        }
+        if (sharpFrame && d->sharpIbufQuads < maxQuads) {
+            if (d->sharpIbuf)
+                d->sharpIbuf->deleteLater();
+            d->sharpIbufQuads = std::max<quint32>(256, maxQuads * 2);
+            QByteArray indices(qsizetype(d->sharpIbufQuads) * 6 * 4, Qt::Uninitialized);
+            quint32 *ix = reinterpret_cast<quint32 *>(indices.data());
+            for (quint32 q = 0; q < d->sharpIbufQuads; ++q)
+                for (const quint32 k : {0u, 1u, 2u, 2u, 1u, 3u})
+                    *ix++ = 4 * q + k;
+            d->sharpIbuf = rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer, quint32(indices.size()));
+            d->sharpIbuf->create();
+            updates->uploadStaticBuffer(d->sharpIbuf, std::move(indices));
+        }
+    }
+    auto sharpLayout = [&](bool ext) -> QRhiShaderResourceBindings * {
+        if (ext && !extLayout())
+            return nullptr;
+        QRhiShaderResourceBindings *&layout = ext ? d->layoutSrbSharpExt : d->layoutSrbSharp;
+        if (!layout) {
+            layout = rhi->newShaderResourceBindings();
+            const auto b = drawBindings(d->layoutUbuf, d->layoutStageUbuf, d->lightsUbuf, envTex, d->white, plainSampler, d->white, plainSampler, whiteSlots, plainSlots,
+                                        whiteLayers, plainLayers, ext, true, nullptr);
+            layout->setBindings(b.begin(), b.end());
+            layout->create();
+        }
+        return layout;
+    };
+    // The vertex buffer of a text's quads, by content: a text that did not change uploads nothing.
+    auto sharpBuffer = [&](const SharpMesh &mesh) -> QRhiBuffer * {
+        Private::SharpGpu &g = d->sharpMeshes[mesh.contentKey()];
+        if (!g.vbuf) {
+            const quint32 bytes = quint32(mesh.vertices.size() * qsizetype(sizeof(SharpVertex)));
+            g.vbuf = rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, bytes);
+            g.vbuf->create();
+            updates->uploadStaticBuffer(g.vbuf, QByteArray(reinterpret_cast<const char *>(mesh.vertices.constData()), qsizetype(bytes)));
+            g.quads = quint32(mesh.quadCount());
+            ++d->sharpMeshUploads;
+        }
+        g.used = d->frame;
+        return g.vbuf;
     };
     d->pendingUploads = 0;
     qint64 uploaded = 0;
@@ -1580,6 +1742,50 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         if (t.live > 0)
             if (QRhiTexture *lt = livePass.texture(t.live, t.mipmaps, updates, d->frame))
                 return lt;
+        if (t.stream) {
+            // A glyph atlas page: its texture stays, the cells added since are uploaded.
+            const TextureStream &st = *t.stream;
+            Private::StreamEntry &e = d->streams[st.id];
+            bool whole = false;
+            if (!e.tex) {
+                e.tex = rhi->newTexture(QRhiTexture::RGBA8, st.size, 1, QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips);
+                e.tex->create();
+                whole = true;
+            }
+            if (whole || (st.revision > e.revision && e.revision < st.base)) {
+                // The page as it is now: it may already hold the cells of later revisions.
+                quint64 revision = st.revision;
+                const QImage image = st.whole ? st.whole(&revision) : QImage();
+                if (image.size() == st.size) {
+                    updates->uploadTexture(e.tex, image);
+                    updates->generateMips(e.tex);
+                    ++d->streamUploads;
+                    d->streamBytes += quint64(image.sizeInBytes());
+                }
+                e.revision = std::max(revision, st.revision);
+            } else if (st.revision > e.revision) {
+                QVarLengthArray<QRhiTextureUploadEntry, 8> entries;
+                for (qsizetype i = qsizetype(e.revision - st.base); i < st.changed.size() && i < st.cells.size(); ++i) {
+                    const QRect r = st.changed[i];
+                    if (r.isEmpty() || !QRect(QPoint(0, 0), st.size).contains(r) || st.cells[i].size() != r.size())
+                        continue;
+                    QRhiTextureSubresourceUploadDescription cell(st.cells[i]);
+                    cell.setDestinationTopLeft(r.topLeft());
+                    entries.append({0, 0, cell});
+                    d->streamBytes += quint64(r.width()) * quint64(r.height()) * 4;
+                }
+                if (!entries.isEmpty()) {
+                    QRhiTextureUploadDescription cells;
+                    cells.setEntries(entries.cbegin(), entries.cend());
+                    updates->uploadTexture(e.tex, cells);
+                    updates->generateMips(e.tex);
+                    ++d->streamUploads;
+                }
+                e.revision = st.revision;
+            }
+            e.used = d->frame;
+            return e.tex;
+        }
         return texture(t.image, t.mipmaps);
     };
 
@@ -1613,6 +1819,10 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         QRhiTexture *tex = nullptr; // the colour texture and its sampler (the shadow pass's alpha test)
         QRhiSampler *sampler = nullptr;
         int aoLayer = 0; // SSAO (R4P§1.1): 0 none, 1 the opaque layer's, 2 the semi-transparent layer's
+        // Sharp text (DrawItem::sharp): the colour pass draws these quads; vbuf / ibuf (the
+        // glyph triangles) are null when no pass of the frame needs them.
+        QRhiBuffer *sharpVbuf = nullptr;
+        quint32 sharpIndexCount = 0;
     };
     QList<Prepared> prepared;
     bool anyAoLayerT = false; // an item is drawn into the semi-transparent SSAO layer
@@ -1695,12 +1905,12 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                         QRhiSampler *ms,
                         const std::array<QRhiTexture *, V4SlotCount> &mapTex, const std::array<QRhiSampler *, V4SlotCount> &mapSmp,
                         const std::array<QRhiTexture *, LayerBindings> &layerTex,
-                        const std::array<QRhiSampler *, LayerBindings> &layerSmp, bool ext) {
-        const Private::SrbKey key{ubuf, lightsUbuf, envAtlas, t, m, s, ms, mapTex, mapSmp, layerTex, layerSmp, ext};
+                        const std::array<QRhiSampler *, LayerBindings> &layerSmp, bool ext, bool sharp = false) {
+        const Private::SrbKey key{ubuf, lightsUbuf, envAtlas, t, m, s, ms, mapTex, mapSmp, layerTex, layerSmp, ext, sharp};
         QRhiShaderResourceBindings *&b = d->srbs[key];
         if (!b) {
             b = rhi->newShaderResourceBindings();
-            const auto list = drawBindings(ubuf, d->stageRing, lightsUbuf, envAtlas, t, s, m, ms, mapTex, mapSmp, layerTex, layerSmp, ext);
+            const auto list = drawBindings(ubuf, d->stageRing, lightsUbuf, envAtlas, t, s, m, ms, mapTex, mapSmp, layerTex, layerSmp, ext, sharp, d->sharpTex);
             b->setBindings(list.begin(), list.end());
             b->create();
         }
@@ -1916,19 +2126,30 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         Prepared p;
         p.item = &item;
         const Mesh &mesh = *item.mesh;
+        // Sharp text (TV§7.1): its quads for the colour pass. The glyph triangles of `mesh`
+        // go to the card only in a frame with a pass that draws them (ids, the pre-pass, shadow
+        // maps, Masking); a wireframe, a mask source or a shader-plugin stage draws them anyway.
+        const bool sharpItem = sharpFrame && item.sharp && item.sharp->quadCount() > 0 && !item.wireframe && !item.maskSource && !item.glowSplat
+                            && !(item.shader && item.shader->stageClass && item.shader->stageClass->stageId > 0);
+        if (sharpItem) {
+            p.sharpVbuf = sharpBuffer(*item.sharp);
+            p.sharpIndexCount = quint32(item.sharp->quadCount()) * 6;
+        }
+        const bool triangles = !sharpItem || options.idPass || prePass || shadowPlan.active() || scene.masking;
         // Vertex and index buffers by mesh content (NF§2.3): identical meshes
         // share them (a rebuilt plugin host makes equal meshes again, many
         // containers have the same geometry), and a node whose mesh changed
         // (an animated or edited parameter) hands its unshared buffers on, so
         // nothing piles up during playback.
-        Private::GpuMesh &gm = d->gpuMesh(item, updates);
+        static Private::GpuMesh noMesh;
+        Private::GpuMesh &gm = triangles ? d->gpuMesh(item, updates) : noMesh;
         p.vbuf = gm.vbuf;
         p.skinnedOnCard = gm.skin != nullptr;
         p.lines = item.wireframe;
         QRhiBuffer *&ib = p.lines ? gm.lines : gm.tri;
         quint32 &count = p.lines ? gm.lineCount : gm.triCount;
         bool &filled = p.lines ? gm.linesFilled : gm.triFilled;
-        if (!filled) {
+        if (triangles && !filled) {
             const QList<quint32> indices = p.lines ? mesh.edgeIndices() : mesh.triangleIndices();
             const quint32 size = quint32(qMax<qsizetype>(indices.size() * 4, 4));
             if (ib && ib->size() != size) {
@@ -1946,10 +2167,12 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             if (!p.lines)
                 gm.triFrom = mesh.primitives;
         }
-        if (count == 0)
+        if (triangles && count == 0 && !sharpItem)
             continue;
-        p.ibuf = ib;
-        p.indexCount = count;
+        if (triangles && count > 0) {
+            p.ibuf = ib;
+            p.indexCount = count;
+        }
 
         // Uniforms.
         DrawUniforms u{};
@@ -1960,7 +2183,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         normal.at(0, 3) = normal.at(1, 3) = normal.at(2, 3) = 0;
         normal.at(3, 0) = normal.at(3, 1) = normal.at(3, 2) = 0;
         putMatrix(u.normalMatrix, normal.toQMatrix());
-        put4(u.toViewer, toViewer.x, toViewer.y, toViewer.z, 0);
+        put4(u.toViewer, toViewer.x, toViewer.y, toViewer.z, item.vertexColourDisplay ? 1 : 0);
         put4(u.cameraPos, scene.camera.position.x, scene.camera.position.y, scene.camera.position.z,
              scene.camera.view == CameraParams::Perspective ? 1 : 0);
         const bool v4Material = item.material.kind == MaterialInfo::Phong || item.material.kind == MaterialInfo::Pbr;
@@ -1990,7 +2213,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         // SSAO (R4P§1.1): opaque V4 items read the opaque layer; semi-transparent whole
         // surfaces (the SSR pre-pass already holds some of them as opaque) their own layer.
         if (aoTex && v4Material && !item.wireframe && !item.maskSource && item.drawColour && item.depthWrite && item.gbufferWrite) {
-            if (!item.transparent || (preMaterial && ssrSurface(item)))
+            if (!item.transparent || item.sharpOpaque || (preMaterial && ssrSurface(item)))
                 p.aoLayer = 1;
             else if (d->pre.pipelineT && item.alpha > 1.0 / 255 && !(item.texture && item.texture->hasAlpha) && item.mesh && !item.mesh->vertexAlpha
                      && item.material.kind != MaterialInfo::Invisible) {
@@ -1998,15 +2221,27 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 anyAoLayerT = true;
             }
         }
-        put4(u.extra, faces, DepthStep * double(n), p.aoLayer, item.receiverAlpha);
-        // The light mask's two 16-bit halves (R4H§8) and the Masking weights (R4H§9).
+        // An opaque Sharp text takes the depth step of its place among the opaque items (DrawItem::sharpPlace).
+        double depthOrder = sharpItem && item.sharpOpaque && item.sharpPlace != -1 ? item.sharpPlace : double(n);
+        // A text's shadow behind the text's plane takes the step of its text's first item
+        // (DrawItem::textShadowBehind): an opaque text is drawn in the opaque pass, its blended
+        // shadow many items later, and the steps between them would lift the shadow over it.
+        if (item.textShadowBehind) {
+            if (const auto parts = scene.textPartsOf.constFind(item.owner); parts != scene.textPartsOf.cend())
+                for (const int m : *parts)
+                    if (m < n && !scene.items[m].textShadowBehind)
+                        depthOrder = std::min(depthOrder, double(m));
+        }
+        put4(u.extra, faces, DepthStep * depthOrder, p.aoLayer, item.receiverAlpha);
+        // The light mask's two 16-bit halves (R4H§8) and the Masking weights (RK§7: the amounts applied).
         put4(u.idColor, double(item.lightMask & 0xFFFF), double(item.lightMask >> 16), item.maskTonemap, item.maskGamma);
         const MaterialInfo &m = item.material;
         put4(u.ambient, m.ambient);
         put4(u.diffuse, m.diffuse);
         put4(u.specular, m.specular);
         put4(u.emission, m.emission);
-        put4(u.base, m.base);
+        // An unlit classic material: its colour (RM§3) in the slot of the V4 base colour.
+        put4(u.base, m.kind == MaterialInfo::Classic && !m.lit ? classicUnlit(m) : m.base);
         put4(u.v4diffuse, m.v4Diffuse);
         put4(u.params, m.shininess, item.alpha, double(m.kind), m.lit ? 1 : 0);
         // SSR of a REFLECTIVE Invisible catcher (PIM§6.3) as of a PBR surface
@@ -2081,22 +2316,29 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             case TextureInfo::Decal: env = 1; break;
             case TextureInfo::Blend: env = 2; break;
             case TextureInfo::Add: env = 3; break;
+            case TextureInfo::AddSigned: env = 4; break;
+            case TextureInfo::Replace: env = 5; break;
             default: env = 0; break;
             }
         }
-        put4(u.flags, v4 ? 1 : 0, tex ? 1 : 0, env, tex && tex->linearMapping ? 1 : 0);
+        // .w: 0 the vertex coordinates, 1 LINEAR, 3 … 6 a generated classic mapping (RT§2.6).
+        put4(u.flags, v4 ? 1 : 0, tex ? 1 : 0, env, !tex ? 0 : tex->generated ? tex->generated : tex->linearMapping ? 1 : 0);
         if (tex) {
-            put4(u.texRow0, tex->affine[0], tex->affine[1], tex->affine[2], 0);
-            put4(u.texRow1, tex->affine[3], tex->affine[4], tex->affine[5], 0);
-            put4(u.constColor, tex->constant);
+            // .w: the anisotropic rate and level bias of a glyph atlas (TE§3.3), 0 for every other texture.
+            put4(u.texRow0, tex->affine[0], tex->affine[1], tex->affine[2], tex->stream ? std::clamp(tex->anisotropy, 0.0, 16.0) : 0);
+            put4(u.texRow1, tex->affine[3], tex->affine[4], tex->affine[5], tex->stream ? tex->lodBias : 0);
+            // .w: the image's format for the classic environment (RT§2.5.1); the constant colour's
+            // alpha is not used by any environment.
+            put4(u.constColor, tex->constant[0], tex->constant[1], tex->constant[2], tex->v4 ? tex->constant[3] : double(tex->format));
         } else {
             put4(u.texRow0, 1, 0, 0, 0);
             put4(u.texRow1, 0, 1, 0, 0);
         }
         const int lights = std::min<int>(int(scene.lights.size()), MaxLights);
-        // A mask source draws only coverage: the flat (id) path of scene.frag,
-        // so no fragment of it is discarded (one-sided V4 faces, RK§1.1 [I]).
-        put4(u.counts, lights, v4LightCount, item.vertexColorReplaces ? 1 : item.mesh && item.mesh->vertexTint ? 2 : 0, item.maskSource ? 1 : 0);
+        // A mask source draws only coverage (.w = 2): scene.frag shades it as the item it is and
+        // discards the fragments whose final alpha is below the threshold of RK§1.3; both of
+        // its faces mask, and it is not clipped.
+        put4(u.counts, lights, v4LightCount, item.vertexColorReplaces ? 1 : item.mesh && item.mesh->vertexFlat ? (item.mesh->vertexMaterial ? 5 : 3) : item.mesh && item.mesh->vertexMaterial ? 4 : item.mesh && item.mesh->vertexTint ? 2 : 0, item.maskSource ? 2 : 0);
         for (int i = 0; i < lights; ++i) {
             const SceneLightInfo &l = scene.lights[i];
             put4(u.lightPos[i], l.position.x, l.position.y, l.position.z, l.type);
@@ -2116,7 +2358,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 p.stageOffset = stageUsed * stageStride;
                 std::memcpy(d->stageData.data() + p.stageOffset, st.uniforms.data(), StageBlockSize);
                 ++stageUsed;
-                put4(u.stageInfo, 0, size.width(), size.height(), rhi->isYUpInFramebuffer() ? 1 : 0);
+                // .x: the item's texture is an image, not a text's glyph atlas (the texel hook, SKA§30).
+                put4(u.stageInfo, tex && !tex->stream ? 1 : 0, size.width(), size.height(), rhi->isYUpInFramebuffer() ? 1 : 0);
                 if (st.textureCount > 0 && !st.textures[0].isNull()) {
                     maskTex = texture(st.textures[0], false);
                     const bool clamp = st.samplers[0] == OBC_SAMPLER_LINEAR_CLAMP || st.samplers[0] == OBC_SAMPLER_NEAREST_CLAMP;
@@ -2125,17 +2368,26 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 }
             }
         }
+        if (sharpItem) // the frame, for the quads' dilation by pixels (scene.vert)
+            put4(u.stageInfo, 0, size.width(), size.height(), rhi->isYUpInFramebuffer() ? 1 : 0);
         // B4f (PB4F§1, §2, §7, §9).
         {
-            const int planes = std::min<int>(6, int(item.clipPlanes.size()));
+            const int planes = item.maskSource ? 0 : std::min<int>(6, int(item.clipPlanes.size()));
             for (int i = 0; i < planes; ++i)
                 put4(u.clipPlanes[i], item.clipPlanes[i][0], item.clipPlanes[i][1], item.clipPlanes[i][2], item.clipPlanes[i][3]);
             double rectOn = 0;
-            if (item.screenRect) {
-                // Integral pixels (the guide's scissor); gl_FragCoord is y-up on GL.
-                const auto &r = *item.screenRect;
-                const double W = size.width(), H = size.height();
-                double x0 = std::round(r[0] * W), x1 = std::round(r[2] * W), y0 = std::round(r[1] * H), y1 = std::round(r[3] * H);
+            if (item.windowRect) {
+                // Window Mask (PWM§3, §6): whole pixels of the output frame, drawn as a test of
+                // the pixel (every sample of it is in or out); a frame of another size takes the
+                // rectangle's edges scaled to its nearest pixel boundaries [I]. A Mask Source
+                // carries a rectangle only where the window limits it (V3, PWM§5). gl_FragCoord
+                // is y-up where the framebuffer is.
+                const auto &r = *item.windowRect; // left right top bottom, top-down
+                const QSize out = scene.outputSize;
+                const int W = size.width(), H = size.height();
+                auto edge = [](int v, int from, int to) { return from == to || from <= 0 ? double(v) : double(std::llround(double(v) * to / from)); };
+                const double x0 = edge(r[0], out.width(), W), x1 = edge(r[1], out.width(), W);
+                double y0 = edge(r[2], out.height(), H), y1 = edge(r[3], out.height(), H);
                 if (rhi->isYUpInFramebuffer()) {
                     const double t0 = H - y1, t1 = H - y0;
                     y0 = t0;
@@ -2164,7 +2416,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         // Texture and sampler.
         QRhiTexture *t = d->white;
         QRhiSampler *sampler = plainSampler;
-        if (tex && !tex->image.isNull()) {
+        if (tex && (tex->stream || !tex->image.isNull())) {
             t = textureOf(*tex);
             const QRhiSampler::Filter f = tex->filter == TextureInfo::Nearest ? QRhiSampler::Nearest : QRhiSampler::Linear;
             sampler = d->sampler(f, tex->mipmaps, tex->clampU, tex->clampV);
@@ -2175,7 +2427,12 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         // The extended variant for layers and shadow frames (not for shader-plugin
         // stages: their composed shader is the plain one, notes R2h part 2).
         p.ext = v4 && !p.stage && (shadowPlan.active() || layerTex[0] != d->white) && extLayout();
-        p.srb = bindings(d->ring, itemLights, itemEnvTex, t, sampler, maskTex, maskSampler, slotTex, slotSamplers, layerTex, layerSamplers, p.ext);
+        if (sharpItem && !sharpLayout(p.ext)) { // cannot be: the layouts are made from loaded shaders
+            p.sharpVbuf = nullptr;
+            p.sharpIndexCount = 0;
+        }
+        p.srb = bindings(d->ring, itemLights, itemEnvTex, t, sampler, maskTex, maskSampler, slotTex, slotSamplers, layerTex, layerSamplers, p.ext,
+                         p.sharpVbuf != nullptr);
         p.tex = t;
         p.sampler = sampler;
         if (options.idPass) {
@@ -2211,33 +2468,49 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // render sequence S§13.1): RgbOnly — a Colour pass that leaves the key alone; KeyTested — a
     // Key pass with the depth test (an opaque item's key, drawn after its colour); KeyScaled —
     // a Key pass whose source alpha is multiplied by the blend constant (DrawItem::keyScale).
-    enum Keyed { RgbOnly = 1, KeyTested = 2, KeyScaled = 4 };
+    // KeyAdd — the key is added (min(1, key + α·scale), DrawItem::keyAdditive) instead of
+    // blended over the key below.
+    enum Keyed { RgbOnly = 1, KeyTested = 2, KeyScaled = 4, KeyAdd = 8 };
     // The drawn item's Expert depth options (DrawItem::depthWrite / depthTest): bit 0 no depth
     // write, bit 1 no depth test; not for the Id pass (picking sees the item as drawn in place).
     int itemDepth = 0;
+    // `sharp`: the OBC_SHARP variants and the vertex layout of a Sharp text's quads (TV§7.1).
     auto pipeline = [&](Pass pass, bool lines, bool depthWrite, int stage = 0, quint8 maskTarget = 0, bool ext = false,
                         bool additive = false, QRhiGraphicsPipeline::CullMode rasterCull = QRhiGraphicsPipeline::None,
-                        int keyed = 0) -> QRhiGraphicsPipeline * {
+                        int keyed = 0, bool sharp = false) -> QRhiGraphicsPipeline * {
         const int depth = pass == Id ? 0 : itemDepth;
         const quint64 key = quint64(quint32(rasterCull)) << 32 | quint64(int(pass)) << 40 | quint64(keyed) << 48 | quint64(depth) << 56
+                          | quint64(sharp ? 1 : 0) << 60
                           | quint32(((lines ? 2 : 0) + (depthWrite ? 1 : 0)) + 16 * stage + (int(maskTarget) << 22) + (ext ? 1 << 30 : 0)
                                     + (additive ? 1 << 21 : 0));
         if (QRhiGraphicsPipeline *ps = tg.pipelines.value(key))
             return ps;
-        const QShader &fs = stage ? d->stageShader(stage) : ext ? d->fsExt : d->fs;
-        if (!fs.isValid())
+        const QShader &fs = sharp ? (ext ? d->fsSharpExt : d->fsSharp) : stage ? d->stageShader(stage) : ext ? d->fsExt : d->fs;
+        QRhiShaderResourceBindings *srbLayout = sharp ? sharpLayout(ext) : ext ? d->layoutSrbExt : d->layoutSrb;
+        if (!fs.isValid() || !srbLayout)
             return nullptr;
         QRhiGraphicsPipeline *ps = rhi->newGraphicsPipeline();
-        ps->setShaderStages({{QRhiShaderStage::Vertex, d->vs}, {QRhiShaderStage::Fragment, fs}});
+        ps->setShaderStages({{QRhiShaderStage::Vertex, sharp ? d->vsSharp : d->vs}, {QRhiShaderStage::Fragment, fs}});
         QRhiVertexInputLayout layout;
-        layout.setBindings({{VertexStride}});
-        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
-                              {0, 1, QRhiVertexInputAttribute::Float3, 3 * sizeof(float)},
-                              {0, 2, QRhiVertexInputAttribute::Float2, 6 * sizeof(float)},
-                              {0, 3, QRhiVertexInputAttribute::Float4, 8 * sizeof(float)},
-                              {0, 4, QRhiVertexInputAttribute::Float3, 12 * sizeof(float)}});
+        if (sharp) {
+            layout.setBindings({{quint32(sizeof(SharpVertex))}});
+            layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                                  {0, 1, QRhiVertexInputAttribute::Float3, 3 * sizeof(float)},
+                                  {0, 2, QRhiVertexInputAttribute::Float2, 6 * sizeof(float)},
+                                  {0, 3, QRhiVertexInputAttribute::Float4, 8 * sizeof(float)},
+                                  {0, 4, QRhiVertexInputAttribute::Float4, 12 * sizeof(float)},
+                                  {0, 5, QRhiVertexInputAttribute::Float4, 16 * sizeof(float)},
+                                  {0, 6, QRhiVertexInputAttribute::Float4, 20 * sizeof(float)}});
+        } else {
+            layout.setBindings({{VertexStride}});
+            layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                                  {0, 1, QRhiVertexInputAttribute::Float3, 3 * sizeof(float)},
+                                  {0, 2, QRhiVertexInputAttribute::Float2, 6 * sizeof(float)},
+                                  {0, 3, QRhiVertexInputAttribute::Float4, 8 * sizeof(float)},
+                                  {0, 4, QRhiVertexInputAttribute::Float3, 12 * sizeof(float)}});
+        }
         ps->setVertexInputLayout(layout);
-        ps->setShaderResourceBindings(ext ? d->layoutSrbExt : d->layoutSrb);
+        ps->setShaderResourceBindings(srbLayout);
         ps->setRenderPassDescriptor(pass == Id ? tg.idRp : tg.rp);
         ps->setSampleCount(pass == Id ? 1 : tg.samples);
         ps->setTopology(lines ? QRhiGraphicsPipeline::Lines : QRhiGraphicsPipeline::Triangles);
@@ -2276,6 +2549,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 blend.srcAlpha = QRhiGraphicsPipeline::ConstantAlpha;
                 ps->setFlags(ps->flags() | QRhiGraphicsPipeline::UsesBlendConstants);
             }
+            if (pass == Key && (keyed & KeyAdd))
+                blend.dstAlpha = QRhiGraphicsPipeline::One; // key = min(1, key_dst + α · scale) (RQ§2)
         } else if (pass == DepthOnly) {
             blend.colorWrite = {};
         }
@@ -2287,17 +2562,22 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         tg.pipelines.insert(key, ps);
         return ps;
     };
-    // Mask sources (RK§1): their coverage into the stencil layers, no colour,
-    // no depth test (the mask is in screen space, independent of depth and
-    // tree order [I]). `set`: the bits of `layers` become 1 (cut), else 0
-    // (an inverted layer starts cut everywhere and the source uncuts it).
-    // Per sample with MSAA (V4): sub-pixel edges; V3 targets are single-sample.
-    auto maskPipeline = [&](bool lines, quint8 layers, bool set, bool ext) -> QRhiGraphicsPipeline * {
-        const int key = -1 - ((lines ? 1 : 0) | (set ? 2 : 0) | (int(layers) << 2) | (ext ? 1 << 12 : 0));
-        if (QRhiGraphicsPipeline *ps = tg.pipelines.value(key))
+    // Mask sources (RK§1.3, measured): their coverage into the stencil layers, no colour,
+    // no depth test and no depth write (the mask is in screen space, independent of depth
+    // and tree order), both faces. `set`: the bits of `layers` become 1 (cut), else 0 (an
+    // inverted layer starts cut everywhere and the source uncuts it). The fragment shader
+    // is the item's own (with its shader-plugin stage), so that fragments below the alpha
+    // threshold are discarded. The stencil is per sample of a multisampled target, V3 and
+    // V4 alike (RK§1.7): the edge of the hole is the complement of the geometry's edge.
+    auto maskPipeline = [&](bool lines, quint8 layers, bool set, bool ext, int stage) -> QRhiGraphicsPipeline * {
+        const qint64 key = -1 - qint64((lines ? 1 : 0) | (set ? 2 : 0) | (int(layers) << 2) | (ext ? 1 << 12 : 0)) - (qint64(stage) << 16);
+        if (QRhiGraphicsPipeline *ps = tg.pipelines.value(quint64(key)))
             return ps;
+        const QShader &fs = stage ? d->stageShader(stage) : ext ? d->fsExt : d->fs;
+        if (!fs.isValid())
+            return nullptr;
         QRhiGraphicsPipeline *ps = rhi->newGraphicsPipeline();
-        ps->setShaderStages({{QRhiShaderStage::Vertex, d->vs}, {QRhiShaderStage::Fragment, ext ? d->fsExt : d->fs}});
+        ps->setShaderStages({{QRhiShaderStage::Vertex, d->vs}, {QRhiShaderStage::Fragment, fs}});
         QRhiVertexInputLayout layout;
         layout.setBindings({{VertexStride}});
         layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
@@ -2322,6 +2602,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         ps->setStencilBack(st);
         ps->setStencilReadMask(0xFF);
         ps->setStencilWriteMask(layers);
+        ps->setFlags(ps->flags() | QRhiGraphicsPipeline::UsesStencilRef); // 0xFF to set, 0 to clear
         QRhiGraphicsPipeline::TargetBlend blend;
         blend.colorWrite = {};
         ps->setTargetBlends({blend});
@@ -2329,7 +2610,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             delete ps;
             return nullptr;
         }
-        tg.pipelines.insert(key, ps);
+        tg.pipelines.insert(quint64(key), ps);
         return ps;
     };
     const bool masks = scene.maskTargets;
@@ -2387,10 +2668,10 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 if (!l)
                     continue;
                 const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);
-                const QRhiCommandBuffer::DynamicOffset offsets[2] = {{0, p.offset}, {3, 0}};
+                const QRhiCommandBuffer::DynamicOffset offsets[2] = {{0, p.offset}, {3, p.stageOffset}};
                 for (const bool set : {true, false}) {
                     const quint8 bits = set ? quint8(l & ~scene.maskInvert) : quint8(l & scene.maskInvert);
-                    QRhiGraphicsPipeline *ps = bits ? maskPipeline(p.lines, bits, set, p.ext) : nullptr;
+                    QRhiGraphicsPipeline *ps = bits ? maskPipeline(p.lines, bits, set, p.ext, p.stage) : nullptr;
                     if (!ps)
                         continue;
                     bindPipeline(ps, set ? 0xFF : 0);
@@ -2404,6 +2685,8 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             const Prepared &p = prepared[i];
             if (p.item->maskSource)
                 continue; // never drawn on the output (RK§1)
+            if (!p.ibuf && !p.sharpVbuf)
+                continue;
             itemDepth = (p.item->depthWrite ? 0 : 1) | (p.item->depthTest ? 0 : 2);
             const bool transparent = p.item->transparent;
             const quint8 target = masks ? p.item->maskTarget : 0;
@@ -2426,15 +2709,64 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 draw(pipeline(Id, p.lines, true), p.idSrb);
                 continue;
             }
+            if (p.sharpVbuf) {
+                // Sharp text (TV§7.1): its quads, blended by the glyphs' coverage, with the depth
+                // written by the colour draw (a flat text hides nothing of itself). A text that is
+                // opaque but for its edges is one draw, its key under the depth test like an opaque
+                // geometry's; a blended one adds its key first, without the test, as blended items do.
+                const DrawItem &it = *p.item;
+                const QRhiCommandBuffer::VertexInput quads(p.sharpVbuf, 0);
+                auto drawSharp = [&](QRhiGraphicsPipeline *ps, bool scaledKey = false) {
+                    if (!ps)
+                        return;
+                    bindPipeline(ps, 0);
+                    if (scaledKey)
+                        cb->setBlendConstants(QColor::fromRgbF(0, 0, 0, float(std::clamp(it.keyScale, 0.0, 1.0))));
+                    cb->setShaderResources(p.srb, 2, offsets);
+                    cb->setVertexInput(0, 1, &quads, d->sharpIbuf, 0, QRhiCommandBuffer::IndexUInt32);
+                    cb->drawIndexed(p.sharpIndexCount);
+                };
+                const auto none = QRhiGraphicsPipeline::None;
+                // An additive key (RQ§2) differs from the blended one only where α·scale < 1.
+                const int add = it.keyAdditive && (!it.sharpOpaque || it.keyScale < 1) ? KeyAdd : 0;
+                if (!it.plainKey() || add) {
+                    if (it.sharpOpaque) {
+                        if (it.drawColour)
+                            drawSharp(pipeline(Colour, false, true, 0, target, p.ext, false, none, RgbOnly, true));
+                        if (it.drawKey)
+                            drawSharp(pipeline(Key, false, false, 0, target, p.ext, false, none, KeyScaled | KeyTested | add, true), true);
+                    } else {
+                        if (it.drawKey)
+                            drawSharp(pipeline(Key, false, false, 0, target, p.ext, false, none, KeyScaled | add, true), true);
+                        if (it.drawColour)
+                            drawSharp(pipeline(TransparentColour, false, true, 0, target, p.ext, false, none, 0, true));
+                    }
+                } else if (it.sharpOpaque) {
+                    drawSharp(pipeline(Colour, false, true, 0, target, p.ext, false, none, 0, true));
+                } else {
+                    drawSharp(pipeline(Key, false, false, 0, target, p.ext, false, none, 0, true));
+                    drawSharp(pipeline(TransparentColour, false, true, 0, target, p.ext, false, none, 0, true));
+                }
+                continue;
+            }
 
-            if (!p.item->plainKey()) {
+            // Texture text on its plane (DrawItem::depthWithColour, TE§14): nothing of the item
+            // hides anything else of it, so no depth pass has to come first — the colour draw
+            // writes the depth, one draw less per item. With the shadow in the same item
+            // (Mesh::vertexFlat) this is also what keeps the shadow: its quads are behind the
+            // text's and come first in the mesh, and a depth pass of the whole item before the
+            // colour would hide it under the text's quads.
+            const bool oneDraw = transparent && p.item->depthWithColour && !p.lines;
+            // An additive key (RQ§2) differs from the blended one only where α·scale < 1.
+            const int addKey = p.item->keyAdditive && p.item->drawKey && (transparent || p.item->keyScale < 1) ? KeyAdd : 0;
+            if (!p.item->plainKey() || addKey) {
                 // The key is not the item's alpha (render sequence S§13.1, Key function PC§4.3):
                 // colour and key in passes of their own. An item without colour (Key DRAW_RGB
                 // off) writes no depth either: it hides nothing [I].
                 const DrawItem &it = *p.item;
                 auto drawKey = [&](bool tested, bool lines) {
                     QRhiGraphicsPipeline *ps = it.drawKey ? pipeline(Key, lines, false, p.stage, target, p.ext, false, QRhiGraphicsPipeline::None,
-                                                                     KeyScaled | (tested ? KeyTested : 0))
+                                                                     KeyScaled | (tested ? KeyTested : 0) | addKey)
                                                           : nullptr;
                     if (!ps)
                         return;
@@ -2456,6 +2788,10 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                     drawKey(false, false);
                     if (it.drawColour)
                         draw(pipeline(DepthOnly, false, true, 0, target, p.ext), p.srb);
+                } else if (oneDraw) {
+                    drawKey(false, p.lines);
+                    if (it.drawColour)
+                        draw(pipeline(TransparentColour, p.lines, true, p.stage, target, p.ext), p.srb);
                 } else {
                     drawKey(false, p.lines);
                     if (it.drawColour) {
@@ -2486,6 +2822,10 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             // not depth-tested: every transparent layer adds to it, also one
             // hidden behind a nearer transparent surface (RG§2) [U].
             draw(pipeline(Key, p.lines, false, p.stage, target, p.ext), p.srb);
+            if (oneDraw) {
+                draw(pipeline(TransparentColour, p.lines, true, p.stage, target, p.ext), p.srb);
+                continue;
+            }
             draw(pipeline(DepthOnly, p.lines, true, 0, target, p.ext), p.srb);
             draw(pipeline(TransparentColour, p.lines, false, p.stage, target, p.ext), p.srb);
         }
@@ -2573,9 +2913,9 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                     cb->setViewport({float(mp.tile.x()), float(mp.tile.y()), float(mp.tile.width()), float(mp.tile.height())});
                     for (const Prepared &p : prepared) {
                         const DrawItem &it = *p.item;
-                        if (!it.castsShadow || it.maskSource || p.lines || !(it.casterLights & (1u << std::min(sl.bit, 31))))
+                        if (!it.castsShadow || it.maskSource || p.lines || !p.ibuf || !(it.casterLights & (1u << std::min(sl.bit, 31))))
                             continue;
-                        if (pass == 1 && !it.transparent)
+                        if (pass == 1 && (!it.transparent || it.sharpOpaque))
                             continue;
                         const QRhiCommandBuffer::DynamicOffset offsets[2] = {{0, p.offset}, {2, quint32(2 * m + pass) * blockStride}};
                         const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);
@@ -2611,7 +2951,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             // A REFLECTIVE Invisible catcher (transparent pass) gives SSR its
             // normal, depth and roughness here (plugins/im.md PIM§6.3).
             const bool catcher = preMaterial && p.item->material.kind == MaterialInfo::Invisible && ssrReflects(*p.item);
-            if ((p.item->transparent && !catcher && !(preMaterial && ssrSurface(*p.item))) || p.lines || p.item->maskSource
+            if ((p.item->transparent && !p.item->sharpOpaque && !catcher && !(preMaterial && ssrSurface(*p.item))) || p.lines || !p.ibuf || p.item->maskSource
                 || !p.item->drawColour || !p.item->depthWrite || !p.item->gbufferWrite) // key only, Expert: no SSR / SSAO surface
                 continue;
             const QRhiCommandBuffer::DynamicOffset offset{0, p.offset};
@@ -2636,7 +2976,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             cb->setGraphicsPipeline(pp.pipelineT);
             cb->setViewport({0, 0, float(size.width()), float(size.height())});
             for (const Prepared &p : prepared) {
-                if (p.aoLayer != 2 || p.lines)
+                if (p.aoLayer != 2 || p.lines || !p.ibuf)
                     continue;
                 const QRhiCommandBuffer::DynamicOffset offset{0, p.offset};
                 const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);
@@ -2677,13 +3017,14 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             return false;
     }
     // The stencil holds the mask layers (RK§1): inverted layers start cut.
-    // FULLSCREEN (S§13.1): the frame starts as the background colour with the key 1, and every
-    // blend keeps a key of 1. V4: the colour is decoded, so that the output pass shows it as
-    // it was entered [I].
+    // Render sequences other than AUTO_KEY (RQ§2): the frame starts as the background colour with
+    // its key (V3: BACKGROUND*COLOR*ALPHA; V4: 0, FULLSCREEN 1 — every blend keeps a key of 1).
+    // V4: the colour is a linear value (0.2 0.3 0.4 shows as 123 147 168, RQ§1).
     QColor sceneClear = clear;
-    if (scene.renderSequence == RenderSequence::Fullscreen) {
-        auto ch = [&](double c) { return float(std::clamp(v4 ? v4Decode(std::clamp(c, 0.0, 1.0)) : c, 0.0, 1.0)); };
-        sceneClear = QColor::fromRgbF(ch(scene.background[0]), ch(scene.background[1]), ch(scene.background[2]), 1.0f);
+    if (scene.renderSequence != RenderSequence::AutoKey) {
+        auto ch = [&](double c) { return float(std::clamp(c, 0.0, 1.0)); };
+        sceneClear = QColor::fromRgbF(ch(scene.background[0]), ch(scene.background[1]), ch(scene.background[2]),
+                                      float(std::clamp(double(scene.background[3]), 0.0, 1.0)));
     }
     cb->beginPass(tg.rt, sceneClear, {1.0f, masks ? quint32(scene.maskInvert) : 0u}, updates);
     // FOREGROUND_GRAPHICS_TARGET other than DVE: the graphics are out of the composite (GMA§2.5 [I]).
@@ -2735,9 +3076,11 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         cb->endPass();
     }
     if (maskActive) {
-        // Masking (R4H§9): the items' TONEMAP / GAMMA weights per pixel into a
-        // single-sample target (opaque items with depth, transparent masked
-        // ones over them), made when a scene first masks.
+        // Masking (RK§7): per pixel the amounts of tone mapping (r) and gamma
+        // correction (g) applied, into a single-sample target made when a scene
+        // first masks: (1, 1) where nothing or an item without the built-in is,
+        // the weights of the nearest opaque item otherwise. Blended items do not
+        // write them (RK§7: a half-transparent masked item is drawn unmasked).
         Private::MaskPass &mp = d->maskPass;
         if (!d->maskFs.isValid())
             d->maskFs = loadShader(QStringLiteral("mask.frag"));
@@ -2761,7 +3104,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             QRhiShaderResourceBindings *layout = own(rhi->newShaderResourceBindings());
             layout->setBindings({QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(0, stages, d->layoutUbuf, sizeof(DrawUniforms))});
             layout->create();
-            for (bool opaque : {true, false}) {
+            for (bool opaque : {true}) { // blended items do not write the weights
                 QRhiGraphicsPipeline *ps = own(rhi->newGraphicsPipeline());
                 ps->setShaderStages({{QRhiShaderStage::Vertex, d->vs}, {QRhiShaderStage::Fragment, d->maskFs}});
                 QRhiVertexInputLayout layoutIn;
@@ -2791,13 +3134,13 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 mp.srb->create();
                 mp.srbRing = d->ring;
             }
-            cb->beginPass(mp.rt, clear, {1.0f, 0});
-            for (bool opaque : {true, false}) {
-                cb->setGraphicsPipeline(opaque ? mp.opaque : mp.transparent);
+            cb->beginPass(mp.rt, QColor::fromRgbF(1.0f, 1.0f, 0.0f, 1.0f), {1.0f, 0});
+            {
+                cb->setGraphicsPipeline(mp.opaque);
                 cb->setViewport({0, 0, float(size.width()), float(size.height())});
                 for (const Prepared &p : prepared) {
                     const DrawItem &it = *p.item;
-                    if (it.maskSource || it.transparent == opaque || (!opaque && it.maskTonemap <= 0 && it.maskGamma <= 0))
+                    if (it.maskSource || !p.ibuf || (it.transparent && !it.sharpOpaque))
                         continue;
                     const QRhiCommandBuffer::DynamicOffset offset{0, p.offset};
                     const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);
@@ -2896,6 +3239,14 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     return true;
 }
 
+void SceneRenderer::atlasUploads(quint64 *uploads, quint64 *bytes) const
+{
+    if (uploads)
+        *uploads = d->streamUploads;
+    if (bytes)
+        *bytes = d->streamBytes;
+}
+
 void SceneRenderer::evaluateGfxAhead(qint64 nextNs)
 {
     if (!d->rootGfx && d->ownGfx)
@@ -2925,6 +3276,23 @@ void SceneRenderer::endFrame()
     if (!evicted.isEmpty())
         for (auto o = d->ownerKeys.begin(); o != d->ownerKeys.end();)
             o = evicted.contains(o.value()) ? d->ownerKeys.erase(o) : std::next(o);
+    for (auto it = d->sharpMeshes.begin(); it != d->sharpMeshes.end();) {
+        if (d->frame - it->used > Private::EvictAfter) {
+            delete it->vbuf;
+            it = d->sharpMeshes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = d->streams.begin(); it != d->streams.end();) {
+        if (d->frame - it->used > Private::EvictStreamsAfter) {
+            delete it->tex;
+            it = d->streams.erase(it);
+            released = true;
+        } else {
+            ++it;
+        }
+    }
     for (auto *list : {&d->textures, &d->placeholders})
         for (auto it = list->begin(); it != list->end();) {
             if (d->frame - it->used > Private::EvictTexturesAfter) {

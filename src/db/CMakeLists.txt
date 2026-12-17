@@ -52,6 +52,7 @@ qt_add_resources(obc-db "obcdb_demo"
     FILES ${PROJECT_SOURCE_DIR}/resources/db/demo.via
 )
 target_compile_definitions(obc-db PRIVATE OBC_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(obcdb PRIVATE OBC_VERSION="${PROJECT_VERSION}") # the import record of DbImport
 target_compile_options(obc-db PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 
 # --- obc-db-tray: the tray icon (specs/db/tray.md, milestone DB5) ---

@@ -749,7 +749,7 @@ bool RtReflections::trace(QRhiCommandBuffer *cb, const RtFrame &fr, QString *err
         // (Vulkan's facing is the sign of the triangle's area in object space as the ray sees it; its
         // default front is what a right-handed viewer calls counter-clockwise, the flag inverts it.)
         const bool inverted = det < 0 && !item.twoSidedLighting;
-        const bool cutout = item.transparent || !item.clipPlanes.isEmpty();
+        const bool cutout = (item.transparent && !item.sharpOpaque) || !item.clipPlanes.isEmpty();
         vi.flags = (item.backside ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0)
                    | (inverted ? VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR : 0)
                    | (cutout ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
@@ -771,9 +771,10 @@ bool RtReflections::trace(QRhiCommandBuffer *cb, const RtFrame &fr, QString *err
             if (mesh.vertexTint)
                 flags |= 4;
         } else if (m.kind == MaterialInfo::Classic) {
-            // Classic materials are drawn unlit here: max(D, 0.2 · A) (RM§3), × the vertex colour.
-            put4(rec.base, std::clamp(std::max(m.diffuse[0], 0.2 * m.ambient[0]), 0.0, 1.0), std::clamp(std::max(m.diffuse[1], 0.2 * m.ambient[1]), 0.0, 1.0),
-                 std::clamp(std::max(m.diffuse[2], 0.2 * m.ambient[2]), 0.0, 1.0), item.alpha);
+            // Classic materials are drawn unlit here: max(D, 0.2 · A), an unlit one its stored
+            // colour (RM§3), × the vertex colour.
+            const auto ch = [&m](size_t i) { return std::clamp(!m.lit && m.unlit ? (*m.unlit)[i] : std::max(m.diffuse[i], 0.2 * m.ambient[i]), 0.0, 1.0); };
+            put4(rec.base, ch(0), ch(1), ch(2), item.alpha);
             flags |= 4;
         } else {
             put4(rec.base, 1, 1, 1, item.alpha);

@@ -163,6 +163,13 @@ QByteArray fcstr(const Value &v)
         const auto &c = v.color();
         return fcstr(c[0]) + '_' + fcstr(c[1]) + '_' + fcstr(c[2]) + '_' + fcstr(c[3]);
     }
+    case VK::Matrix: {
+        // The 16 elements in storage order, each followed by `_` (VL§5.3 [V m01_bbox a5]).
+        QByteArray out;
+        for (double x : v.matrix())
+            out += g18(x) + '_';
+        return out;
+    }
     case VK::Object:
         return QByteArray::number(v.obj().handle);
     case VK::Ref:

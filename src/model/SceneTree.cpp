@@ -42,6 +42,11 @@ TreeItem TreeItem::fromToken(const QString &token)
         } else if (!rest.isEmpty() && !rest.contains(u'*')) {
             it.kind = Kind::BuiltIn;
             it.name = rest;
+        } else if (rest.startsWith(QLatin1String("SHADER*")) && rest.count(u'*') == 1) {
+            // The instance location `#c*SHADER*<Name>` (the answer of `#c*SHADER GET`, PSH§2.5).
+            it.kind = Kind::BuiltIn;
+            it.name = QStringLiteral("SHADER");
+            it.cls = rest.mid(7);
         } else {
             it.kind = Kind::Other;
             it.name = rest;
@@ -105,6 +110,9 @@ QString TreeItem::displayName() const
     case Kind::Function:
         return name;
     case Kind::BuiltIn:
+        if (isShader() && !cls.isEmpty())
+            return cls;
+        return prettify(name);
     case Kind::Animation:
         return prettify(name);
     case Kind::Other:
@@ -303,20 +311,67 @@ void SceneTreeModel::rebuild()
     }
 }
 
+void SceneTreeModel::applyShaderClasses()
+{
+    QHash<int, QString> kept;
+    for (SceneTreeRow &r : m_rows)
+        for (TreeItem &i : r.items)
+            if (i.isShader()) {
+                if (i.cls.isEmpty())
+                    i.cls = m_shaderClass.value(r.handle);
+                if (!i.cls.isEmpty())
+                    kept.insert(r.handle, i.cls);
+            }
+    m_shaderClass = kept;
+}
+
+QList<int> SceneTreeModel::shaderHandles() const
+{
+    QList<int> out;
+    for (const SceneTreeRow &r : m_rows)
+        for (const TreeItem &i : r.items)
+            if (i.isShader()) {
+                out.append(r.handle);
+                break;
+            }
+    return out;
+}
+
+void SceneTreeModel::setShaderClass(int handle, const QString &name)
+{
+    Node *n = m_byHandle.value(handle);
+    if (!n)
+        return;
+    bool changed = false;
+    for (TreeItem &i : m_rows[n->rowIndex].items)
+        if (i.isShader() && i.cls != name) {
+            i.cls = name;
+            changed = true;
+        }
+    if (name.isEmpty())
+        m_shaderClass.remove(handle);
+    else
+        m_shaderClass.insert(handle, name);
+    if (changed)
+        emitChanged(handle);
+}
+
 bool SceneTreeModel::setRows(const QList<SceneTreeRow> &rows)
 {
     if (!m_rows.isEmpty() && structureOf(rows) == structureOf(m_rows) && rows.size() == m_rows.size()) {
         const QList<SceneTreeRow> old = m_rows;
         m_rows = rows;
+        applyShaderClasses();
         // Same handles in the same places: node->rowIndex stays valid.
-        for (int i = 0; i < rows.size(); ++i) {
-            if (!(old[i] == rows[i]))
-                emitChanged(rows[i].handle);
+        for (int i = 0; i < m_rows.size(); ++i) {
+            if (!(old[i] == m_rows[i]))
+                emitChanged(m_rows[i].handle);
         }
         return false;
     }
     beginResetModel();
     m_rows = rows;
+    applyShaderClasses();
     rebuild();
     endResetModel();
     return true;

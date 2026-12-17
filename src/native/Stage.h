@@ -60,7 +60,10 @@ struct ChannelRef {
     Element *top() const { return parent ? parent : channel; } // the 02A0 (director, class, property)
 };
 ChannelRef findChannel(Runtime &rt, Handle channel, bool forWrite);
-QList<ChannelRef> channelsOf(Runtime &rt, Scene &s, const QString &directorPath); // in tree order
+// In stage order (runtime.md VR§5.3): the actors of a director in the order their first channel in
+// it was created, a container's own channels (transformation) before its plugins' in list order, the
+// channels of one plugin by name. A null path: every director's, each in that order.
+QList<ChannelRef> channelsOf(Runtime &rt, Scene &s, const QString &directorPath);
 // The class element of a channel 02A0; a sub-channel 02A9 is its own body.
 Element *channelBody(Element *channel02A0);
 // The sub-channels 02A9 of a split channel (empty: not split).
@@ -108,7 +111,12 @@ void touchLength(Scene &s, const QString &directorPath);
 
 // Writes the values of `d`'s channels at its current time into the stored
 // properties (NR§7.3; no dirty flag, A§5.10).
+// Channel by channel in stage order; a script parameter's OnParameterChanged runs right after its
+// channel's write, when the value changed (VR§5.3).
 void evaluate(Runtime &rt, Scene &s, Handle d);
+// One channel at its director's current time (a key edit, Keyframe.UpdateAnimation, VR§5.4), with
+// the script callback per `mode`.
+void evaluateChannel(Runtime &rt, Scene &s, Handle channel, ScriptHooks::Callback mode);
 // Evaluates every running director whose time moved since the last call.
 void evaluateRunning(Runtime &rt, Scene &s);
 // The channels of one object under running directors, at their current time

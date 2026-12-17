@@ -9,6 +9,8 @@
 #include "render/Animation.h"
 
 #include <cmath>
+#include <limits>
+#include <numeric>
 
 namespace obc::native::stage {
 
@@ -392,6 +394,15 @@ QList<ChannelRef> channelsOf(Runtime &rt, Scene &s, const QString &dirPath)
                 if (ch.id != 0x02A0)
                     continue;
                 const int i = n++;
+                // A channel seen for the first time, or in another director: it joins now (a
+                // loaded scene's in tree order).
+                if (i < it.value().size()) {
+                    ChannelId &id = it.value()[i];
+                    if (const QString path = channelDirector(&ch); id.joined == 0 || id.joinedPath != path) {
+                        id.joined = ++s.joinSequence;
+                        id.joinedPath = path;
+                    }
+                }
                 if (!dirPath.isNull() && channelDirector(&ch) != dirPath)
                     continue;
                 ChannelRef r;
@@ -403,6 +414,56 @@ QList<ChannelRef> channelsOf(Runtime &rt, Scene &s, const QString &dirPath)
                 out.append(r);
             }
         }
+    }
+    // Stage order (VR§5.3 [V m02_anim_edits]): actors in the order their first channel joined the
+    // director (creation, or a move: appended after the rows there, MS§4.3), within one actor the
+    // owner groups as listed, the channels of a plugin by name.
+    {
+        QHash<QPair<Container *, QString>, quint64> first;
+        QList<QString> dirs;
+        dirs.reserve(out.size());
+        for (const ChannelRef &r : std::as_const(out)) {
+            dirs << channelDirector(r.channel);
+            const quint64 h = r.id ? r.id->joined : std::numeric_limits<quint64>::max();
+            auto it = first.find({r.container, dirs.last()});
+            if (it == first.end())
+                first.insert({r.container, dirs.last()}, h);
+            else
+                *it = std::min(*it, h);
+        }
+        struct Item {
+            quint64 actor;
+            int pos;  // the walk's position: owner groups and their lists
+            int group; // the first position of the owner group
+            QString name;
+        };
+        QList<Item> items;
+        items.reserve(out.size());
+        for (int i = 0; i < out.size(); ++i) {
+            const ChannelRef &r = out[i];
+            int group = i;
+            while (group > 0 && out[group - 1].container == r.container && out[group - 1].owner == r.owner)
+                --group;
+            const bool byName = !r.owner.isEmpty() && r.owner != QLatin1String("TRANSFORMATION");
+            items.append({first.value({r.container, dirs[i]}), i, group, byName ? channelName(r.channel) : QString()});
+        }
+        QList<int> order(out.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+            const Item &x = items[a], &y = items[b];
+            if (x.actor != y.actor)
+                return x.actor < y.actor;
+            if (x.group != y.group)
+                return x.group < y.group;
+            if (x.name != y.name)
+                return x.name < y.name;
+            return x.pos < y.pos;
+        });
+        QList<ChannelRef> sorted;
+        sorted.reserve(out.size());
+        for (int i : std::as_const(order))
+            sorted.append(out[i]);
+        out = std::move(sorted);
     }
     if (caches.size() > 256)
         caches.clear();
@@ -555,17 +616,19 @@ const render::PreparedChannel *prepared(Container &k, const Element *ch)
     return p.get();
 }
 
-void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, const render::ChannelValue &v)
+// Writes one channel's value; true when a script callback ran (VR§5.3: right after the write).
+bool writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, const render::ChannelValue &v,
+                ScriptHooks::Callback mode = ScriptHooks::Callback::IfChanged)
 {
     if (owner == QLatin1String("SCRIPT")) {
-        // A script parameter (VR§5.3): the script host keeps the value and
-        // calls OnParameterChanged once the evaluation is complete.
+        // A script parameter (VR§5.3): the script host stores the value and calls
+        // OnParameterChanged before the next channel is written.
         if (rt.scripts) {
             const QByteArray p = kid(channelBody(ch), 0x02A3) ? kid(channelBody(ch), 0x02A3)->payload() : QByteArray();
             const QByteArray name = p.size() >= 2 ? p.mid(2, qMin(int(u16(p)), int(p.size()) - 2)) : QByteArray();
-            rt.scripts->parameterWritten(k, name, v.kind == render::ChannelValue::Bool ? double(v.flag) : v.scalar);
+            return rt.scripts->parameterWritten(k, name, v.kind == render::ChannelValue::Bool ? double(v.flag) : v.scalar, mode);
         }
-        return;
+        return false;
     }
     const QString prop = getString(kid(channelBody(ch), 0x02A3)).toUpper();
     auto put3 = [&](Element *e, const render::Vec3d &x) {
@@ -577,7 +640,7 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
         Scene *s = rt.scene(k.scene);
         Element *e = s ? rt.actorElement(*s, k.actor) : nullptr;
         if (!e)
-            return;
+            return false;
         if (mediaActorChannel(k.actor)) {
             // A Live / Clip channel's DVE floats and Priority (CL§4.1): the record fields a GET
             // reads; the renderers animate their own copies (LiveScene::mediaChannels).
@@ -590,12 +653,12 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
                 }
                 rt.globalsChanged(*s, false);
             }
-            return;
+            return false;
         }
         if (k.actor == QLatin1String("SCENE")) {
             if (prop == QLatin1String("CURRENT_CAMERA") || prop == QLatin1String("CURRENTCAMERA"))
                 s->currentCamera = std::clamp(int(std::lround(v.scalar)), 1, 16);
-            return;
+            return false;
         }
         if (v.kind == render::ChannelValue::Position)
             put3(boxed(e, 0x0650, 0x0650), v.vector);
@@ -619,7 +682,7 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
             rt.cameraChanged(*s, k.actor.mid(6).toInt() - 1, false);
         else
             rt.lightChanged(*s, k.actor.mid(5).toInt() - 1, false);
-        return;
+        return false;
     }
     Element *c = &k.mutValues().el;
     if (owner == QLatin1String("TRANSFORMATION")) {
@@ -639,7 +702,7 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
         }
         model::syncTransformCopy(c);
         rt.containerValuesChanged(k, false);
-        return;
+        return false;
     } else if (owner == QLatin1String("MATERIAL_DEFINITION") && v.kind == render::ChannelValue::Color) {
         // FX§8.2: BASE_COLOR (PBR key 11), EMISSIVE_COLOR (key 12); a component without keys stays.
         const quint32 key = prop == QLatin1String("BASE_COLOR") ? 11 : prop == QLatin1String("EMISSIVE_COLOR") ? 12 : 0;
@@ -652,11 +715,11 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
             setVec(e, x.data(), 4);
         }
         rt.containerAnimated(k);
-        return;
+        return false;
     } else if (owner == QLatin1String("ALPHA") && v.kind == render::ChannelValue::Float) {
         setF32(path(c, {0x0302, 0x0220, 0x0226}), float(v.scalar / 100.0));
         rt.containerValuesChanged(k, false);
-        return;
+        return false;
     } else if (owner == QLatin1String("TEXTURE") && v.kind == render::ChannelValue::Float) {
         // POSITION*X … (S§12.3): the value a GET reads; LiveScene draws its own.
         static const struct { const char *name; quint16 id; int n; float def; } fields[] = {
@@ -672,14 +735,14 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
                 }
                 rt.containerValuesChanged(k, false);
             }
-        return;
+        return false;
     } else if (owner == QLatin1String("WINDOW_MASK") && v.kind == render::ChannelValue::Float) {
         const quint16 id = prop == QLatin1String("X") ? 0x0A01 : prop == QLatin1String("Y") ? 0x0A02
                            : prop == QLatin1String("WIDTH") ? 0x0A03 : prop == QLatin1String("HEIGHT") ? 0x0A04 : 0;
         if (Element *e = id ? path(c, {0x0331, 0x0A00, id}) : nullptr)
             setF32(e, float(v.scalar));
         rt.containerValuesChanged(k, false);
-        return;
+        return false;
     } else if (owner.isEmpty() && prop == QLatin1String("ACTIVE")) {
         setU8(kid(c, 0x0301), v.flag || v.scalar != 0);
     } else if (owner == QLatin1String("GEOM") || owner.startsWith(QLatin1String("FUNCTION*")) || owner == QLatin1String("SHADER")) {
@@ -687,7 +750,7 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
                         : owner == QLatin1String("SHADER") ? path(c, {0x0335, 0x0A80}) : model::functionItem(c, owner.mid(9));
         Element *block = kid(inst, 0x0624);
         if (!block)
-            return;
+            return false;
         const QString name = getString(kid(channelBody(ch), 0x02A3));
         for (size_t i = 0; i + 2 < block->children.size(); ++i) {
             if (block->children[i].id != 0x062E || getString(&block->children[i]) != name)
@@ -702,9 +765,10 @@ void writeValue(Runtime &rt, Container &k, const QString &owner, Element *ch, co
             break;
         }
         rt.containerAnimated(k);
-        return;
+        return false;
     }
     rt.containerChanged(k, false);
+    return false;
 }
 
 } // namespace
@@ -716,9 +780,14 @@ void evaluate(Runtime &rt, Scene &s, Handle d)
     if (!dn)
         return;
     const double t = directorTime(rt, s, d) - offsetChain(tree, *dn);
-    if (rt.scripts)
-        rt.scripts->evaluationStarting(s);
-    // Also the sub-directors (SHOW moves them too, A§6.1).
+    // Also the sub-directors (SHOW moves them too, A§6.1). The jobs first: a callback may change
+    // the scene (VR§5.3), the channels are then found again by handle.
+    struct Job {
+        ChannelRef ref;
+        Handle channel = 0;
+        double local = 0;
+    };
+    QList<Job> jobs;
     QList<const DirNode *> todo{dn};
     for (int i = 0; i < todo.size(); ++i)
         for (int c : todo[i]->children)
@@ -726,19 +795,50 @@ void evaluate(Runtime &rt, Scene &s, Handle d)
     for (const DirNode *x : todo) {
         const double local = x == dn ? t : t - (offsetChain(tree, *x) - offsetChain(tree, *dn));
         s.evaluatedTimes.insert(x->handle, local + offsetChain(tree, *x));
-        for (ChannelRef c : channelsOf(rt, s, x->path)) {
-            if (channelClassId(c.channel) == codec::ClipChannelClass)
-                continue; // clip keys drive the players from the renderers (CL§4.3)
-            const render::PreparedChannel *p = prepared(*c.container, c.channel);
-            if (!p)
-                continue;
-            if (const auto v = p->evaluate(local))
-                writeValue(rt, *c.container, c.owner, c.channel, *v);
-        }
+        for (const ChannelRef &c : channelsOf(rt, s, x->path))
+            if (channelClassId(c.channel) != codec::ClipChannelClass) // clip keys drive the players from the renderers (CL§4.3)
+                jobs.append({c, c.id ? c.id->handle : 0, local});
     }
     s.runs[d].evaluatedAt = directorTime(rt, s, d);
-    if (rt.scripts)
-        rt.scripts->evaluationDone(s);
+    bool moved = false; // a callback ran: the refs may point into replaced data
+    for (const Job &j : std::as_const(jobs)) {
+        ChannelRef c = j.ref;
+        if (moved) {
+            if (!j.channel)
+                continue;
+            c = findChannel(rt, j.channel, false);
+            if (!c.valid() || c.isSub())
+                continue;
+        }
+        const render::PreparedChannel *p = prepared(*c.container, c.channel);
+        if (!p)
+            continue;
+        if (const auto v = p->evaluate(j.local))
+            moved = writeValue(rt, *c.container, c.owner, c.channel, *v) || moved;
+    }
+}
+
+void evaluateChannel(Runtime &rt, Scene &s, Handle channel, ScriptHooks::Callback mode)
+{
+    ChannelRef c = findChannel(rt, channel, false);
+    if (c.valid() && c.isSub() && c.parentId) // an axis of a split channel: the whole channel
+        c = findChannel(rt, c.parentId->handle, false);
+    if (!c.valid() || c.isSub() || channelClassId(c.channel) == codec::ClipChannelClass)
+        return;
+    const QList<DirNode> tree = directors(s);
+    const DirNode *x = directorByPath(tree, channelDirector(c.channel));
+    if (!x || x->depth == 0)
+        return;
+    // The director's current time: its own, or that of the director whose run or SHOW moves it.
+    double time = directorTime(rt, s, drivingDirector(rt, tree, s, *x));
+    if (s.runs.value(x->handle).direction == 0 && drivingDirector(rt, tree, s, *x) == x->handle)
+        if (const auto it = s.evaluatedTimes.constFind(x->handle); it != s.evaluatedTimes.cend())
+            time = *it;
+    const render::PreparedChannel *p = prepared(*c.container, c.channel);
+    if (!p)
+        return;
+    if (const auto v = p->evaluate(time - offsetChain(tree, *x)))
+        writeValue(rt, *c.container, c.owner, c.channel, *v, mode);
 }
 
 void evaluateObject(Runtime &rt, Scene &s, Container &k, const QString &owner)

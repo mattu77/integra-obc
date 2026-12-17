@@ -193,18 +193,21 @@ class TestOwnData : public QObject
         probe({}, QStringLiteral("CAMERA_NEAR"), QStringLiteral("10"), QStringLiteral("10"));
         probe({}, QStringLiteral("GLOBALS*BLOOM*INTENSITY"), QStringLiteral("3.5"), QStringLiteral("3.5"));
 
-        // A director with a position channel of two keys and an event.
+        // A director with an alpha channel and a position channel of two keys each. The channels
+        // are created in tree order (ball is above rect): a scene keeps no actor order, a loaded
+        // one lists its actors in tree order (VR§5.3), so only then is the stage the same after
+        // the round trip.
         must(s + QStringLiteral("*STAGE ADD Main"));
-        const QString channel = must(rect + QStringLiteral("*TRANSFORMATION CREATE_ANIMATION_CHANNEL POSITION Main"));
-        if (!channel.startsWith(u'#') && failure->isEmpty())
-            *failure = QStringLiteral("no position channel: ") + channel;
-        must(channel + QStringLiteral(" ADD_VALUE 0 10 20 30"));
-        must(channel + QStringLiteral(" ADD_VALUE 1 110 20 30"));
         const QString fade = must(ball + QStringLiteral("*ALPHA CREATE_ANIMATION_CHANNEL ALPHA Main"));
         if (!fade.startsWith(u'#') && failure->isEmpty())
             *failure = QStringLiteral("no alpha channel: ") + fade;
         must(fade + QStringLiteral(" ADD_VALUE 0 75"));
         must(fade + QStringLiteral(" ADD_VALUE 2 25"));
+        const QString channel = must(rect + QStringLiteral("*TRANSFORMATION CREATE_ANIMATION_CHANNEL POSITION Main"));
+        if (!channel.startsWith(u'#') && failure->isEmpty())
+            *failure = QStringLiteral("no position channel: ") + channel;
+        must(channel + QStringLiteral(" ADD_VALUE 0 10 20 30"));
+        must(channel + QStringLiteral(" ADD_VALUE 1 110 20 30"));
         return probes;
     }
 
@@ -1572,24 +1575,32 @@ private slots:
         set(keyed, "KEY*ALPHA", "50");
         p = frame();
         PIXEL(p.keyed, 255, 255, 255, 128);
-        set(keyed, "KEY*AUTOMATIC_ALPHA", "1"); // ALPHA 50 stays, without effect
+        set(keyed, "KEY*AUTOMATIC_ALPHA", "1"); // ALPHA 50 stays: without effect in V3, applied in V4 (RQ§2.2)
+        if (v4) {
+            p = frame();
+            PIXEL(p.keyed, 255, 255, 255, 128);
+            set(keyed, "KEY*ALPHA", "100");
+        }
         QVERIFY2(frame().image == automatic, "Key ALPHA applies with AUTOMATIC_ALPHA on");
 
         // OVERLAY: only the container with the Key function (and its sub-container) is in the
-        // key; the other one still shows its colour.
+        // key; the other one still shows its colour; the fill is cleared to the background
+        // colour with the key 0 (RQ§4 item 1; the V4 colour 0.2 0.4 0.6 reads 123 168 202).
+        const int bgR = v4 ? 123 : 51, bgG = v4 ? 168 : 102, bgB = v4 ? 202 : 153;
         QCOMPARE(set(s, "BACKGROUND*ALPHA", "OVERLAY"), QString());
         p = frame();
         PIXEL(p.plain, 255, 255, 255, 0);
         PIXEL(p.keyed, 255, 255, 255, 255);
         PIXEL(p.child, 255, 255, 255, 255);
-        PIXEL(p.background, 0, 0, 0, 0);
+        PIXEL(p.background, bgR, bgG, bgB, 0);
+        const QImage overlay = p.image;
         set(keyed, "KEY*AUTOMATIC_ALPHA", "0");
         p = frame();
-        PIXEL(p.keyed, 255, 255, 255, 128);
+        PIXEL(p.keyed, 255, 255, 255, v4 ? 255 : 128); // V4: ALPHA is back at 100
         set(keyed, "KEY*AUTOMATIC_ALPHA", "1");
         set(keyed, "KEY*DRAW_RGB", "0");
         p = frame();
-        PIXEL(p.keyed, 0, 0, 0, 255);
+        PIXEL(p.keyed, bgR, bgG, bgB, 255); // no colour drawn: the cleared background shows
         set(keyed, "KEY*DRAW_RGB", "1");
         set(keyed, "KEY*DRAW_KEY", "0");
         p = frame();
@@ -1609,16 +1620,16 @@ private slots:
         PIXEL(p.plain, 255, 255, 255, 255);
         PIXEL(p.keyed, 255, 255, 255, 255);
         PIXEL(p.child, 255, 255, 255, 255);
-        PIXEL(p.background, 51, 102, 153, 255);
+        PIXEL(p.background, bgR, bgG, bgB, 255);
         for (int y = 0; y < p.image.height(); ++y)
             for (int x = 0; x < p.image.width(); ++x)
                 if (qAlpha(p.image.pixel(x, y)) != 255)
                     QFAIL(qPrintable(QStringLiteral("FULLSCREEN: key %1 at %2, %3").arg(qAlpha(p.image.pixel(x, y))).arg(x).arg(y)));
         set(keyed, "KEY*DRAW_KEY", "1");
 
-        // A sequence that is not drawn (VIRTUAL) gives the AUTO_KEY frame.
+        // VIRTUAL draws the OVERLAY picture for the same background alpha (RQ§2.1).
         QCOMPARE(set(s, "BACKGROUND*ALPHA", "VIRTUAL"), QString());
-        QVERIFY2(frame().image == automatic, "VIRTUAL is not drawn as AUTO_KEY");
+        QVERIFY2(frame().image == overlay, "VIRTUAL is not drawn as OVERLAY");
         QCOMPARE(set(s, "BACKGROUND*ALPHA", "AUTO_KEY"), QString());
         QVERIFY2(frame().image == automatic, "back to AUTO_KEY: another frame");
 #undef PIXEL

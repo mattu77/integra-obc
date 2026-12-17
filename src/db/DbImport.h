@@ -33,6 +33,7 @@ struct ImportResult {
     int links = 0;       // import-via: further folder links added
     int users = 0, groups = 0, types = 0; // import-via: created for the archive's owners and types
     int mismatches = 0;  // archived checksum differs from the V§7 recomputation (references, V§7)
+    int missingReferences = 0; // import-vdb: references of the imported files to files the database does not hold
     QStringList messages;
     QList<GhUuid> ids;
 };

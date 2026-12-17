@@ -114,6 +114,8 @@
     <file>icons/look-at.svg</file>
     <file>icons/zsort.svg</file>
     <file>icons/window-mask.svg</file>
+    <file>icons/mask-source.svg</file>
+    <file>icons/mask-target.svg</file>
     <file>icons/instancing.svg</file>
     <file>icons/projector.svg</file>
     <file>icons/virtual-window.svg</file>

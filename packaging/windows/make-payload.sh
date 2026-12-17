@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Assemble the Windows installer payload, in an MSYS2 UCRT64 shell on the machine that built OBC:
 #     packaging/windows/make-payload.sh [build-dir] [payload-dir]
-# The programs link MSYS2's Qt, FFmpeg and GCC runtime, none of which the target has.
+# The programs link MSYS2's Qt, FFmpeg, HarfBuzz (obc-renderer: the shaping of V4 text) and GCC runtime,
+# none of which the target has.
 # ldd runs on the ORIGINAL binaries: on a copy, DLLs resolve next to it and the walk stops early.
 set -euo pipefail
 BUILD=${1:-build}

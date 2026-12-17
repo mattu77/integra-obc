@@ -12,13 +12,13 @@ case $dist in
 fedora|fedora[0-9][0-9])
     release=${dist#fedora}; release=${release:-44}
     image=registry.fedoraproject.org/fedora:$release; gen=RPM
-    deps='dnf -y -q install gcc-c++ cmake ninja-build git rpm-build mingw64-gcc pkgconf-pkg-config zlib-devel freetype-devel fontconfig-devel
+    deps='dnf -y -q install gcc-c++ cmake ninja-build git rpm-build mingw64-gcc pkgconf-pkg-config zlib-devel freetype-devel fontconfig-devel harfbuzz-devel
           qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtsvg-devel qt6-qtshadertools-devel
           vulkan-headers vulkan-loader-devel ffmpeg-free-devel libavcodec-free-devel libavformat-free-devel libswscale-free-devel libavutil-free-devel libswresample-free-devel libavdevice-free-devel
           wayland-devel libdrm-devel mesa-libgbm-devel' ;;
 ubuntu)
     image=docker.io/library/ubuntu:26.04; gen=DEB
-    deps='apt-get update -qq && apt-get install -y -qq --no-install-recommends g++ cmake ninja-build git dpkg-dev file ca-certificates gcc-mingw-w64-x86-64 pkgconf zlib1g-dev libfreetype-dev libfontconfig-dev
+    deps='apt-get update -qq && apt-get install -y -qq --no-install-recommends g++ cmake ninja-build git dpkg-dev file ca-certificates gcc-mingw-w64-x86-64 pkgconf zlib1g-dev libfreetype-dev libfontconfig-dev libharfbuzz-dev
           qt6-base-dev qt6-base-private-dev qt6-svg-dev qt6-shadertools-dev libvulkan-dev
           libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libavdevice-dev
           libwayland-dev libwayland-bin libdrm-dev libgbm-dev' ;;

@@ -7,10 +7,19 @@
 #include "ScriptBridge.h"
 #include "Stage.h"
 #include "Thumbnails.h"
+#include "SceneMirror.h"
+#include "V4Scene.h"
+#include "V4Text.h"
+
+#include "render/SceneEvaluator.h"
 
 #include "codec/VdbFile.h"
 
 #include <QDateTime>
+#include <QImage>
+
+#include <cmath>
+#include <cstring>
 #include <QHash>
 #include <QSet>
 
@@ -80,6 +89,9 @@ void collectNotSaved(Runtime &rt, Scene &s, QStringList *out)
     for (Container *k : rt.preorder(s))
         for (auto it = k->get().side.cbegin(); it != k->get().side.cend(); ++it)
             if (!it.key().startsWith(QLatin1String("SET_KEY*"))
+                // a V4 text's editing state the file does not hold (TV§14.1: the other
+                // orientation's values, a size or colour set with an empty selection)
+                && !it.key().startsWith(QLatin1String("V4TEXT*"))
                 // the light type is the class id of the slot header (render R2, S§11.2)
                 && it.key() != QLatin1String("LIGHT*OBJECT_TYPE"))
                 out->append(QStringLiteral("%1 %2").arg(getString(kid(&k->get().el, 0x0317)), it.key()));
@@ -150,6 +162,9 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
     }
     QList<Handle> order;
     Element root = merged::storedRoot(rt, s, &order); // MS§6.1: merged geometries in their stored form
+    // TV§2.1: a V4 text read with fewer keys than its schema is written with all of them
+    // (complete texts stay byte for byte).
+    v4text::completeAll(&root);
     // A linked, unedited material definition is saved as the reference to its
     // asset (S§6.2), keeping the hub link.
     {
@@ -160,6 +175,52 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
             if (k)
                 cmd.materialReferenceValue(s, *k, tableValue(c, 1));
         });
+    }
+    // Shader plugins as a save writes them (PSH§2.4 [V]): a tracked centre, an unresolved reference.
+    {
+        int i = 0;
+        model::forEachContainerElement(root.child(0x0690), [&](Element *c, int) {
+            Container *k = i < order.size() ? rt.container(order[i]) : nullptr;
+            ++i;
+            Element *inst = el::kid(el::kid(c, 0x0335), 0x0A80);
+            if (k && inst)
+                cmd.shaderSaveValues(s, *k, inst);
+        });
+    }
+    // Window Mask (window-mask.md PWM§7 [V]): a V3 scene whose Window Mask tracks a container
+    // is saved with the POSITION / SIZE its tracking made of the box (in percent, PWM§4.1) in
+    // place of the manual values, which stay what the commands answer. The engine stores the
+    // values of its last frame; here the scene is evaluated as it is now, for the output frame.
+    if (!s.v4) {
+        auto tracking = [](const Element *c) {
+            const Element *w = path(c, {0x0331, 0x0A00});
+            return w && getU8(kid(c, 0x0332), 0) != 0 && getU8(kid(w, 0x0A06), 0) != 0;
+        };
+        bool any = false;
+        model::forEachContainerElement(root.child(0x0690), [&](Element *c, int) { any = any || tracking(c); });
+        if (any) {
+            SceneMirror &m = rt.mirror(s);
+            render::EvalOptions eo;
+            eo.animate = false;
+            eo.camera = s.currentCamera;
+            eo.v4 = v4Settings(s);
+            eo.outputSize = rt.outputSize;
+            const render::EvaluatedScene e = render::SceneEvaluator::evaluate(m.live(), eo);
+            int i = 0;
+            model::forEachContainerElement(root.child(0x0690), [&](Element *c, int) {
+                const Handle h = i < order.size() ? order[i] : 0;
+                ++i;
+                if (!h || !tracking(c))
+                    return;
+                const auto it = e.windowMaskStored.constFind(m.node(h));
+                Element *w = path(c, {0x0331, 0x0A00});
+                if (it == e.windowMaskStored.cend() || !w)
+                    return;
+                for (int f = 0; f < 4; ++f)
+                    if (Element *v = kid(w, quint16(0x0A01 + f)))
+                        setF32(v, (*it)[size_t(f)]);
+            });
+        }
     }
     // The scene video fields as the save writes them (GMA§3.1, §3.2).
     videoFieldsForSave(s, root.child(0x0690));
@@ -285,6 +346,71 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
 // at every save): IconLarge the frame over black, Icon and IconSmall that picture fitted
 // into the unit's size between bars of (206, 209, 216), TransparentIcon the frame with its
 // key. Without a renderer (or a frame) the stored icons stay.
+double sceneIconAspect(Scene &s)
+{
+    const auto mode = codec::readSceneSetting(codec::sceneSettingElement(s.document(), *codec::findSceneSetting(QStringLiteral("CAMERA_ASPECT"))),
+                                              *codec::findSceneSetting(QStringLiteral("CAMERA_ASPECT")));
+    const int m = mode ? int((*mode)[0]) : 0;
+    if (m == 1)
+        return 4.0 / 3.0;
+    if (m == 4) {
+        const auto u = codec::readSceneSetting(codec::sceneSettingElement(s.document(), *codec::findSceneSetting(QStringLiteral("USER_ASPECT"))),
+                                               *codec::findSceneSetting(QStringLiteral("USER_ASPECT")));
+        return u && (*u)[0] > 0 ? (*u)[0] : 4.0 / 3.0;
+    }
+    return 0;
+}
+
+// The save rewrites the derived horizontal field of view of camera 1, 0278[0] =
+// 2·atan(tan(fovy/2)·A) — 0 with ASPECT_16X9_VERTICAL, left as it is with ASPECT_CONFIG (RQ§3,
+// the stored diffs; the arctangent in single precision matches all four measured values).
+static void deriveCameraFov(Scene &s)
+{
+    Element *list = kid(s.document(), 0x06A9);
+    Element *cam = nullptr;
+    if (list)
+        for (Element &c : list->children)
+            if (c.id == 0x0270) {
+                cam = &c;
+                break;
+            }
+    const codec::SceneSettingKey *k = codec::findSceneSetting(QStringLiteral("CAMERA_ASPECT"));
+    const auto mode = codec::readSceneSetting(codec::sceneSettingElement(s.document(), *k), *k);
+    const int m = mode ? int((*mode)[0]) : 0;
+    Element *fov = cam ? kid(cam, 0x0278) : nullptr;
+    if (!fov || m == 0 || getU32(kid(cam, 0x0274), 0) == 2)
+        return;
+    auto v = getVec(fov, 2, {72.734f, 45, 0, 0});
+    double a = 16.0 / 9.0;
+    if (m == 1 || m == 4)
+        a = sceneIconAspect(s);
+    v[0] = m == 3 ? 0.0f : float(2.0 * double(std::atan(float(std::tan(double(v[1]) * M_PI / 360.0) * a))) * 180.0 / M_PI);
+    setVec(fov, v.data(), 2);
+}
+
+QImage transparentSceneIcon(const QImage &frame, double aspect)
+{
+    QImage f = frame.convertToFormat(QImage::Format_RGBA8888);
+    for (int y = 0; y < f.height(); ++y) {
+        uchar *line = f.scanLine(y);
+        for (int x = 0; x < f.width(); ++x)
+            if (line[4 * x + 3] == 0)
+                line[4 * x] = line[4 * x + 1] = line[4 * x + 2] = 0;
+    }
+    if (aspect <= 0)
+        return f;
+    const int w = std::max(1, int(std::lround(360 * aspect))), h = 360;
+    const double k = std::min(double(w) / f.width(), double(h) / f.height());
+    const int fw = std::max(1, int(std::lround(f.width() * k))), fh = std::max(1, int(std::lround(f.height() * k)));
+    QImage out(w, h, QImage::Format_RGBA8888);
+    out.fill(Qt::transparent);
+    const QImage scaled = f.scaled(fw, fh, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const int ox = (w - fw) / 2, oy = (h - fh) / 2;
+    for (int y = 0; y < fh; ++y)
+        std::memcpy(out.scanLine(oy + y) + 4 * ox, scaled.constScanLine(y), size_t(fw) * 4);
+    return out;
+}
+
 static void drawSceneIcons(Commands &cmd, Scene &s, codec::AssetItem &item)
 {
     const Interpreter::SceneFrameRenderer &render = cmd.interp().sceneFrameRenderer();
@@ -310,7 +436,7 @@ static void drawSceneIcons(Commands &cmd, Scene &s, codec::AssetItem &item)
         item.setUnitStream(unit, iconStreamWith(u->decoded().raw, picture));
     }
     if (codec::AssetUnit *u = item.unit("TransparentIcon"))
-        item.setUnitStream("TransparentIcon", transparentIconStreamWith(u->decoded().raw, frame));
+        item.setUnitStream("TransparentIcon", transparentIconStreamWith(u->decoded().raw, transparentSceneIcon(frame, sceneIconAspect(s)), true));
 }
 
 static void savedBroadcasts(Commands &cmd, Scene &s, bool saveAs)
@@ -372,6 +498,7 @@ Reply saveAs(Commands &cmd, ParsedCommand &c, Interpreter::Outcome *)
         return fail(QStringLiteral("could not create object"));
     QStringList notSaved;
     cmd.interp().scripts().host().sceneSaving(s->handle, false); // VS-SC33: OnScenePreSave
+    deriveCameraFov(*s);
     codec::AssetItem item = buildItem(cmd, *s, &notSaved);
     drawSceneIcons(cmd, *s, item);
     Interpreter *in = &cmd.interp();
@@ -414,6 +541,7 @@ Reply save(Commands &cmd, ParsedCommand &c, Interpreter::Outcome *)
     const codec::AssetId id = codec::AssetId::parse(s->uuid, &okId);
     QStringList notSaved;
     cmd.interp().scripts().host().sceneSaving(s->handle, false);
+    deriveCameraFov(*s);
     codec::AssetItem item = buildItem(cmd, *s, &notSaved);
     drawSceneIcons(cmd, *s, item);
     Interpreter *in = &cmd.interp();

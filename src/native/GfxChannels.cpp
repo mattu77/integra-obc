@@ -173,6 +173,7 @@ std::shared_ptr<render::EvaluatedScene> GfxScenes::evaluate(Channel &c, const QH
     eo.waitForEnvironment = false; // real time: prepared on a worker (R4F)
     eo.camera = j.mainCamera ? 1 : j.camera;
     eo.directorTimes = &times;
+    eo.outputSize = j.size; // Window Mask pixels (PWM§3): of the channel's own frame
     eo.imageChannels = false; // not supported inside a GFX channel's scene (image-channels.md IC§4.8)
     const bool full = c.full || c.evaluatedSerial != j.serial || !c.evaluated;
     std::shared_ptr<render::EvaluatedScene> next = c.evaluated && c.evaluated.use_count() == 1 && !copy ? c.evaluated

@@ -44,7 +44,7 @@ Color4 classicUnlit(const MaterialInfo &m)
 {
     Color4 c;
     for (int i = 0; i < 3; ++i)
-        c[size_t(i)] = std::clamp(std::max(m.diffuse[size_t(i)], 0.2 * m.ambient[size_t(i)]), 0.0, 1.0);
+        c[size_t(i)] = std::clamp(m.unlit ? (*m.unlit)[size_t(i)] : std::max(m.diffuse[size_t(i)], 0.2 * m.ambient[size_t(i)]), 0.0, 1.0);
     c[3] = 1;
     return c;
 }

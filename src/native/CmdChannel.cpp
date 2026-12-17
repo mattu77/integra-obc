@@ -705,6 +705,10 @@ Handle Commands::createChannel(Container &k, const QString &owner, const Channel
         const Handle h = m_rt.allocate(Obj::Script, k.scene, k.handle, QStringLiteral("SCRIPT*INSTANCE"));
         k.mut().objects.insert(QStringLiteral("SCRIPT*INSTANCE"), h);
     }
+    // The channels already there (a loaded scene's, moved ones) take their places in the stage
+    // order before this one joins.
+    if (Scene *js = m_rt.scene(k.scene))
+        stage::channelsOf(m_rt, *js, QString());
     ContainerData &d = k.mut();
     Element *list = model::channelList(&d.el, owner, true);
     if (!list)
@@ -728,6 +732,10 @@ Handle Commands::createChannel(Container &k, const QString &owner, const Channel
         normalizeTrios(list);
     ChannelId id;
     id.handle = m_rt.allocate(Obj::Channel, k.scene, k.handle, owner);
+    if (Scene *js = m_rt.scene(k.scene)) { // it joins its director now (stage order, VR§5.3)
+        id.joined = ++js->joinSequence;
+        id.joinedPath = dirPath;
+    }
     d.channels[owner].append(id);
     setU32(list, quint32(d.channels[owner].size()));
     model::syncTransformCopy(&d.el);
@@ -1483,6 +1491,15 @@ Reply Commands::keyObject(Scene &s, Container &k, Handle chHandle, Handle keyHan
         }
         return fail(why::invalidCommand(v));
     }
+    // VR§5.4 [V m02_anim_edits]: a key's value or time edit re-evaluates its channel at the
+    // director's current time, and a script parameter's callback runs even for the same value;
+    // a script's Keyframe writes change the key only (Runtime::keyEditsOnly).
+    auto reevaluate = [&] {
+        if (m_rt.keyEditsOnly == 0) {
+            model::syncTransformCopy(&k.mut().el);
+            stage::evaluateChannel(m_rt, s, chHandle, ScriptHooks::Callback::Always);
+        }
+    };
     if (prop == QLatin1String("TIME")) {
         if (get)
             return ok(fmt::shortDouble(stage::keyTime(key)));
@@ -1491,6 +1508,7 @@ Reply Commands::keyObject(Scene &s, Container &k, Handle chHandle, Handle keyHan
             ChannelRef w = writable(&wk, nullptr);
             setF64(kid(wk, 0x05C6), std::max(0.0, double(float(fmt::time(c.args.value(0), m_rt.fieldRate)))));
             resort(w);
+            reevaluate();
             return ok();
         }
     }
@@ -1595,6 +1613,7 @@ Reply Commands::keyObject(Scene &s, Container &k, Handle chHandle, Handle keyHan
                     return fail(why);
                 setF32(wv, *f);
             }
+            reevaluate();
             return ok();
         }
     }

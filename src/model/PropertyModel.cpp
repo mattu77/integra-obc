@@ -422,6 +422,10 @@ QStringList PropertyModel::setCommands(const FieldDef &f, const QString &loc, co
     case FieldKind::Text:
         return {};
     }
+    if (!f.argument.isEmpty() && f.argumentLast && cmd.startsWith(loc + QStringLiteral(" SET ")))
+        cmd += u' ' + f.argument;
+    else if (!f.argument.isEmpty() && cmd.startsWith(loc + QStringLiteral(" SET ")))
+        cmd.insert(loc.size() + 5, f.argument + u' ');
     out << cmd;
     return out;
 }
@@ -469,6 +473,28 @@ const FieldDef *PropertyModel::field(const QString &key) const
 {
     auto it = m_index.constFind(key);
     return it == m_index.constEnd() ? nullptr : &m_fields[*it];
+}
+
+void PropertyModel::setFieldPre(const QString &key, const QString &pre)
+{
+    const auto it = m_index.constFind(key);
+    if (it != m_index.constEnd())
+        m_fields[*it].pre = pre;
+}
+
+void PropertyModel::setFieldArgument(const QString &key, const QString &argument)
+{
+    const auto it = m_index.constFind(key);
+    if (it == m_index.constEnd() || m_fields[*it].argument == argument)
+        return;
+    // A running gesture stays open: the text box moves its cursor at every keystroke of the
+    // one undo step that typing is.
+    m_fields[*it].argument = argument;
+    for (auto &values : m_values)
+        values.remove(key);
+    ++m_gen; // a reply for the old argument is dropped
+    m_inFlight = false;
+    m_again = false;
 }
 
 void PropertyModel::setTargets(const QList<Target> &targets)
@@ -567,10 +593,15 @@ void PropertyModel::readField(int gen, int ti, const FieldDef &f)
     const QString loc = location(m_targets[ti], f);
     ++m_pending;
     const FieldDef def = f;
-    m_link->send(loc + QStringLiteral(" GET"), this, [this, gen, ti, def](const EngineReply &r) {
+    m_link->send(loc + (def.argument.isEmpty() ? QStringLiteral(" GET") : QStringLiteral(" GET ") + def.argument), this, [this, gen, ti, def](const EngineReply &r) {
         if (gen != m_gen)
             return;
         QVariant v;
+        if (r.ok() && def.emptyIsMixed && r.payload.trimmed().isEmpty()) {
+            storeValue(gen, ti, def.key, true, QVariant::fromValue(MixedReply{}));
+            requestDone(gen);
+            return;
+        }
         const bool ok = r.ok() && parseReply(def, r.payload, &v);
         storeValue(gen, ti, def.key, ok, v);
         if (ok && (def.kind == FieldKind::ImageSlot || def.kind == FieldKind::FontSlot)) {
@@ -728,6 +759,11 @@ FieldValue PropertyModel::value(const QString &key) const
         auto it = t.constFind(key);
         if (it == t.constEnd())
             continue;
+        if (it->metaType() == QMetaType::fromType<MixedReply>()) { // the target's own values differ
+            fv.available = true;
+            fv.mixed = true;
+            continue;
+        }
         if (first) {
             fv.available = true;
             fv.value = *it;

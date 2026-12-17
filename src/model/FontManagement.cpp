@@ -4,6 +4,9 @@
 #include "model/FileImport.h"
 
 #include <QFileInfo>
+#include <QSettings>
+
+#include <algorithm>
 
 namespace obc::fontmgmt {
 
@@ -17,6 +20,82 @@ QList<LibraryFace> parseLibrary(const QString &payload)
         out.append({c[0].trimmed(), c[1], c[2], c.value(3), c.value(4), c.value(5).trimmed()});
     }
     return out;
+}
+
+QList<LibraryFace> parseLibraryRows(const QString &payload)
+{
+    QList<LibraryFace> out;
+    for (const QString &line : payload.split(u'\n', Qt::SkipEmptyParts)) {
+        const QStringList c = line.split(u'\t');
+        if (c.value(0).trimmed().isEmpty())
+            continue;
+        out.append({c[0].trimmed(), c.value(1), c.value(2), c.value(3), c.value(4), c.value(5).trimmed()});
+    }
+    return out;
+}
+
+QStringList families(const QList<LibraryFace> &library, const QStringList &favourites)
+{
+    QStringList all;
+    for (const LibraryFace &f : library)
+        if (!all.contains(f.family))
+            all << f.family;
+    std::sort(all.begin(), all.end(), [](const QString &a, const QString &b) {
+        const int c = a.compare(b, Qt::CaseInsensitive);
+        return c != 0 ? c < 0 : a < b;
+    });
+    QStringList first, rest;
+    for (const QString &f : std::as_const(all))
+        (favourites.contains(f) ? first : rest) << f;
+    return first + rest;
+}
+
+QList<LibraryFace> familyFaces(const QList<LibraryFace> &library, const QString &family)
+{
+    static const QStringList plain{QStringLiteral("regular"), QStringLiteral("book"), QStringLiteral("roman"), QStringLiteral("normal")};
+    QList<LibraryFace> out;
+    for (const LibraryFace &f : library)
+        if (f.family == family)
+            out << f;
+    std::stable_sort(out.begin(), out.end(), [](const LibraryFace &a, const LibraryFace &b) {
+        const int pa = plain.indexOf(a.style.toLower()), pb = plain.indexOf(b.style.toLower());
+        if ((pa >= 0) != (pb >= 0))
+            return pa >= 0;
+        if (pa != pb)
+            return pa < pb;
+        const int c = a.style.compare(b.style, Qt::CaseInsensitive);
+        return c != 0 ? c < 0 : a.fileName < b.fileName;
+    });
+    return out;
+}
+
+LibraryFace faceForFamily(const QList<LibraryFace> &library, const QString &family, const QString &style)
+{
+    const QList<LibraryFace> faces = familyFaces(library, family);
+    for (const LibraryFace &f : faces)
+        if (f.style.compare(style, Qt::CaseInsensitive) == 0)
+            return f;
+    return faces.value(0);
+}
+
+static const QString kFavouritesKey = QStringLiteral("fonts/favouriteFamilies");
+
+QStringList favouriteFamilies()
+{
+    return QSettings().value(kFavouritesKey).toStringList();
+}
+
+void setFavouriteFamily(const QString &family, bool on)
+{
+    QSettings s;
+    QStringList l = s.value(kFavouritesKey).toStringList();
+    if (family.isEmpty() || l.contains(family) == on)
+        return;
+    if (on)
+        l << family;
+    else
+        l.removeAll(family);
+    s.setValue(kFavouritesKey, l);
 }
 
 QString parseStartStatus(const QString &payload)
@@ -208,6 +287,16 @@ void FontManager::refreshLibrary(std::function<void()> done)
         if (done)
             done();
     });
+}
+
+void FontManager::updateLibrary(std::function<void()> done)
+{
+    if (!m_link) {
+        if (done)
+            done();
+        return;
+    }
+    m_link->send(QStringLiteral("FONT_LIBRARY UPDATE"), this, [this, done](const EngineReply &) { refreshLibrary(done); });
 }
 
 } // namespace obc::fontmgmt

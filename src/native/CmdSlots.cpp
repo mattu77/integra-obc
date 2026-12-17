@@ -188,8 +188,9 @@ Element paramBlock(const QList<ParamDescriptor> &params, const pluginhost::Class
     QList<const pluginhost::ParamInfo *> hidden;
     if (pc)
         for (const pluginhost::ParamInfo &p : pc->params)
-            if (((p.flags & OBC_PF_HIDDEN) && (p.flags & OBC_PF_NOT_IN_DESCRIPTOR) && !(p.flags & OBC_PF_NOT_STORED)) || p.type == OBC_PARAM_INFO)
-                hidden << &p;
+            if (((p.flags & OBC_PF_HIDDEN) && (p.flags & OBC_PF_NOT_IN_DESCRIPTOR) && !(p.flags & OBC_PF_NOT_STORED)) || p.type == OBC_PARAM_INFO
+                || ((p.flags & OBC_PF_NOT_STORED) && p.type >= OBC_PARAM_UNIFORM_18 && p.type <= OBC_PARAM_UNIFORM_26))
+                hidden << &p; // a shader's uniforms: name + type only (PB4G§0, PSH§2.6 [V])
     // B4n: also a loaded class without hidden parameters whose initial value differs from the
     // descriptor's (BarValues Bar_Anim 1 under a descriptor 24, ControlChart max_count, PB4N§1 [V]).
     const bool ownDefaults = pc && std::any_of(pc->params.cbegin(), pc->params.cend(), [&](const pluginhost::ParamInfo &p) {
@@ -243,6 +244,9 @@ void makeInstance(Element *inst, const QString &name, const PluginClass *cls)
     } else if (cls && cls->kind == QLatin1String("GEOM")) {
         // A geometry class's hidden stored parameters too (chart DataMin / DataMax, Dexter `loaded`, PB4M§14).
         pc = render::pluginHost().findClass(OBC_KIND_GEOMETRY, name);
+    } else if (cls && cls->kind == QLatin1String("SHADER")) {
+        // A shader class's hidden uniforms and stored values at their declared places (PSH§2.6 [V]).
+        pc = render::pluginHost().findClass(OBC_KIND_SHADER, name);
     }
     if (Element *b = kid(inst, 0x0624))
         *b = paramBlock(cls ? cls->params : QList<ParamDescriptor>{}, pc);
@@ -352,6 +356,32 @@ bool setGeometryPlugin(Runtime &rt, const Catalog &cat, Container &k, const QStr
     return true;
 }
 
+// Inserts `e` before children[index] (at the end when there is none).
+static void insertBeforeChild(Element *c, int index, Element e)
+{
+    const int part = index >= 0 && index < int(c->children.size()) ? c->partOfChild(index) : -1;
+    if (part >= 0)
+        c->insertChild(part, std::move(e));
+    else
+        c->appendChild(std::move(e));
+}
+
+// The container's SHADER*ACTIVE flag 0336 (PSH§2.6 [V]): directly before the shader slot 0335,
+// else where the slot would go (after 0334).
+static void setShaderActive(Element *c, bool on)
+{
+    if (Element *a = kid(c, 0x0336)) {
+        setU8(a, on);
+        return;
+    }
+    int at = c->childIndex(0x0335);
+    if (at < 0) {
+        const int f = c->childIndex(0x0334);
+        at = f >= 0 ? f + 1 : 0;
+    }
+    insertBeforeChild(c, at, Element::leaf(0x0336, QByteArray(1, char(on))));
+}
+
 bool addFunction(Runtime &rt, const Catalog &cat, Container &k, const QString &kind, const QString &name)
 {
     Element *c = &k.mut().el;
@@ -366,25 +396,18 @@ bool addFunction(Runtime &rt, const Catalog &cat, Container &k, const QString &k
         Element inst = *item;
         inst.id = 0x0A80;
         makeInstance(&inst, name, cls);
-        // The shader's uniforms after the visible parameters, name + type only, in the
-        // declared order (PB4G§0 [V]; after the INFO entry [I]). The recorded catalogue
-        // does not list them: they come from the loaded class, if any.
-        if (Element *b = kid(&inst, 0x0624))
-            if (const pluginhost::ClassRecord *pc = render::pluginHost().findClass(OBC_KIND_SHADER, name))
-                for (const pluginhost::ParamInfo &p : pc->params)
-                    if ((p.flags & OBC_PF_NOT_STORED) && p.type >= OBC_PARAM_UNIFORM_18 && p.type <= OBC_PARAM_UNIFORM_26) {
-                        b->appendChild(Element::leaf(0x062E, stringBytes(p.name)));
-                        b->appendChild(Element::leaf(0x0631, u32Bytes(p.type)));
-                    }
+        // The shader's uniforms (name + type only) lie at their declared places among the
+        // parameters and the INFO entry comes last (makeInstance; PSH§2.6 [V for SoftMask], PB4G§0).
+        // The recorded catalogue does not list them: they come from the loaded class, if any.
         Element slot(0x0335);
         slot.appendChild(std::move(inst));
         dropChannels(rt, k, QStringLiteral("SHADER"));
+        // SHADER*ACTIVE (0336) is 1 after the SET and lies directly before the slot (PSH§2.5, §2.6 [V]).
+        setShaderActive(c, true);
         if (Element *cur = kid(c, 0x0335))
             *cur = std::move(slot);
-        else {
-            const int f = c->childIndex(0x0334);
-            c->insertChild(c->partOfChild(f >= 0 ? f + 1 : 0), std::move(slot));
-        }
+        else
+            insertBeforeChild(c, c->childIndex(0x0336) + 1, std::move(slot));
         renewObject(rt, k, QStringLiteral("SHADER"), Obj::Shader);
         return true;
     }
@@ -985,6 +1008,9 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
         if (steps.isEmpty() && set) {
             if (const int live = codec::mediaPictureOfImageName(fmt::engineString(c.raw)))
                 return assignLiveTexture(k, live, true);
+            if (const QString a = fmt::engineString(c.raw);
+                a == QLatin1String("BUILT_IN*IMAGE*DYNAMIC_TEXTURE") || a == QLatin1String("BUILT_IN*IMAGE*DYNAMIC_SCENE"))
+                return assignDynamicTexture(k, a.endsWith(QLatin1String("SCENE"))); // DT§1
             return assignClassicTexture(k, c);
         }
         if (steps.isEmpty() && get)
@@ -1053,16 +1079,42 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
             return ok();
         }
         if (steps.isEmpty() && v == QLatin1String("DELETE")) {
+            const bool flag = kid(rd, 0x0336) != nullptr;
             removeChildren(&k.mut().el, 0x0335);
+            if (flag)
+                setShaderActive(&k.mut().el, false); // 00 on a container without shader (PSH§2.6 [V])
             dropChannels(m_rt, k, QStringLiteral("SHADER"));
             dropObject(m_rt, k, QStringLiteral("SHADER"));
             changed();
             return ok();
         }
+        // (`#c*SHADER*<Name>*ACTIVE` is the same flag.)
+        const bool activeStep = (steps.size() == 1 && steps.first() == QLatin1String("ACTIVE"))
+                             || (steps.size() == 2 && steps.last() == QLatin1String("ACTIVE") && model::has(rd, 0x0335)
+                                 && steps.first() == getString(path(rd, {0x0335, 0x0A80, 0x0623})));
+        if (activeStep && (get || set)) {
+            // SHADER*ACTIVE is the container's field 0336 (PSH§2.5, §2.6 [V]): 1 after SHADER SET, 0 on
+            // a container without shader; only 1 / ON / TRUE switch it on (`SET 2` reads back 0). A
+            // file without the field: an existing shader is on.
+            const bool has = model::has(rd, 0x0335);
+            if (get)
+                return ok(QString::number(getU8(kid(rd, 0x0336), has ? 1 : 0) != 0 ? 1 : 0));
+            const QString t = c.raw.trimmed();
+            const auto f = fmt::number(t);
+            const bool on = t.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0 || t.compare(QLatin1String("on"), Qt::CaseInsensitive) == 0
+                         || (f && *f == 1.0 && t.indexOf(u'.') < 0);
+            setShaderActive(&k.mut().el, on);
+            changed();
+            return ok();
+        }
+        if (steps.isEmpty() && get && !model::has(rd, 0x0335))
+            return ok(); // empty without a shader (PSH§2.5 [V])
         if (!model::has(rd, 0x0335))
             return fail(why::atLocation(QStringLiteral("SHADER")));
         // `#c*SHADER*<Name>*<param>` and `#c*SHADER*<param>` both reach the instance.
         const QString name = getString(path(rd, {0x0335, 0x0A80, 0x0623}));
+        if (steps.isEmpty() && get)
+            return ok(loc(k.handle) + QStringLiteral("*SHADER*") + name); // PSH§2.5, PB4G§0 [V]
         const int skip = steps.value(0) == name ? 1 : 0;
         return plugin(k, QStringLiteral("SHADER"), c, first + 1 + skip);
     }
@@ -1073,8 +1125,20 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
         const bool source = kind == QLatin1String("MASK_SOURCE");
         const quint16 flag = source ? 0x0305 : 0x0307, object = source ? 0x0304 : 0x0306, inner = source ? 0x0261 : 0x0262;
         const bool present = model::has(rd, object);
+        // BOOL class (RK§2, PB4F§0): 1, ON, TRUE → 1; anything else → 0; never an error.
+        auto boolArg = [&] {
+            const QString a = c.args.value(0);
+            return a == QLatin1String("1") || a.compare(QLatin1String("ON"), Qt::CaseInsensitive) == 0
+                   || a.compare(QLatin1String("TRUE"), Qt::CaseInsensitive) == 0;
+        };
         if (steps.isEmpty()) {
-            if (set && c.args.value(0) == QStringLiteral("%1*%1").arg(kind)) {
+            if (set) {
+                // The add form: the location decides, the argument is ignored (RK§2 [V]: `SET
+                // MASK_SOURCE*NOPE`, `SET abc`, `SET` and even the other kind's id add this kind).
+                // Adding again keeps the built-in and its values (RK§2 [V] 2026-12-16: LAYER
+                // `2 5` and INHERITED 0 survive both `SET <id>` and a bare `SET`).
+                if (present)
+                    return ok();
                 Element *c0 = &k.mut().el;
                 // The other kind goes (RK§1, obc_r2m_m10); a fresh object with the defaults.
                 removeChildren(c0, source ? 0x0306 : 0x0304);
@@ -1094,8 +1158,6 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
                 changed();
                 return ok();
             }
-            if (set)
-                return fail(why::invalidParameter()); // SET without the id keeps the built-in (RK§2)
             if (v == QLatin1String("DELETE")) {
                 Element *c0 = &k.mut().el;
                 removeChildren(c0, object);
@@ -1116,17 +1178,15 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
                 return ok(present && getU8(kid(rd, flag), 0) != 0 ? QStringLiteral("1") : QStringLiteral("0"));
             if (set) {
                 if (!present)
-                    return fail(why::atLocation(kind));
-                QString r;
-                const auto n = parseFloat(c.args, &r);
-                if (!n)
-                    return fail(r);
-                setFlag(&k.mut().el, flag, *n != 0);
+                    return ok(); // an empty reply, nothing is created (RK§2 [V])
+                setFlag(&k.mut().el, flag, boolArg());
                 changed();
                 return ok();
             }
             return fail(why::invalidCommand(v));
         }
+        if (prop == QLatin1String("OBJECT_TYPE") && get)
+            return present ? ok(kind) : fail(why::atLocation(kind));
         const bool layer = prop == QLatin1String("LAYER");
         const bool inherited = source && prop == QLatin1String("INHERITED");
         const bool force = source && prop == QLatin1String("FORCE_VISIBLE");
@@ -1143,19 +1203,8 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
             quint32 value = 0;
             if (layer) {
                 value = parseLayerSet(c.args);
-            } else if (inherited) {
-                // Only 1, ON and TRUE switch it on (2 and 3 read back 0, RK§2).
-                const QString a = c.args.value(0);
-                value = a == QLatin1String("1") || a.compare(QLatin1String("ON"), Qt::CaseInsensitive) == 0
-                                || a.compare(QLatin1String("TRUE"), Qt::CaseInsensitive) == 0
-                            ? 1
-                            : 0;
             } else {
-                QString r;
-                const auto n = parseFloat(c.args, &r);
-                if (!n)
-                    return fail(r);
-                value = *n != 0 ? 1 : 0;
+                value = boolArg() ? 1 : 0; // INHERITED, FORCE_VISIBLE: 2, 3, -1, abc read back 0 (RK§2)
             }
             setU32(field(true, id), value);
             changed();

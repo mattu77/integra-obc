@@ -111,6 +111,14 @@ const QList<OpSignature> kOps = {
     {"MoveFile", "lUUU", "sUUU"},
     {"RemoveFolderLink", "lUU", "sUU"},
     {"WriteFolderLink", "lUUS", "sUU"}, // W§4.2
+    // Archive import (W§12a): the operations of Viz Artist's own import, their
+    // replies measured on Graphic Hub 3.1.1 [V 2026-12-16]. WriteFileChecksum
+    // is not sent by the import: the hub computes the checksum at CloseFile.
+    {"SetDate", "lUsl", "sU"},
+    {"SetAccess", "lUs", "sU"},
+    {"SetOwner", "lUs", "U"},
+    {"CreateSubProject", "lUUSssKb", "UUUK"},
+    {"WriteFileChecksum", "lUQ", "sUQ"},
     {"KillFile", "lU", "sU"},           // W§7.1: never in the normal delete path
     {"CheckOut", "lU", "U"},
     {"CheckIn", "lU", "U"},

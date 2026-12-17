@@ -17,6 +17,12 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved);
 void applyIdentityTo(Scene &s, const codec::AssetItem &item);
 // Every link-list index of the reference holders below `root` (S§3.4, NP§2.4) through `f`.
 void remapReferences(codec::Element &root, const std::function<quint32(quint32)> &f);
+// The scene's TransparentIcon picture from its 640 × 360 frame (fill + key): round(360·A) × 360
+// for a camera aspect A > 0 (the frame fitted uniformly, centred, the rest transparent), pixels
+// with key 0 written 0 0 0 0 (render/render-sequence.md RQ§1, §3).
+QImage transparentSceneIcon(const QImage &frame, double aspect);
+// A of the scene's CAMERA_ASPECT for its icon: 0 for the format's (16:9) (RQ§3).
+double sceneIconAspect(Scene &s);
 // A new instance of a loaded scene in the client's scope (Interpreter::cloneScene).
 Handle clone(Commands &cmd, Scene &source, QString *why);
 

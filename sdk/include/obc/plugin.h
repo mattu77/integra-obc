@@ -1,4 +1,4 @@
-/* OBC Plugin SDK: the C ABI, version 1.16 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
+/* OBC Plugin SDK: the C ABI, version 1.18 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
  * table, OBCCallbacks.on_data / adjust_texture and OBC_CLASS_ADJUST_CHILDREN, SKA§13; 1.2 appends the
  * per-character text interface, TEXT version 2, SKA§14 / SK-Q22; 1.3 appends the draw-time colour hook
  * adjust_color and the SCEN version 3 tree edits (copy_node, remove_node, set_name, add_function),
@@ -19,8 +19,10 @@
  * writer and structure registrations of the engine-wide field table) and OBC_DATA_STRUCTURE, SKA§24 /
  * PC4C; 1.13 appends PARM version 2 (param_type: a class's parameter kinds), SKA§25 / PB4K; 1.14 appends
  * SCEN version 9 (create_node, set_classic_text: containers a plugin makes) and the stored FONT kind 14,
- * SKA§26 / PB4M; 1.16 appends SCEN version 10 (set_skin, SKA§28); 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
- * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.14 keep loading).
+ * SKA§26 / PB4M; 1.16 appends SCEN version 10 (set_skin, SKA§28); 1.17 appends SCEN version 11 (frame_aspect,
+ * frame_position) and PARM version 3 (set_saved_number), SKA§29 / PSH§2; 1.18 appends stage template 3
+ * (the texel hook obc_stage_texel, GSTG version 2; no struct changed), SKA§30 / PSH§1, PB4G§2.1; 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
+ * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.17 keep loading).
  *
  * Plain C99, includes only <stdint.h> and <stddef.h>. A plugin module exports exactly
  * the three entry points of SKA§1 and talks to the host only through the interface
@@ -40,7 +42,7 @@ extern "C" {
 #endif
 
 #define OBC_PLUGIN_ABI_MAJOR 1
-#define OBC_PLUGIN_ABI_MINOR 16
+#define OBC_PLUGIN_ABI_MINOR 18
 #define OBC_ABI_VERSION(maj, min) (((uint32_t)(maj) << 16) | (uint32_t)(min))
 #define OBC_MAKE_VERSION(maj, min, patch) (((uint32_t)(maj) << 16) | ((uint32_t)(min) << 8) | (uint32_t)(patch))
 #ifndef OBC_VERSION /* the OBC sources define their own release string under this name */
@@ -379,6 +381,12 @@ typedef struct OBCParamApi {
     /* --- version 2 (ABI 1.13, SKA§25, PB4K§5) ---
        The OBCParamType of parameter `index` of `cls` (0 when out of range or unknown). */
     uint32_t (*param_type)(OBCClass cls, uint32_t index);
+    /* --- version 3 (ABI 1.17, SKA§29, specs/plugins/shaders.md PSH§2.4) ---
+       The number a scene save writes for FLOAT / INT / BOOL parameter `index` of the calling instance
+       in place of its current value (SoftMask stores the tracked centre); the parameter itself, its
+       GET and its animation are not touched. on = 0 removes it. Not deferred; OBC_ERR_TYPE on
+       another kind. */
+    OBCResult (*set_saved_number)(OBCCtx *c, uint32_t index, double v, obc_bool on);
 } OBCParamApi;
 
 /* --- SKA§6 scene access ----------------------------------------------------------------- */
@@ -582,6 +590,14 @@ typedef struct OBCSceneApi {
        space: drawn v = sum(weight * matrix[bone] * v). Bones 0: as stored. Deferred inside execute
        like the other writes. */
     void (*set_skin)(OBCCtx *c, OBCNode n, const float *matrices, uint32_t bones);
+    /* --- version 11 (ABI 1.17, SKA§29, specs/plugins/shaders.md PSH§2.2, §2.4) ---
+       frame_aspect: width / height of the scene's output frame (16:9 = 1.777…). Not recorded.
+       frame_position: where the world point `world` appears in the output frame through the scene's
+       current camera (perspective included): out_xy[0] from the left, out_xy[1] from the TOP, both as
+       fractions of the frame (0 … 1 inside it, beyond outside). OBC_ERR_GENERIC, out_xy untouched: the
+       point lies behind a perspective camera. Not recorded. */
+    double (*frame_aspect)(OBCCtx *c);
+    OBCResult (*frame_position)(OBCCtx *c, const OBCVec3 *world, double *out_xy);
 } OBCSceneApi;
 
 /* ABI 1.7 (SKA§19): an override of a container's classic texture (OBCSceneApi.set_texture_override). */

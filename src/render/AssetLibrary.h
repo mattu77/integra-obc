@@ -21,6 +21,8 @@ namespace obc::render {
 struct GeometryModel;
 class Font;
 
+class TextureFont;
+
 // A font asset resolved to its font file (asset-data.md §5): FONT 51 → BASE_FONT
 // 148 (`Original` = the TTF, `0499` = k), FONT_FACE 321 → FONT_FILE 319.
 struct FontAsset {
@@ -28,6 +30,12 @@ struct FontAsset {
     double k = 0;               // classic: internal units per font unit (0499); 0 unknown
     double unitsPerScene = 80;  // classic: 0496
     QString family, style;      // from the asset, for a system stand-in
+    // A FONT (51): its texture glyphs (TE§5.2, §5.5; TextTexture.h) — the stored atlas and
+    // quads, read when first drawn, and the glyphs OBC generates. Null for other font assets.
+    std::shared_ptr<TextureFont> texture;
+    // A BASE_FONT's character map `0484` (AD§5.3): character → glyph index, the key of a
+    // FONT's stored glyphs. Null when the asset has none.
+    std::shared_ptr<const QHash<quint32, quint32>> characterMap;
 };
 
 // A MATERIAL_DEFINITION asset (its Data root 0600, scene-data.md §6.2, §9.6):
@@ -89,6 +97,9 @@ private:
     QHash<codec::AssetId, QSize> m_imageSizes;
     QHash<codec::AssetId, std::shared_ptr<const GeometryModel>> m_geometry;
     QHash<codec::AssetId, std::optional<FontAsset>> m_fonts;
+    // The texture glyphs of a FONT outlive m_fonts (which is emptied when a font part arrives):
+    // their atlas pages keep the glyphs made so far and their textures.
+    QHash<codec::AssetId, std::shared_ptr<TextureFont>> m_textureFonts;
     QHash<codec::AssetId, std::shared_ptr<const MaterialDefinitionAsset>> m_definitions;
     QStringList m_errors;
 };

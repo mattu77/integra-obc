@@ -573,8 +573,34 @@ void AssetServerClient::writeContent(const GhUuid &file, const GhFileWrite &cont
     const qint32 s = m_session;
     const QVariant u = uuidValue(file);
     auto c = std::make_shared<GhFileWrite>(content);
+    // What an archive import restores besides the content (GhFileMeta), on the
+    // open file. A refusal does not stop the write: the file is stored with
+    // what the server gave it.
+    auto meta = std::make_shared<QList<QPair<QString, QVariantList>>>();
+    // The order of Viz Artist's import: SetOwner puts the access mask back to
+    // 0x0FFF on a Graphic Hub, so SetAccess is the last one (W§12a).
+    if (c->meta.owner > 0)
+        meta->append({QStringLiteral("SetOwner"), {s, u, c->meta.owner}});
+    if (c->meta.created)
+        meta->append({QStringLiteral("SetDate"), {s, u, 0, qint32(c->meta.created)}});
+    if (c->meta.modified)
+        meta->append({QStringLiteral("SetDate"), {s, u, 1, qint32(c->meta.modified)}});
+    if (c->meta.access >= 0)
+        meta->append({QStringLiteral("SetAccess"), {s, u, c->meta.access}});
     stages(
         {
+            [this, meta](Next next) {
+                sequence(int(meta->size()),
+                         [this, meta](int i, Next nextCall) {
+                             const QString op = meta->at(i).first;
+                             invoke(op, meta->at(i).second, nullptr, [op, nextCall](const GhError &e, const QVariantList &) {
+                                 if (e)
+                                     qCWarning(lcGh) << op << "of an imported file refused:" << e.message();
+                                 nextCall({});
+                             });
+                         },
+                         next);
+            },
             [this, s, u, c](Next next) {
                 sequence(int(c->units.size()),
                          [this, s, u, c](int i, Next nextUnit) {
@@ -1004,11 +1030,12 @@ void AssetServerClient::unlockFile(const GhUuid &file, QObject *ctx, Done cbIn)
 
 // --- links and deletes (W§4.2, §7) ------------------------------------------------------------
 
-void AssetServerClient::linkFile(const GhUuid &file, const GhUuid &folder, const QString &linkName, QObject *ctx, Done cbIn)
+void AssetServerClient::linkFile(const GhUuid &file, const GhUuid &folder, const QString &linkName, QObject *ctx, Done cbIn,
+                                 bool asStored)
 {
     auto cb = guard<const GhError &>(ctx, std::move(cbIn));
     QString why;
-    if (!isValidName(linkName, &why)) {
+    if (!asStored && !isValidName(linkName, &why)) {
         QTimer::singleShot(0, this, [cb, why] { cb(GhError::refused(why)); });
         return;
     }

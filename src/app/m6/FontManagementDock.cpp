@@ -125,7 +125,8 @@ FontManagementDock::FontManagementDock(CommandBackend *link, QWidget *parent)
         if (i == 1 && m_libraryStale)
             m_manager->refreshLibrary();
     });
-    connect(refresh, &QToolButton::clicked, this, [this] { m_manager->refreshLibrary(); });
+    // The renderer keeps its font library until it is told to read it again (TV§3.5).
+    connect(refresh, &QToolButton::clicked, this, [this] { m_manager->updateLibrary(); });
     connect(m_imports, &QTreeWidget::itemSelectionChanged, this, &FontManagementDock::updateButtons);
     connect(m_add, &QPushButton::clicked, this, [this] {
         QSettings s;

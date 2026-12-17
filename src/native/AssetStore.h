@@ -33,6 +33,14 @@ struct AssetInfo {
     QString path() const { return folderPath == QLatin1String("/") ? u'/' + name : folderPath + u'/' + name; }
 };
 
+// One folder on the path of an archived file, from the archive's folder record
+// (specs/db/storage.md ST§8.2): what a missing folder is created with.
+struct ArchivedFolder {
+    QString name;
+    bool project = false; // a project (kind 2), not a folder
+    quint32 created = 0;  // the archived creation date; 0 = none
+};
+
 class AssetStore
 {
 public:
@@ -60,6 +68,32 @@ public:
     virtual void listType(int type, std::function<void(QList<AssetInfo>)> cb) = 0;
     // Creates missing folders on the way (archive import, NP§5.3 rule 3).
     virtual void ensureFolder(const QString &folderPath, Done cb) = 0;
+    // The same from the archive's folder records, root downwards: a missing
+    // one is created as Viz Artist's import creates it (ST§8.2) — a project
+    // where the archive has a project, with the archived creation date, owned by
+    // this session's user, access 0x0FFF, never modified. Existing folders are
+    // left as they are. The default knows paths only.
+    virtual void ensureArchivedFolders(const QList<ArchivedFolder> &chain, Done cb);
+    // Links a stored file into a further folder under `linkName` (AR§5.3: a file
+    // lies in every folder the archive links it into). No error when it is
+    // linked there already; an error when another file of that name and type
+    // is there. The default has one folder per file and does nothing.
+    virtual void linkInto(const codec::AssetId &id, int type, const QString &folderPath, const QString &linkName, Done cb)
+    {
+        Q_UNUSED(id);
+        Q_UNUSED(type);
+        Q_UNUSED(folderPath);
+        Q_UNUSED(linkName);
+        cb({});
+    }
+    // The store's user of a nick name (0 = none) and whether a user id exists:
+    // the owner of an imported file (codec::viaImportOwner).
+    virtual int userIdOf(const QString &nickName) const
+    {
+        Q_UNUSED(nickName);
+        return 0;
+    }
+    virtual bool hasUser(int id) const { return id == userId(); }
     virtual void isWritable(const QString &folderPath, std::function<void(bool)> cb) = 0;
 
     // A new file `name` in `folderPath` (W§5.2) with a client id (`id` null =
@@ -69,9 +103,13 @@ public:
     // Overwrites a stored file (W§5.3), the save record prepended to VERSION.
     virtual void overwrite(const codec::AssetId &id, const codec::AssetItem &item, Done cb) = 0;
 
-    // Archive import (NP§5.3 rule 3–4): the item with its archived id, name
-    // and VERSION unit as given (the caller prepended the restore record);
-    // `replace` overwrites the existing file of that id, else it is created.
+    // Archive import (NP§5.3 rule 3–4, ST§8.2): the item with its archived id,
+    // name and units as given (attributes as archived; the caller prepended the
+    // import's record to VERSION), and what the item carries besides: a created
+    // file gets its rights, owner (a user id of this store), creation and
+    // modification dates; a replaced one its modification date. The checksum is
+    // the server's (V§7). `replace` overwrites the existing file of that id,
+    // else it is created. What a server refuses stays as the server made it.
     virtual void restore(const QString &folderPath, const codec::AssetItem &item, bool replace, Done cb) = 0;
     // The folder's id (archive folder records, NP§5.1).
     virtual void folderId(const QString &folderPath, std::function<void(std::optional<codec::AssetId>)> cb) = 0;

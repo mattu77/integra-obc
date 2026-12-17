@@ -33,6 +33,8 @@ PropertySource PropertySource::fromId(const QString &id, const QString &displayN
         s.kind = Kind::Geometry;
     else if (id.startsWith(QLatin1String("BUILT_IN*FUNCTION*")))
         s.kind = Kind::Function;
+    else if (id.startsWith(QLatin1String("BUILT_IN*SHADER*")) && id.size() > 16)
+        s.kind = Kind::Shader;
     else if (id.startsWith(QLatin1String("MATERIAL_DEFINITION*")))
         s.kind = Kind::MaterialDefinition;
     // (an Image channel too: its drop is refused with a status text, image-channels.md IC§5)
@@ -49,6 +51,7 @@ QString PropertySource::undoLabel() const
     switch (kind) {
     case Kind::Geometry:
     case Kind::Function:
+    case Kind::Shader: // [I]: the pattern of the geometry and function plugins (the GUI's label was not captured)
         name = id.section(u'*', -1);
         break;
     case Kind::MaterialDefinition: {
@@ -186,6 +189,18 @@ QString dataEx(int handle)
     return loc(handle) + QStringLiteral("*DATA_EX GET 1");
 }
 
+QString shaderGet(int handle)
+{
+    return loc(handle) + QStringLiteral("*SHADER GET");
+}
+
+QString shaderClassOf(const QString &reply)
+{
+    const QString t = reply.trimmed();
+    const qsizetype at = t.indexOf(QLatin1String("*SHADER*"));
+    return t.startsWith(u'#') && at > 0 ? t.mid(at + 8) : QString();
+}
+
 QString editedObjectsGet(const QString &scene)
 {
     return scene + QStringLiteral("*EDITED_OBJECTS GET");
@@ -314,6 +329,9 @@ QStringList addProperty(int handle, const PropertySource &src)
         return {c + QStringLiteral("*GEOM SET ") + src.id};
     case PropertySource::Kind::Function:
         return {c + QStringLiteral("*FUNCTION SET ") + src.id};
+    case PropertySource::Kind::Shader:
+        // One shader per container: a second SET replaces the first (PSH§2.5, P-05 [V]).
+        return {c + QStringLiteral("*SHADER SET ") + src.id};
     case PropertySource::Kind::MaterialDefinition:
         return {c + QStringLiteral("*MATERIAL_DEFINITION CREATE ") + src.id.section(u'*', 1)};
     case PropertySource::Kind::BuiltIn:

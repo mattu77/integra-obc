@@ -272,6 +272,10 @@ CheckValue VdbFile::computeChecksum() const
     for (const VdbUnit *u : std::as_const(order))
         if (!u->isVersion())
             cv.stepPieces(u->bytes, BlockFraming::FragmentSize);
+    // V§7: then one step per reference of link list 2, in order, over the
+    // referenced blob's name (the 32 upper-case hex digits of its id, V§1).
+    for (const AssetId &r : m_links[2])
+        cv.step(r.toFileName().toLatin1());
     return cv;
 }
 

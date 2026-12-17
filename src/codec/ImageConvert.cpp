@@ -20,6 +20,24 @@ QImage pictureToImage(const ImagePicture &p)
         }
         return img;
     }
+    if (p.glFormat == ImagePicture::GlAlpha || p.glFormat == ImagePicture::GlLuminanceAlpha) {
+        // RT§2.5.1: an alpha picture is white with its alpha (a pure mask), a luminance-alpha
+        // one (L, L, L, A); the stored format stays in the text key "obc.gl" (textureFormat).
+        const bool la = p.glFormat == ImagePicture::GlLuminanceAlpha;
+        QImage img(int(p.width), int(p.height), QImage::Format_RGBA8888);
+        const int bpp = la ? 2 : 1;
+        for (quint32 y = 0; y < p.height; ++y) {
+            uchar *out = img.scanLine(int(y));
+            const uchar *in = reinterpret_cast<const uchar *>(p.pixels.constData()) + qsizetype(p.height - 1 - y) * p.width * bpp;
+            for (quint32 x = 0; x < p.width; ++x, out += 4, in += bpp) {
+                const uchar l = la ? in[0] : 255, a = la ? in[1] : in[0];
+                out[0] = out[1] = out[2] = l;
+                out[3] = a;
+            }
+        }
+        img.setText(QStringLiteral("obc.gl"), QString::number(p.glFormat, 16));
+        return img;
+    }
     QImage::Format fmt = QImage::Format_RGBA8888;
     if (p.glFormat == ImagePicture::GlRgb)
         fmt = QImage::Format_RGB888;
@@ -29,7 +47,16 @@ QImage pictureToImage(const ImagePicture &p)
     const qsizetype stride = qsizetype(p.width) * p.bytesPerPixel();
     for (quint32 y = 0; y < p.height; ++y)
         std::memcpy(img.scanLine(int(y)), p.pixels.constData() + qsizetype(p.height - 1 - y) * stride, size_t(stride));
+    if (p.glFormat == ImagePicture::GlLuminance)
+        img.setText(QStringLiteral("obc.gl"), QString::number(p.glFormat, 16));
     return img;
+}
+
+quint32 textureFormat(const QImage &image)
+{
+    bool ok = false;
+    const quint32 f = image.text(QStringLiteral("obc.gl")).toUInt(&ok, 16);
+    return ok ? f : (image.format() == QImage::Format_Grayscale8 ? ImagePicture::GlLuminance : 0);
 }
 
 ImagePicture imageToPicture(const QImage &src)

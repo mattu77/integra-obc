@@ -143,6 +143,7 @@ bool PluginCatalog::isContainerProperty(PluginInfo::Kind kind)
     switch (kind) {
     case PluginInfo::Kind::Geometry:
     case PluginInfo::Kind::ContainerFunction:
+    case PluginInfo::Kind::Shader: // `#c*SHADER SET BUILT_IN*SHADER*<Name>` (PSH§2.5)
     case PluginInfo::Kind::BuiltIn:
     case PluginInfo::Kind::MaterialDefinition:
         return true;

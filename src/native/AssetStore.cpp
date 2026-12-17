@@ -284,6 +284,14 @@ void MemoryAssetStore::ensureFolder(const QString &folderPath, Done cb)
     cb({});
 }
 
+void AssetStore::ensureArchivedFolders(const QList<ArchivedFolder> &chain, Done cb)
+{
+    QString path;
+    for (const ArchivedFolder &f : chain)
+        path += u'/' + f.name;
+    ensureFolder(path.isEmpty() ? QStringLiteral("/") : path, std::move(cb));
+}
+
 void MemoryAssetStore::isWritable(const QString &folderPath, std::function<void(bool)> cb)
 {
     const QString f = normFolder(folderPath);

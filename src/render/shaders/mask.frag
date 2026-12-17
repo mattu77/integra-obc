@@ -1,7 +1,8 @@
 #version 440
-// The Masking pass (render/v4/r2h.md R4H§9): per pixel the TONEMAP (r) and
-// GAMMA (g) weights of the nearest item, 0 for items without the built-in;
-// the output pass mixes the untonemapped / ungamma'd value in by them.
+// The Masking pass (render/masks.md RK§7): per pixel the TONEMAP (r) and
+// GAMMA (g) weights of the nearest opaque item — the amounts of tone mapping
+// and gamma correction the output pass applies there; 1 for items without the
+// built-in (and where nothing is drawn: the pass clears to 1).
 
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec2 vTex;

@@ -52,9 +52,10 @@ public:
 
     static constexpr int kRowHeight = 36; // 32 px box + 4 px gap
     static constexpr int kIconCell = 26;
+    // The picture of a property item: the renderer's icon (class or object), else our own.
+    QPixmap iconFor(const TreeItem &item, int px) const;
 
 private:
-    QPixmap iconFor(const TreeItem &item, int px) const;
     EngineIconCache *m_icons = nullptr;
     QList<QColor> m_colors;
     bool m_highlightComplete = false;
@@ -88,6 +89,8 @@ signals:
     void overlayRequested(int handle);
     void propertyClicked(int handle, const obc::TreeItem &item);
     void contextMenuForRow(int handle, const QPoint &globalPos);
+    // A right click on a property icon (ui/scene-tree.md §3.2: the property's own menu).
+    void contextMenuForProperty(int handle, const obc::TreeItem &item, const QPoint &globalPos);
     void assetDropped(int targetHandle, const QByteArray &mimeData); // 0 = empty area
     void statusMessage(const QString &text);
 
@@ -129,6 +132,7 @@ private:
     QPoint m_pressPos;
     bool m_pressed = false;
     bool m_pressToggles = false; // the press was a Ctrl+click: the selection changes on the release
+    Qt::KeyboardModifiers m_pressModifiers; // of the press; the click selects on the release
     int m_anchor = 0; // shift-click range anchor
     DropInfo m_drop;
     QPointer<QLineEdit> m_renameEdit;
@@ -182,6 +186,8 @@ public:
     void setOpenScenes(const QList<QPair<QString, QString>> &scenes, const QString &current, bool currentDirty,
                        bool currentReadOnly);
     QComboBox *openScenesCombo() const { return m_scenes; }
+    // The menu of a property icon: "Delete <name>" (`#c*<KIND> DELETE`).
+    void propertyMenu(class QMenu *menu, int handle, const TreeItem &item);
 
 signals:
     void sceneChosen(const QString &handle);
@@ -206,6 +212,7 @@ private:
     void buildShortcuts();
     void updateActions();
     void showContextMenu(int handle, const QPoint &globalPos);
+    void showPropertyMenu(int handle, const TreeItem &item, const QPoint &globalPos);
     void toggleSearch();
     void runSearch(const QString &mode);
     QList<int> targetsOrSelection(int clicked) const;

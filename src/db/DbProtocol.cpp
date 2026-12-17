@@ -5,6 +5,7 @@
 #include "DbStore.h"
 
 #include "gh/Cdr.h"
+#include "gh/GhFiles.h"
 #include "gh/GhOperations.h"
 
 #include <QDateTime>
@@ -13,11 +14,14 @@
 #include <QRegularExpression>
 #include <QStorageInfo>
 
+#include <QtEndian>
+
 #include <algorithm>
 #include <functional>
 #include <optional>
 
 Q_DECLARE_LOGGING_CATEGORY(lcDbCorba)
+Q_LOGGING_CATEGORY(lcDbTrace, "obc.db.trace")
 
 namespace obc::db {
 
@@ -28,7 +32,8 @@ namespace {
 #include "DbOpInventory.inc"
 
 // GetServerVersion_v2 build number: OBC DB 0.1.0 (P§13: report 3.1.1 and our build).
-constexpr int kServerBuild = 90010;
+// OBC's own client recognises OBC Database by it (gh/GhFiles.h).
+constexpr int kServerBuild = kObcDatabaseBuild;
 
 const QByteArray kNameServiceKey = QByteArrayLiteral("NameService");
 const QString kNamingContext = QStringLiteral("IDL:omg.org/CosNaming/NamingContext:1.0");
@@ -64,7 +69,8 @@ int exceptionId(const QString &name)
     static const QHash<QString, int> known = {
         {"CantGetKeyword", 36}, {"CantGetID", 85},       {"CantGetName", 64},   {"CantGetType", 54},
         {"HQLEngineError", 87}, {"FileIDNotOpen", 78},   {"AccessDenied", 71},  {"DatabaseError", 86},
-        {"FileIDAlreadyOpen", 79}, {"CantLogin", 48},
+        {"FileIDAlreadyOpen", 79}, {"CantLogin", 48},     {"CantGetAccess", 57}, {"CantGetKeywordIDs", 66},
+        {"CantGetFileUnitID", 80}, {"CantGetAttributeID", 81}, {"CantSetID", 84}, {"CantSetKeywordIDs", 67},
     };
     if (known.contains(name))
         return known.value(name);
@@ -97,11 +103,8 @@ const QList<OpSignature> kServerOps = {
     {"GetSessionLimit", "l", "l"},
     {"GetActiveSessions", "l", "l"},
     {"SetSendNotification", "ll", ""},
-    {"SetDate", "lUsl", "s"},
     {"AddObjectType", "lsSb", "s"},
     {"AddGroup", "lsSsb", "s"},
-    {"SetAccess", "lUs", "sU"},
-    {"SetOwner", "lUs", "U"},
     {"SetUserStatus", "lsb", "s"},
     {"OpenFileWrite", "lU", "sU"},
     {"OpenFileCreate_v2", "lUUsSssKOssl", "UUUK"},
@@ -147,7 +150,6 @@ const QList<OpSignature> kServerOps = {
     {"CreateProject", "lUSssKb", "UUK"},
     {"CreateProject_v2", "lUSssKbl", "UUK"},
     {"CreateSubFolder_v2", "lUUSssKbl", "UUUK"},
-    {"CreateSubProject", "lUUSssKb", "UUUK"},
     {"CreateSubProject_v2", "lUUSssKbl", "UUUK"},
     {"RestoreFile", "lU", "sU"},
     {"MoveFolder", "lUU", "sUU"},
@@ -257,6 +259,25 @@ quint32 nowSecs()
     return quint32(QDateTime::currentSecsSinceEpoch());
 }
 
+// Two peer addresses of one machine: equal, or both addresses of this host
+// (Viz Artist logged in from 127.0.0.1 and used the session from the host's
+// LAN address [V live 2026-11-02]).
+static bool sameHost(const QHostAddress &a, const QHostAddress &b)
+{
+    if (a.isEqual(b, QHostAddress::TolerantConversion))
+        return true;
+    static const QList<QHostAddress> own = QNetworkInterface::allAddresses();
+    auto local = [](const QHostAddress &x) {
+        if (x.isLoopback())
+            return true;
+        for (const QHostAddress &o : own)
+            if (o.isEqual(x, QHostAddress::TolerantConversion))
+                return true;
+        return false;
+    };
+    return local(a) && local(b);
+}
+
 struct Call {
     DbServer &srv;
     DbStore &st;
@@ -278,7 +299,6 @@ struct Call {
     }
     // The common "no such object" answers.
     EncodedReply noId(int cls = 1) const { return ex(QStringLiteral("CantGetID"), cls, 37, QStringLiteral("FileID not found")); }
-    EncodedReply noName() const { return ex(QStringLiteral("CantGetName"), 1, 37, QStringLiteral("FileID not found")); }
     EncodedReply notOpen(int cls = 4, int func = -1) const
     {
         return ex(QStringLiteral("FileIDNotOpen"), cls, 60, QStringLiteral("FileID not open"), func);
@@ -359,7 +379,8 @@ QByteArray onlineSessionsBlob(Call &c, int *count)
     BlobWriter w;
     w.u32(c.srv.startTime());
     w.u32(nowSecs());
-    const auto all = c.srv.sessions().all();
+    auto all = c.srv.sessions().all();
+    std::sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return quint32(a->id) < quint32(b->id); }); // as the hub lists them
     for (const auto &s : all) {
         w.u32(quint32(s->id));
         w.u32(1);
@@ -657,18 +678,31 @@ QList<GhUuid> idList(const QByteArray &ids, int count)
     return out;
 }
 
-EncodedReply createContainer(Call &c, const GhUuid &requestedId, const GhUuid &parentIn, const QByteArray &name, int kind)
+// The access mask a Graphic Hub stores for a requested one (W§12a [V]): the
+// read bit of owner, group and world is always set, bits above 0x0FFF go.
+int storedAccess(int requested)
+{
+    return (requested & 0x0FFF) | 0x0111;
+}
+
+EncodedReply createContainer(Call &c, const GhUuid &requestedId, const GhUuid &parentIn, const QByteArray &name, int kind,
+                             int accessArg = 0)
 {
     const GhUuid parent = parentIn.isNull() ? c.st.rootId() : parentIn;
     const DbNode p = c.st.node(parent);
+    // W§12 [V]: the answers of CreateSubProject (function 13 / 48) and CreateSubFolder (46).
     if (!p.isContainer())
-        return c.noId();
+        return kind == NodeProject ? c.ex(QStringLiteral("CantSetID"), 8, 41, QStringLiteral("FolderID not found"), 13) : c.noId();
+    // A project lives in a project (the root is one), never in a folder.
+    if (kind == NodeProject && p.kind != NodeProject)
+        return c.ex(QStringLiteral("CantSetID"), 8, 42, QStringLiteral("Invalid FunctionCall"), 13);
     if (!c.st.mayCreateIn(c.user(), p)) // P§7.3
         return c.noRights();
     if (name.isEmpty() || name.size() > 255)
         return c.ex(QStringLiteral("CantSetID"), 1, 1, QStringLiteral("Invalid name"));
     if (c.st.childByName(parent, name).valid())
-        return c.ex(QStringLiteral("CantSetID"), 1, 1, QStringLiteral("Folder already exists"));
+        return c.ex(QStringLiteral("DatabaseError"), 1, 142, QStringLiteral("Project or Folder name already exist"),
+                    kind == NodeProject ? 48 : 46);
     DbNode n;
     n.id = requestedId.isNull() ? GhUuid::createRandom() : requestedId; // P§13 CreateSubFolder [I]
     if (c.st.node(n.id).valid())
@@ -680,6 +714,8 @@ EncodedReply createContainer(Call &c, const GhUuid &requestedId, const GhUuid &p
     const auto u = c.st.user(c.s->userId);
     const auto g = u ? c.st.group(u->group) : std::nullopt;
     n.access = g ? g->rights : 0x0FFF; // P§7.4: folders get the creator's group mask
+    if (accessArg)                     // the first short after the name [V]: 0 = the default
+        n.access = storedAccess(accessArg);
     n.created = nowSecs();
     QString err;
     if (!c.st.createContainer(n, &err))
@@ -702,12 +738,10 @@ const QHash<QString, Handler> &handlers()
         t["GetServerVersion"] = [](Call &c) { return c.ok({0x03010001, 0x01000001}); };
         t["GetServerVersion_v2"] = [](Call &c) { return c.ok({0, 3, 1, 1, kServerBuild, 0, QByteArray()}); };
         t["GetCurrentClusterState"] = [](Call &c) {
-            // Return 0 and echo the inouts byte for byte (stub forms differ, P§13).
-            CdrWriter w;
-            w.writeI32(0);
-            QByteArray b = w.data();
-            b += c.m.bytes.mid(c.m.bodyOffset);
-            return rawReply(b);
+            // Graphic Hub answers 0, -1, 1, "", -1 whatever the inouts hold
+            // [V 2026-12-16] (stub forms differ, P§13: written as bytes).
+            Q_UNUSED(c);
+            return rawReply(QByteArray::fromHex("00000000ffff0100010000000000ffff"));
         };
         t["GetNextUserID"] = [](Call &c) {
             const int prev = c.i(1);
@@ -829,8 +863,10 @@ const QHash<QString, Handler> &handlers()
         };
         t["Logoff"] = [](Call &c) {
             auto s = c.srv.sessions().find(c.i(0));
-            if (!s || s->connId != c.ctx.connId)
-                return c.ex(QStringLiteral("CantLogoff"), 1, 1, QStringLiteral("Session not found"));
+            // From any connection of the host that logged in, like every other
+            // call (Viz Artist's archive library logs off on its second connection).
+            if (!s || (s->connId != c.ctx.connId && !sameHost(s->peer, c.ctx.peer)))
+                return c.ex(QStringLiteral("AccessDenied"), 4, 54, QStringLiteral("Session not active"), 2);
             c.srv.sessions().remove(s->id);
             c.srv.endSession(s, false);
             qCInfo(lcDbCorba).nospace() << "session 0x" << Qt::hex << quint32(s->id) << Qt::dec << " logoff";
@@ -862,9 +898,58 @@ const QHash<QString, Handler> &handlers()
             return c.ok({});
         };
         t["GetOnlineUserIDPool"] = [](Call &c) {
+            // P§5.6: a 4-byte selector of -1 asks for the group pool, -2 for
+            // the user pool; everything else for the session list.
+            const QByteArray sel = c.b(2);
+            const qint32 which = sel.size() >= 4 ? qFromLittleEndian<qint32>(sel.constData()) : 0; // the first four bytes
+            if (which != -1 && which != -2) {
+                int n = 0;
+                const QByteArray b = onlineSessionsBlob(c, &n);
+                return c.ok({n, int(b.size()), b});
+            }
+            // The second argument is the cursor: the id of the last record received, 0 first.
+            const qint64 cursor = c.a.value(1).toLongLong();
+            if (cursor > 0xFFFF)
+                return c.ex(QStringLiteral("DatabaseError"), 1, 42, QStringLiteral("Invalid FunctionCall"), 150);
+            BlobWriter w;
             int n = 0;
-            const QByteArray b = onlineSessionsBlob(c, &n);
-            return c.ok({n, int(b.size()), b});
+            if (which == -1) {
+                const QList<DbGroup> groups = c.st.groups(); // ascending
+                const QList<DbUser> users = c.st.users();
+                bool known = cursor == 0;
+                for (const DbGroup &g : groups)
+                    known = known || g.id == cursor;
+                if (!known)
+                    return c.ex(QStringLiteral("CantGetGroupID"), 6, 13, QStringLiteral("GroupID not found"), 5);
+                w.u32(quint32(groups.size()));
+                for (const DbGroup &g : groups) {
+                    if (g.id <= cursor)
+                        continue;
+                    BlobWriter one;
+                    writeGroupRecord(one, g, int(std::count_if(users.cbegin(), users.cend(), [&g](const DbUser &u) { return u.group == g.id; })));
+                    if (n > 0 && w.size() + one.size() > kFragmentSize)
+                        break;
+                    w.raw(one.data());
+                    ++n;
+                }
+            } else {
+                const QList<DbUser> users = c.st.users(); // ascending
+                bool known = cursor == 0;
+                for (const DbUser &u : users)
+                    known = known || u.id == cursor;
+                w.u32(quint32(users.size()));
+                for (const DbUser &u : users) {
+                    if (!known || u.id <= cursor) // an unknown cursor: no records, no error
+                        continue;
+                    BlobWriter one;
+                    writeUserRecord(one, u);
+                    if (n > 0 && w.size() + one.size() > kFragmentSize)
+                        break;
+                    w.raw(one.data());
+                    ++n;
+                }
+            }
+            return c.ok({n, w.size(), w.data()});
         };
 
         // ---- relays (P§6.4) ----
@@ -917,7 +1002,7 @@ const QHash<QString, Handler> &handlers()
         t["GetName"] = [](Call &c) {
             const DbNode n = c.st.node(c.u(1));
             if (!n.valid())
-                return c.noName();
+                return c.ex(QStringLiteral("CantGetName"), 8, 35, QStringLiteral("FileID or FolderID not found"), 21);
             return c.ok({n.name, U(n.id)});
         };
         t["GetLinkName"] = [](Call &c) {
@@ -927,23 +1012,43 @@ const QHash<QString, Handler> &handlers()
             return c.ok({l->name, U(c.u(1)), U(c.u(2))});
         };
         t["GetPathName"] = [](Call &c) {
-            const auto p = c.st.pathName(c.u(2));
-            if (!p)
-                return c.noName();
-            return c.ok({*p, U(c.u(1)), U(c.u(2))});
+            // G§6.3 [V 2026-12-16]: containers only. A null parent gives the
+            // absolute path with the root's name ("/data/a/b"), an ancestor the
+            // path below it ("/a/b"), the node itself "/"; anything else fails.
+            auto missing = [&c] { return c.ex(QStringLiteral("CantGetName"), 8, 41, QStringLiteral("FolderID not found"), 44); };
+            const GhUuid from = c.u(1);
+            DbNode n = c.st.node(c.u(2));
+            if (!n.valid() || !n.isContainer())
+                return missing();
+            QByteArray path;
+            bool reached = false;
+            for (int guard = 0; n.valid() && guard < 4096; ++guard) {
+                if (n.id == from) {
+                    reached = true;
+                    break;
+                }
+                path.prepend('/' + n.name);
+                if (n.id == c.st.rootId())
+                    break;
+                n = c.st.node(n.parent);
+            }
+            if (from.isNull())
+                reached = true;
+            if (!reached)
+                return missing();
+            if (path.isEmpty())
+                path = "/";
+            return c.ok({path, U(from), U(c.u(2))});
         };
         t["GetMainFolderID"] = [](Call &c) {
+            // Containers only [V 2026-12-16]: the parent and 0; the root
+            // answers itself and -1; a file id is "FolderID not found".
             const DbNode n = c.st.node(c.u(1));
-            if (!n.valid())
-                return c.noId();
-            GhUuid parent = n.parent;
-            if (n.isFile()) {
-                const QList<DbLink> l = c.st.linksOfFile(n.id);
-                parent = l.isEmpty() ? GhUuid() : l.first().folder;
-            } else if (n.id == c.st.rootId()) {
-                parent = n.id;
-            }
-            return c.ok({U(parent), U(n.id), 0});
+            if (!n.valid() || !n.isContainer())
+                return c.ex(QStringLiteral("DatabaseError"), 12, 41, QStringLiteral("FolderID not found"), 7);
+            if (n.id == c.st.rootId())
+                return c.ok({U(n.id), U(n.id), -1});
+            return c.ok({U(n.parent), U(n.id), 0});
         };
         t["GetSubFolderID"] = [](Call &c) {
             const DbNode n = c.st.childByName(c.u(1), c.b(2));
@@ -983,23 +1088,34 @@ const QHash<QString, Handler> &handlers()
                 return missing();
             return c.ok({U(id)});
         };
-        auto nodeShort = [](std::function<int(Call &, const DbNode &)> f) {
-            return [f](Call &c) {
+        // The answer for an id that is not there differs per operation [V 2026-12-16]:
+        // exception, class, function number, error number, text.
+        struct Missing {
+            const char *exc;
+            int func, err;
+            const char *text;
+        };
+        static const char *const kNoNode = "FileID or FolderID not found";
+        auto nodeShort = [](Missing miss, std::function<int(Call &, const DbNode &)> f) {
+            return [miss, f](Call &c) {
                 const DbNode n = c.st.node(c.u(1));
                 if (!n.valid())
-                    return c.noId();
+                    return c.ex(QString::fromLatin1(miss.exc), 8, miss.err, QString::fromLatin1(miss.text), miss.func);
                 return c.ok({f(c, n), U(n.id)});
             };
         };
-        t["GetCheckedOutBy"] = nodeShort([](Call &, const DbNode &n) { return n.checkedOutBy; });
-        t["GetLockingUserID"] = nodeShort([](Call &c, const DbNode &n) { return lockingUser(c, n.id); });
-        t["GetOwner"] = nodeShort([](Call &, const DbNode &n) { return n.owner; });
-        t["GetAccess"] = nodeShort([](Call &, const DbNode &n) { return n.access; });
-        t["GetModifiedUser"] = nodeShort([](Call &, const DbNode &n) { return n.modifiedBy; });
+        t["GetCheckedOutBy"] = nodeShort({"CantGetID", 17, 50, "FileID already checked out"},
+                                         [](Call &, const DbNode &n) { return n.checkedOutBy; });
+        t["GetLockingUserID"] = nodeShort({"CantGetType", 23, 35, kNoNode}, [](Call &c, const DbNode &n) { return lockingUser(c, n.id); });
+        t["GetOwner"] = nodeShort({"CantGetID", 15, 35, kNoNode}, [](Call &, const DbNode &n) { return n.owner; });
+        t["GetAccess"] = nodeShort({"CantGetAccess", 25, 35, kNoNode}, [](Call &, const DbNode &n) { return n.access; });
+        t["GetModifiedUser"] = nodeShort({"CantGetID", 19, 35, kNoNode}, [](Call &, const DbNode &n) { return n.modifiedBy; });
         t["GetDate"] = [](Call &c) {
             const DbNode n = c.st.node(c.u(1));
             if (!n.valid())
-                return c.noId();
+                return c.ex(QStringLiteral("CantGetID"), 8, 35, QStringLiteral("FileID or FolderID not found"), 27);
+            if (c.i(2) != 0 && c.i(2) != 1) // 0 created, 1 modified [V 2026-12-16]
+                return c.ex(QStringLiteral("CantGetID"), 8, 31, QStringLiteral("Value not in range"), 27);
             return c.ok({qint32(c.i(2) == 0 ? n.created : n.modified), U(n.id)});
         };
         t["GetTreeCounter"] = [](Call &c) {
@@ -1016,14 +1132,39 @@ const QHash<QString, Handler> &handlers()
         };
         auto containerPool = [](int kind) {
             return [kind](Call &c) {
+                // G§7.5 [V 2026-12-16]: records in ascending id (byte) order;
+                // the cursor is the id of a child and the page starts after it.
                 const GhUuid parent = c.u(1), cursor = c.u(2);
                 const quint32 mask = quint32(c.a.value(3).toLongLong());
-                if (!c.st.node(parent).isContainer())
-                    return c.noId();
-                const QList<DbNode> kids = c.st.children(parent, kind);
+                if (mask & kFolderMaskInvalid)
+                    return c.ex(QStringLiteral("DatabaseError"), 1, 70, QStringLiteral("Invalid Filter"), kind == NodeFolder ? 134 : 135);
+                auto missing = [&c, kind] {
+                    return c.ex(QStringLiteral("CantGetID"), 12, 41, QStringLiteral("FolderID not found"), kind == NodeFolder ? 3 : 2);
+                };
+                QList<DbNode> kids;
+                if (parent.isNull()) {
+                    // Above the root: no folders, and the root as the only project.
+                    if (kind == NodeProject)
+                        kids.append(c.st.node(c.st.rootId()));
+                } else {
+                    if (!c.st.node(parent).isContainer())
+                        return missing();
+                    kids = c.st.children(parent, kind);
+                }
+                std::sort(kids.begin(), kids.end(), [](const DbNode &x, const DbNode &y) { return x.id.wire() < y.id.wire(); });
+                if (!cursor.isNull()) {
+                    const DbNode cn = c.st.node(cursor);
+                    const bool child = cn.valid() && cn.isContainer()
+                                       && (parent.isNull() ? cn.id == c.st.rootId() : cn.parent == parent && cn.id != c.st.rootId());
+                    if (!child)
+                        return missing();
+                    const QByteArray after = cursor.wire();
+                    kids.erase(std::remove_if(kids.begin(), kids.end(), [&after](const DbNode &x) { return x.id.wire() <= after; }),
+                               kids.end());
+                }
                 BlobWriter w;
                 const int n = page(
-                    kids, cursor, [](const DbNode &x) { return x.id; },
+                    kids, GhUuid(), [](const DbNode &x) { return x.id; },
                     [&c, mask](BlobWriter &bw, const DbNode &x) { writeFolderRecord(bw, x, c.st.childCount(x.id), mask); }, w);
                 return c.ok({n, U(parent), U(cursor), w.size(), w.data()});
             };
@@ -1035,6 +1176,9 @@ const QHash<QString, Handler> &handlers()
                 const GhUuid folder = c.u(1), cursor = c.u(2);
                 if (!c.st.node(folder).isContainer())
                     return c.noId();
+                // The cursor is the id of a file of the folder [V 2026-12-16].
+                if (!cursor.isNull() && !c.st.link(folder, cursor))
+                    return c.ex(QStringLiteral("CantGetID"), 1, 37, QStringLiteral("FileID not found"), 115);
                 // At most 51 200 / 98 records fit a page: read only those after the cursor.
                 const QList<DbFileEntry> files = c.st.filesInFolder(folder, c.i(typeArg), cursor, kFragmentSize / 98 + 1, kFragmentSize);
                 BlobWriter w;
@@ -1177,7 +1321,7 @@ const QHash<QString, Handler> &handlers()
         t["GetKeywords"] = [](Call &c) {
             const DbNode n = c.st.node(c.u(1));
             if (!n.valid())
-                return c.noId();
+                return c.ex(QStringLiteral("CantGetKeywordIDs"), 8, 35, QStringLiteral("FileID or FolderID not found"), 36);
             QVariantList k = c.a.value(2).toList();
             const QList<int> ids = c.st.fileKeywords(n.id);
             for (int x = 0; x < ids.size() && x < 20; ++x)
@@ -1241,28 +1385,63 @@ const QHash<QString, Handler> &handlers()
             c.srv.collectionChanged("UpdateInGroupCollection", id, 0);
             return c.ok({id});
         };
-        t["SetAccess"] = [](Call &c) {
+        // SetAccess, SetOwner (W§12a, measured on Graphic Hub 3.1.1): on a stored
+        // node, and on a file the session is creating, where they set what the
+        // commit stores (the hub answers the same way in both states).
+        auto pendingCreate = [](Call &c, const GhUuid &id) -> DbCommit * {
+            auto it = c.s->open.find(id);
+            return it != c.s->open.end() && it->mode == OpenFile::Create ? &it->commit : nullptr;
+        };
+        t["SetAccess"] = [pendingCreate](Call &c) {
             const GhUuid id = c.u(1);
+            const int access = storedAccess(c.i(2));
+            {
+                std::lock_guard g(c.s->lock);
+                if (DbCommit *cm = pendingCreate(c, id)) {
+                    cm->access = access;
+                    return c.ok({0, U(id)});
+                }
+            }
             const DbNode n = c.st.node(id);
             if (!n.valid())
-                return c.noId();
+                return c.ex(QStringLiteral("DatabaseError"), 1, 35, QStringLiteral("FileID or FolderID not found"), 31);
             if (!c.st.ownerOrAdmin(c.user(), n)) // P§7.3
                 return c.noRights();
-            c.st.setAccess(id, c.i(2));
-            c.srv.dbEvent(id, {}, {}, 112); // P§6.2 [I]
+            c.st.setAccess(id, access);
+            if (n.isContainer())
+                c.srv.dbEvent(id, n.parent, {}, 104);
+            else
+                c.srv.dbEvent(id, {}, {}, 118);
             return c.ok({0, U(id)});
         };
-        t["SetOwner"] = [](Call &c) {
+        // The new owner starts with the full mask: the hub puts the access back
+        // to 0x0FFF, also when the owner stays the same [V].
+        t["SetOwner"] = [pendingCreate](Call &c) {
             const GhUuid id = c.u(1);
+            const auto noUser = [&c] { return c.ex(QStringLiteral("DatabaseError"), 1, 9, QStringLiteral("UserID not found"), 148); };
+            {
+                std::lock_guard g(c.s->lock);
+                if (DbCommit *cm = pendingCreate(c, id)) {
+                    if (!c.st.user(c.i(2)))
+                        return noUser();
+                    cm->owner = c.i(2);
+                    cm->access = 0x0FFF;
+                    return c.ok({U(id)});
+                }
+            }
             const DbNode n = c.st.node(id);
             if (!n.valid())
-                return c.noId();
+                return c.noTypeFound();
             if (!c.st.ownerOrAdmin(c.user(), n)) // P§7.3
                 return c.noRights();
             if (!c.st.user(c.i(2)))
-                return c.ex(QStringLiteral("CantSetOwner"), 1, 1, QStringLiteral("UserID not found"));
+                return noUser();
             c.st.setOwner(id, c.i(2));
-            c.srv.dbEvent(id, {}, {}, 112);
+            c.st.setAccess(id, 0x0FFF);
+            if (n.isContainer())
+                c.srv.dbEvent(id, n.parent, {}, 125);
+            else
+                c.srv.dbEvent(id, {}, {}, 124);
             return c.ok({U(id)});
         };
         t["SetUserStatus"] = [adminOnly](Call &c) {
@@ -1308,7 +1487,7 @@ const QHash<QString, Handler> &handlers()
                 return c.noRights();
             std::lock_guard g(c.s->lock);
             if (c.s->open.contains(file))
-                return c.ex(QStringLiteral("FileIDAlreadyOpen"), 4, 61, QStringLiteral("FileID already open"));
+                return c.ex(QStringLiteral("FileIDAlreadyOpen"), 1, 36, QStringLiteral("FileID already open"), 19); // [V 2026-12-16]
             OpenFile of;
             of.mode = OpenFile::Read;
             of.node = n;
@@ -1333,10 +1512,10 @@ const QHash<QString, Handler> &handlers()
         auto unitOf = [](Call &c, OpenFile &of, const DbUnit **u) -> std::optional<EncodedReply> {
             *u = of.rev.unit(c.i(2));
             if (!*u)
-                return c.ex(QStringLiteral("CantGetFileUnitID"), 1, 1, QStringLiteral("Unit not found"));
+                return c.ex(QStringLiteral("CantGetFileUnitID"), 10, 62, QStringLiteral("FileUnitID not found"), 10); // [V 2026-12-16]
             return std::nullopt;
         };
-        t["GetAttributeCount"] = withOpen(4, -1, [unitOf](Call &c, OpenFile &of) {
+        t["GetAttributeCount"] = withOpen(4, 6, [unitOf](Call &c, OpenFile &of) {
             const DbUnit *u = nullptr;
             if (auto e = unitOf(c, of, &u))
                 return *e;
@@ -1354,7 +1533,7 @@ const QHash<QString, Handler> &handlers()
             for (const DbAttr &a : u->attrs)
                 if (a.key == k)
                     return c.ok({a.value, U(c.u(1))});
-            return c.ex(QStringLiteral("CantGetAttributeID"), 1, 1, QStringLiteral("Attribute not found"));
+            return c.ex(QStringLiteral("CantGetAttributeID"), 10, 63, QStringLiteral("AttributeID not found"), 6); // [V 2026-12-16]
         });
         t["GetByteCount"] = withOpen(4, -1, [unitOf](Call &c, OpenFile &of) {
             const DbUnit *u = nullptr;
@@ -1368,9 +1547,13 @@ const QHash<QString, Handler> &handlers()
                 return *e;
             return c.ok({u->fragments, U(c.u(1))});
         });
-        t["GetTotalByteCount"] = withOpen(4, -1, [](Call &c, OpenFile &of) {
-            return c.ok({qint32(of.rev.size), U(c.u(1))});
-        });
+        t["GetTotalByteCount"] = [](Call &c) {
+            // Answers for a file that is not open too [V 2026-12-16].
+            const DbRevision r = c.st.revision(c.u(1));
+            if (!r.valid())
+                return c.ex(QStringLiteral("DatabaseError"), 8, 37, QStringLiteral("FileID not found"), 24);
+            return c.ok({qint32(r.size), U(c.u(1))});
+        };
         t["GetTotalFragmentCount"] = withOpen(4, -1, [](Call &c, OpenFile &of) {
             int n = 0;
             for (const DbUnit &u : of.rev.units)
@@ -1384,14 +1567,19 @@ const QHash<QString, Handler> &handlers()
             return c.ok({U(of.rev.refs[idx]), U(c.u(1)), 0});
         });
         t["ReadNextFolderLink"] = withOpen(4, 6, [](Call &c, OpenFile &) {
+            // [V 2026-12-16] The host folders in ascending id order (as pools
+            // are), whatever the order the links were made in.
             const GhUuid file = c.u(1), cursor = c.u(2);
-            const QList<DbLink> links = c.st.linksOfFile(file);
+            QList<DbLink> links = c.st.linksOfFile(file);
+            std::sort(links.begin(), links.end(), [](const DbLink &a, const DbLink &b) { return a.folder.wire() < b.folder.wire(); });
             int start = 0;
             if (!cursor.isNull()) {
-                start = int(links.size());
+                start = -1;
                 for (int k = 0; k < links.size(); ++k)
                     if (links[k].folder == cursor)
                         start = k + 1;
+                if (start < 0)
+                    return c.ex(QStringLiteral("DatabaseError"), 10, 85, QStringLiteral("FolderLinkID not found"), 19);
             }
             if (start >= links.size())
                 return c.ok({U({}), U(file), U(cursor), -1});
@@ -1414,7 +1602,7 @@ const QHash<QString, Handler> &handlers()
         t["GetFileChecksum"] = [](Call &c) {
             const DbRevision r = c.st.revision(c.u(1));
             if (!r.valid())
-                return c.noId();
+                return c.ex(QStringLiteral("DatabaseError"), 8, 37, QStringLiteral("FileID not found"), 35);
             return c.ok({QVariant(Q(r.checksum)), U(c.u(1))});
         };
         t["GetFileOriginalChecksum"] = [](Call &c) {
@@ -1674,7 +1862,7 @@ const QHash<QString, Handler> &handlers()
             cm.name = name;
             cm.type = type;
             cm.owner = c.s->userId;
-            int access = rights & 0x0FFF;
+            int access = rights ? storedAccess(rights) : 0x0FFF; // W§5.2 [V]: 0 = the full mask
             if (c.srv.config().applyGroupDefaults && !c.st.isAdmin(c.s->userId)) {
                 const auto u = c.st.user(c.s->userId);
                 const auto gr = u ? c.st.group(u->group) : std::nullopt;
@@ -1694,28 +1882,34 @@ const QHash<QString, Handler> &handlers()
         };
         t["OpenFileCreate"] = [openFileCreate](Call &c) { return openFileCreate(c, false); };
         t["OpenFileCreate_v2"] = [openFileCreate](Call &c) { return openFileCreate(c, true); };
-        // SetDate(sess, id, which, unix): archive import restores the original
-        // dates of folders and files (which 0 seen) [V live 2026-11-02; meaning I].
+        // SetDate(sess, id, which, unix) (W§12a [V]): 0 = created, 1 = modified, on a
+        // stored node and on an open file (the commit's dates). 2 and 3 are taken
+        // and change nothing a client can read; a time that is not positive is
+        // "now". Viz Artist's archive import sends 0 for folders, 0 and 1 for files.
         t["SetDate"] = [](Call &c) {
             const GhUuid id = c.u(1);
             const int which = c.i(2);
-            const quint32 value = quint32(c.a.value(3).toLongLong());
+            const qint32 given = qint32(c.a.value(3).toLongLong());
+            const quint32 value = given > 0 ? quint32(given) : quint32(nowSecs());
+            if (which < 0 || which > 3)
+                return c.ex(QStringLiteral("DatabaseError"), 8, 31, QStringLiteral("Value not in range"), 28);
             {
                 std::lock_guard g(c.s->lock);
                 auto it = c.s->open.find(id);
-                if (it != c.s->open.end()) {
-                    (which == 0 ? it->commit.created : it->commit.modified) = value;
-                    return c.ok({0});
+                if (it != c.s->open.end() && it->mode != OpenFile::Read) {
+                    if (which < 2)
+                        (which == 0 ? it->commit.created : it->commit.modified) = value;
+                    return c.ok({0, U(id)});
                 }
             }
             const DbNode dn = c.st.node(id);
             if (!dn.valid())
-                return c.noId();
+                return c.ex(QStringLiteral("DatabaseError"), 8, 35, QStringLiteral("FileID or FolderID not found"), 28);
             if (!c.st.ownerOrAdmin(c.user(), dn)) // P§7.3
                 return c.noRights();
-            c.st.setNodeDate(id, which, value);
-            c.srv.dbEvent(id, {}, {}, 112);
-            return c.ok({0});
+            if (which < 2)
+                c.st.setNodeDate(id, which, value);
+            return c.ok({0, U(id)}); // no broadcast [V]
         };
         // OpenFileTruncate_v2 (`.via` re-import over existing files, [V live
         // 2026-11-02]): the same with the checksum as an octet sequence (in) and
@@ -1817,6 +2011,18 @@ const QHash<QString, Handler> &handlers()
             u.size += length;
             return c.ok({0, U(c.u(1)), QByteArray()});
         });
+        // WriteFileChecksum(sess, file, Q) (W§12a [V]): taken on a file open for
+        // writing and echoed; it does not last, CloseFile computes the checksum
+        // from the units and the references (V§7) whatever was written here.
+        t["WriteFileChecksum"] = [](Call &c) {
+            std::lock_guard g(c.s->lock);
+            OpenFile *of = openHandle(c, c.u(1));
+            if (!of)
+                return c.notOpen(4, 7);
+            if (of->mode == OpenFile::Read)
+                return c.ex(QStringLiteral("FileIDNotOpen"), 4, 43, QStringLiteral("File not open for WRITE"), 7);
+            return c.ok({0, U(c.u(1)), c.a.value(2)});
+        };
         t["WriteFileReference"] = writeOpen([](Call &c, OpenFile &of) {
             const GhUuid ref = c.u(2);
             if (of.refSet.contains(ref))
@@ -1831,7 +2037,7 @@ const QHash<QString, Handler> &handlers()
             return [kind, parentArg, nameArg](Call &c) {
                 const GhUuid parent = parentArg < 0 ? c.st.rootId() : c.u(parentArg);
                 const GhUuid requested = c.u(1);
-                EncodedReply r = createContainer(c, requested, parent, c.b(nameArg), kind);
+                EncodedReply r = createContainer(c, requested, parent, c.b(nameArg), kind, c.i(nameArg + 1));
                 if (r.status != NoException)
                     return r;
                 const DbNode n = requested.isNull() ? c.st.childByName(parent, c.b(nameArg)) : c.st.node(requested);
@@ -2100,7 +2306,10 @@ const QHash<QString, Handler> &handlers()
         t["GetServerState"] = [](Call &c) { return c.ok({0, true, false}); };
         t["GetFreeDiskSpace"] = [](Call &c) {
             const QStorageInfo si(c.st.config().dataDir);
-            return c.ok({true, qint32(si.bytesAvailable() / (1024 * 1024)), qint32(si.bytesTotal() / (1024 * 1024)), 0, 0});
+            // MB free, MB total, MB free again and 1000 [V 2026-12-16; the
+            // meaning of the last two is inferred: usable space and a reserve].
+            const qint32 freeMb = qint32(qMin<qint64>(si.bytesAvailable() / (1024 * 1024), 0x7FFFFFFF));
+            return c.ok({true, freeMb, qint32(qMin<qint64>(si.bytesTotal() / (1024 * 1024), 0x7FFFFFFF)), freeMb, 1000});
         };
         t["GetMemoryStatus"] = [](Call &c) { return c.ok({true, 0, 0, 0}); };
         t["GetMonitorData"] = [](Call &c) { return c.ok({0, 0, QByteArray()}); };
@@ -2275,7 +2484,7 @@ const QSet<QString> &storedWriteOps()
 {
     static const QSet<QString> s = {
         "OpenFileCreate", "OpenFileCreate_v2", "OpenFileTruncate", "OpenFileTruncate_v2", "WriteAttribute",
-        "WriteFileData", "WriteFileReference", "CreateSubFolder", "CreateSubFolder_v2", "CreateSubProject",
+        "WriteFileData", "WriteFileReference", "WriteFileChecksum", "CreateSubFolder", "CreateSubFolder_v2", "CreateSubProject",
         "CreateSubProject_v2", "CreateFolder", "CreateFolder_v2", "CreateProject", "CreateProject_v2", "SetName",
         "DeleteFolder", "MoveFolder", "CopyFile", "SetLinkName", "MoveFile", "RemoveFolderLink", "WriteFolderLink",
         "KillFile", "RestoreFile", "AddKeyword", "SetKeyword", "DeleteKeyword", "SetTreeNodeKeywords", "CheckOut",
@@ -2308,24 +2517,6 @@ const QSet<QString> &preLoginOps()
     return s;
 }
 
-// Two peer addresses of one machine: equal, or both addresses of this host
-// (Viz Artist logged in from 127.0.0.1 and used the session from the host's
-// LAN address [V live 2026-11-02]).
-static bool sameHost(const QHostAddress &a, const QHostAddress &b)
-{
-    if (a.isEqual(b, QHostAddress::TolerantConversion))
-        return true;
-    static const QList<QHostAddress> own = QNetworkInterface::allAddresses();
-    auto local = [](const QHostAddress &x) {
-        if (x.isLoopback())
-            return true;
-        for (const QHostAddress &o : own)
-            if (o.isEqual(x, QHostAddress::TolerantConversion))
-                return true;
-        return false;
-    };
-    return local(a) && local(b);
-}
 
 // --- naming service (P§3) ---------------------------------------------------------------
 
@@ -2375,7 +2566,49 @@ QList<DbFileEntry> searchFiles(DbStore &store, const QByteArray &query)
     return runSearch(store, query);
 }
 
+namespace {
+EncodedReply dispatchRequest(DbServer &srv, const RequestContext &ctx, const GiopMessage &m);
+
+// D§5 `trace`: bodies of the operations that carry a password are never logged.
+bool traceSecret(const QString &op)
+{
+    return op == QLatin1String("Login") || op == QLatin1String("AddUser") || op.contains(QLatin1String("PassWord"), Qt::CaseInsensitive);
+}
+
+QByteArray traceHex(const QByteArray &b)
+{
+    constexpr int kMax = 2048;
+    return b.size() <= kMax ? b.toHex() : b.left(kMax).toHex() + "...";
+}
+} // namespace
+
+bool traceEnabled()
+{
+    return lcDbTrace().isDebugEnabled();
+}
+
+void traceCallback(quint64 connId, const QString &op, const QByteArray &body)
+{
+    qCDebug(lcDbTrace).noquote() << "callback" << op << "conn" << connId << "len" << body.size() << traceHex(body);
+}
+
 EncodedReply handleRequest(DbServer &srv, const RequestContext &ctx, const GiopMessage &m)
+{
+    if (!lcDbTrace().isDebugEnabled())
+        return dispatchRequest(srv, ctx, m);
+    const bool secret = traceSecret(m.operation);
+    const QByteArray in = m.bytes.mid(m.bodyOffset);
+    qCDebug(lcDbTrace).noquote() << ">>" << m.operation << "conn" << ctx.connId << "id" << m.requestId
+                                 << (m.responseExpected() ? "" : "oneway") << "len" << in.size()
+                                 << (secret ? QByteArray("<not logged>") : traceHex(in));
+    const EncodedReply r = dispatchRequest(srv, ctx, m);
+    qCDebug(lcDbTrace).noquote() << "<<" << m.operation << "conn" << ctx.connId << "id" << m.requestId << "status" << r.status
+                                 << "len" << r.body.size() << (secret && m.operation != QLatin1String("Login") ? QByteArray("<not logged>") : traceHex(r.body));
+    return r;
+}
+
+namespace {
+EncodedReply dispatchRequest(DbServer &srv, const RequestContext &ctx, const GiopMessage &m)
 {
     const QString &op = m.operation;
     if (m.objectKey == kNameServiceKey)
@@ -2426,13 +2659,26 @@ EncodedReply handleRequest(DbServer &srv, const RequestContext &ctx, const GiopM
     if (!ok)
         return systemException("MARSHAL");
     Call c{srv, *srv.store(), ctx, m, op, args, sig->reply, nullptr, fid};
+    // [V 2026-12-16] The user and group getters answer without a session only
+    // for the session value 0; -1, -2 and unknown ids are refused. The server
+    // name, version and cluster state answer for any value.
+    static const QSet<QString> anySession = {"GetServerName", "GetServerVersion", "GetServerVersion_v2", "GetCurrentClusterState",
+                                             "Login", "Logoff", "Reconnect"};
+    if (preLoginOps().contains(op) && !anySession.contains(op) && c.i(0) != 0 && !srv.sessions().find(c.i(0)))
+        return userException(QStringLiteral("AccessDenied"), 4, 2, 54, QStringLiteral("Session not active"));
     if (!preLoginOps().contains(op)) {
         c.s = srv.sessions().find(c.i(0));
         // A client may use its session on any of its connections (Viz Artist's
         // save and archive dialogs do) [V live 2026-11-02]; only from the host
         // that logged in (P§5, deviation from GH, which accepts any).
         if (!c.s || (c.s->connId != ctx.connId && !sameHost(c.s->peer, ctx.peer)))
-            return userException(QStringLiteral("AccessDenied"), 1, fid, 1, QStringLiteral("Session not found"));
+        {
+            // [V 2026-12-16] AccessDenied {71, 4, 2, 54} for every operation
+            // but the session list, which has its own form.
+            if (op == QLatin1String("GetOnlineUserIDPool"))
+                return userException(QStringLiteral("DatabaseError"), 1, 150, 54, QStringLiteral("Session not active"));
+            return userException(QStringLiteral("AccessDenied"), 4, 2, 54, QStringLiteral("Session not active"));
+        }
         c.s->lastActivity = nowSecs();
         if (!srv.store()->writable() && (storedWriteOps().contains(op)
                                          || ((op == QLatin1String("ExecuteHQLStatement")
@@ -2443,5 +2689,6 @@ EncodedReply handleRequest(DbServer &srv, const RequestContext &ctx, const GiopM
     qCDebug(lcDbCorba) << "request" << op << "conn" << ctx.connId;
     return (*hit)(c);
 }
+} // namespace
 
 } // namespace obc::db

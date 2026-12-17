@@ -79,9 +79,8 @@ public:
 
     // ScriptHooks
     void containerGone(Handle container) override;
-    void evaluationStarting(Scene &s) override;
-    void parameterWritten(Container &k, const QByteArray &name, double value) override;
-    void evaluationDone(Scene &s) override;
+    bool parameterWritten(Container &k, const QByteArray &name, double value, Callback mode) override;
+    void geometryChanged(Container &k, bool text) override;
     void channelCreated(Container &k, const QString &name) override;
     QString statusWord(Handle owner) override { return QString::fromLatin1(vs::statusWord(status(owner))); }
 
@@ -90,6 +89,7 @@ public:
     void set(vs::ObjRef o, const vs::MemberInfo *m, const vs::Value &v) override;
     vs::Value call(vs::ObjRef o, const vs::MemberInfo *m, vs::Value *args, int n) override;
     bool valid(vs::ObjRef o) override;
+    qint64 vizId(vs::ObjRef o) override;
     bool getNumber(vs::ObjRef o, const vs::MemberInfo *m, double *out, vs::PropSlot &slot) override;
     bool setNumber(vs::ObjRef o, const vs::MemberInfo *m, double v, vs::PropSlot &slot) override;
     bool getObject(vs::ObjRef o, const vs::MemberInfo *m, vs::ObjRef *out, vs::PropSlot &slot) override;
@@ -123,14 +123,12 @@ public:
     Runtime &rt() { return m_in.runtime(); }
     // Runs a command as the script client and returns its reply text.
     QString run(const QString &command, bool *error = nullptr);
+    // Geometry.Register(Text)ChangedCallback / UnregisterChangedCallback (VR§4.6) of the
+    // running script on the geometry of `container`: kind 1 text, 2 changed, 0 unregister.
+    void subscribeGeometry(Handle container, int kind);
 
 private:
     void registerMembers(); // ScriptObjects.cpp
-    struct Pending {
-        Handle owner = 0;
-        QByteArray name;
-        double value = 0;
-    };
 
     Interpreter &m_in;
     std::unique_ptr<vs::Host> m_host;
@@ -150,8 +148,15 @@ private:
     std::vector<qint8> m_partMember;
     std::vector<bool> m_setParameterNumber; // PluginInstance / Geometry .SetParameterDouble / Int / Bool
     Container *slotContainer(vs::ObjRef o, vs::PropSlot &slot);
-    QList<Pending> m_written;  // animated parameter values of the evaluation in progress
-    int m_evaluating = 0;
+    // OnGeometryChanged subscriptions (VR§4.6), in registration order: the subscriber, the
+    // container whose geometry it watches and that geometry's handle (a GEOM SET ends it).
+    struct GeometrySubscription {
+        std::weak_ptr<vs::Instance> instance;
+        Handle container = 0, geometry = 0;
+        bool text = false, changed = false;
+    };
+    QList<GeometrySubscription> m_geometrySubscriptions;
+    void stubUsed(const vs::MemberInfo *m) { m_host->stubUsed(m); }
     QSet<QString> m_refused;   // sandbox notes, once per member (VR§10)
     // SendCommand (VR§7): the split location and verb per command prefix
     // ("#123*TRANSFORMATION*SCALING SET "), so a script's repeated command is

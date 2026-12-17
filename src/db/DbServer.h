@@ -305,5 +305,9 @@ QList<DbFileEntry> searchFiles(DbStore &store, const QByteArray &query);
 
 // Decodes and runs one request (DbProtocol.cpp). Thread-safe.
 EncodedReply handleRequest(DbServer &server, const RequestContext &ctx, const gh::GiopMessage &m);
+// D§5 log level `trace`: hex dumps of requests, replies and callbacks (never the
+// bodies of Login / AddUser / …PassWord).
+bool traceEnabled();
+void traceCallback(quint64 connId, const QString &op, const QByteArray &body);
 
 } // namespace obc::db

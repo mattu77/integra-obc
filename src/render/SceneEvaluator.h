@@ -16,6 +16,7 @@
 #include <QHash>
 #include <QImage>
 #include <QList>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 
@@ -35,6 +36,8 @@ namespace obc::render {
 class AssetLibrary;
 class LiveScene;
 struct PrefilteredEnvironment;
+struct SharpMesh;
+struct TextureStream;
 
 enum class RenderEngine { V3, V4 };
 
@@ -85,6 +88,8 @@ struct MaterialInfo {
     double shininess = 25.6;
     double alpha = 1;
     bool lit = true;
+    // The stored colour 0603 (S§9.1): what the material shows unlit (RM§3). Not set: max(D, 0.2·A).
+    std::optional<Color4> unlit;
     // V4 (v4/materials.md, cited R4M§n): base colour (Phong key 12 / PBR key 11).
     Color4 base{1, 1, 1, 1};
     // Phong (R4M§3): DIFFUSE / AMBIENT / SPECULAR colour × intensity; emissive
@@ -112,16 +117,28 @@ struct MaterialInfo {
 
 struct TextureInfo {
     // Classic environments (GL enums, RT§2.5).
-    static constexpr quint32 Modulate = 0x2100, Decal = 0x2101, Blend = 0x0BE2, Add = 0x0104;
+    static constexpr quint32 Modulate = 0x2100, Decal = 0x2101, Blend = 0x0BE2, Add = 0x0104, AddSigned = 0x0002, Replace = 0x1E01,
+                             Interpolate = 0x0001;
+    // Classic mappings (077F, RT§2.6): LINEAR and VERTEX are `linearMapping`; the generated ones
+    // are made per vertex in the shader.
+    enum Mapping { MapLinear = 1, MapVertex = 2, MapSphere = 3, MapSpheric = 4, MapCylindric = 5, MapCube = 6 };
     enum Filter { Nearest = 1, Linear = 2, Mipmap = 3 };
 
     QImage image;              // RGBA8888, top-down
     // A Live channel (live-inputs.md LI§4.1): `image` is the no-signal picture;
     // the renderer draws the channel's newest frame instead (LiveInputs.h).
     int live = 0;
+    // The picture is a media channel's (Live / Clip / GFX / Image, LI§4.1; with or without a
+    // signal) or a plugin's own, not an image asset: its LINEAR tile is 100 × 100 (RT§2.2, R-T4).
+    bool media = false;
     bool hasAlpha = false;     // some texel alpha < 255
     bool v4 = false;
     bool linearMapping = true; // classic LINEAR: object-space XY projection (RT§2.2)
+    int generated = 0;         // a generated classic mapping (MapSphere … MapCube), 0 none; `affine` applies to its (s, t)
+    // The image's stored format as the classic environment sees it (RT§2.5.1): 0 RGB(A),
+    // 1 alpha only (0x1906: the colour is never changed), 2 luminance (0x1909) or
+    // luminance-alpha (0x190A: DECAL leaves the material unchanged).
+    int format = 0;
     quint32 environment = Modulate;
     bool clampU = false, clampV = false;
     int filter = Mipmap;       // classic quality / V4 sampler
@@ -130,6 +147,12 @@ struct TextureInfo {
     // mapping) or the vertex uv (vertex mapping, V4).
     std::array<double, 6> affine{1, 0, 0, 0, 1, 0}; // a00 a01 b0 a10 a11 b1
     Color4 constant{1, 1, 1, 1};
+    // A glyph atlas page of texture text (TE§3.3, TextTexture.h) in place of `image`: the
+    // renderer keeps one texture per stream and uploads the cells added to it only.
+    std::shared_ptr<const TextureStream> stream;
+    // Anisotropic filter rate (ANISOTROPY: 0 plain mip selection, 4 default) and the level
+    // bias of SHARPEN (−0.25 levels per unit [U], TE§3.3); 0 for every other texture.
+    double anisotropy = 0, lodBias = 0;
 };
 
 // The further texture slots of a lit V4 material (R4M§2.1, §3), sharing the
@@ -175,6 +198,24 @@ struct DrawItem {
     // A skinned mesh: `mesh` is the mesh as stored and this its pose (the bone matrices);
     // the renderer deforms it, on the graphics card when it can. Null: `mesh` is drawn as it is.
     std::shared_ptr<const SkinPose> skin;
+    // A V4 text of the Sharp method (specs/render/text-v4.md TV§7.1): the colour pass draws
+    // these quads, one per glyph, whose coverage the fragment shader finds from the outline
+    // curves (SharpText.h), in place of `mesh`. `mesh` stays the glyph triangles: for the
+    // wireframe, the shadow maps, the pre-pass of the post effects, masks, ids and ray tracing.
+    // The edges are blended, so the item is in the transparent pass and writes its depth with
+    // its colour; `sharpOpaque`: nothing else makes it transparent — it is an opaque surface
+    // for whoever asks (shadow maps, the pre-pass).
+    std::shared_ptr<const SharpMesh> sharp;
+    bool sharpOpaque = false;
+    // A V4 text drawn as a texture (TV§7.1 "Draw as Texture", OffscreenText.h): `mesh` is the
+    // rectangle and `texture` the picture of the text.
+    bool textPicture = false;
+    // Coplanar graphics are decided by the draw order (RG§2: the later item wins at equal
+    // depth, by a depth step per item). An opaque Sharp text is drawn after the opaque pass, but
+    // has to win and lose as the geometry it stands for: its place between the opaque items in
+    // draw order — just after item `sharpPlace − ½` of the final list (−½ before the first).
+    // Negative and not a half: its own index, as for every other item.
+    double sharpPlace = -1;
     BoundingBox bounds; // of the (deformed) mesh, object space (the draw order, RG§2.1)
     MaterialInfo material;
     std::optional<TextureInfo> texture;
@@ -188,6 +229,9 @@ struct DrawItem {
     // mirroring world matrix like V3 (PRX§1.5).
     bool backside = false;
     bool twoSidedLighting = false;
+    // A V4 text (TV§7.3 [V 14.1 D]): without a material its vertex colour — the characters'
+    // colours — is shown as stored, not as a linear value through the output curve.
+    bool vertexColourDisplay = false;
     // Expert depth options (PRX§2): `depthWrite` ZBUFFER_DRAW ("Write to Depth"), `depthTest`
     // off with ZBUFFER_READ ("Disable Depth Test"), `gbufferWrite` GBUFFER_WRITE_ENABLED: an
     // item without it (or without depth or colour) gives SSR and SSAO no surface.
@@ -197,39 +241,62 @@ struct DrawItem {
     bool vertexColorReplaces = false; // Rectangle use_vertexcolors
     std::optional<StageBinding> shader; // a classic shader plugin of the container or an ancestor (PL§3.4)
     // Classic masks (render/masks.md RK§1): a Mask Source item draws its
-    // coverage into these layers (bit n-1 = layer n) and is not drawn on the
-    // output; a Mask Target item is cut by the sources of these layers (its
-    // own and its ancestors' target layers, RK-I).
+    // coverage into these layers (bit n-1 = layer n; its own and those of the
+    // inherited sources above) where its final alpha reaches the threshold of
+    // RK§1.3, and is not drawn on the output; a Mask Target item is cut by the
+    // sources of these layers (its own and its ancestors' target layers).
     quint8 maskSource = 0;
     quint8 maskTarget = 0;
     // R2h: the lights that light it (bit L = a light with LAYER L; Light
     // Layer MASK, 1 without, R4H§8), shadows (R4H§4: it casts into the maps
     // of the shadow lights whose 1-based bit is in casterLights; it receives
-    // with receiverAlpha, 0 = not), the Masking weights (R4H§9) and the
-    // Texture Slot layers (R4H§10).
+    // with receiverAlpha, 0 = not), the Masking weights (RK§7: the amounts of
+    // tone mapping and gamma correction applied to the item's pixels, 1 without
+    // the built-in) and the Texture Slot layers (R4H§10).
     quint32 lightMask = 1;
     bool castsShadow = true;
     quint32 casterLights = ~0u;
     double receiverAlpha = 1;
-    double maskTonemap = 0, maskGamma = 0;
+    double maskTonemap = 1, maskGamma = 1;
     QList<TextureLayer> textureLayers;
     // The key signal (the frame's alpha; render sequence S§13.1, Key function PC§4.3): the item
     // writes its colour (`drawColour`, Key DRAW_RGB) and its key (`drawKey`: Key DRAW_KEY; off
     // in an OVERLAY scene for an item without a Key function). The key it writes is its alpha
     // × `keyScale` (Key ALPHA with AUTOMATIC_ALPHA off). The defaults are the AUTO_KEY frame.
+    // `keyAdditive`: the key it writes is added (min(1, key + α·keyScale): a Key built-in, any
+    // item of a V3 AUTO_KEY frame, RQ§2) instead of blended over the key below.
     bool drawColour = true;
     bool drawKey = true;
     double keyScale = 1;
+    bool keyAdditive = false;
     bool plainKey() const { return drawColour && drawKey && keyScale == 1; }
+    // Classic text effects (TE§2, §3): a text drawn as texture quads or with a drop shadow is
+    // several items of one node — shadow first, per atlas page. `textPart` is 1 + the index of
+    // the part in LiveScene::textDraw() (0: the node's only item); `orderedAfterShadow`: an
+    // opaque text kept in the blended pass so that it stays after its shadow of the same depth.
+    int textPart = 0;
+    bool orderedAfterShadow = false;
+    // A text's shadow behind the text's plane (z offset < 0): the depth alone decides between
+    // the two, the text covers it (TE§2.3). The renderer gives it the depth step of its text's
+    // first item instead of its own place in the draw order, which may be many items later.
+    bool textShadowBehind = false;
+    bool textFallback = false; // the parts were asked for with LiveScene::textDraw(n, true)
+    bool textMerged = false;   // `textPart` counts in TextDraw::merged (shadow and text as one item)
+    // A blended item whose surfaces do not hide one another — texture text on its plane, with or
+    // without its shadow's quads before it: the renderer writes its depth with its colour
+    // instead of in a pass before it (one draw less).
+    bool depthWithColour = false;
     // B4f global built-ins (specs/plugins/b4f.md PB4F) [I models]:
     // world clip planes (keep n·x + d ≥ 0) of the scene clippers in the
-    // container's Clipper PLANES (§2); the Window Mask rectangle of an
-    // ancestor in output fractions x0 y0 x1 y1, (0, 0) top-left (§7); a Glow
+    // container's Clipper PLANES (§2); the Window Mask rectangle in force
+    // (window-mask.md PWM§3–5): left, right, top, bottom in whole pixels of
+    // EvaluatedScene::outputSize, top-down, right / bottom exclusive, cut at
+    // the frame — an empty one draws nothing of the item; a Glow
     // halo splat (V3, §1): drawn additively with `glowColor`, shifted by
     // `glowOffset` pixels at 1080 lines, no depth write; a Projector's
     // texture projected onto a Projection Target (V3, §9).
     QList<std::array<double, 4>> clipPlanes;
-    std::optional<std::array<double, 4>> screenRect;
+    std::optional<std::array<int, 4>> windowRect;
     bool glowSplat = false;
     Color4 glowColor{0, 0, 0, 0};
     std::array<double, 2> glowOffset{0, 0};
@@ -249,16 +316,17 @@ struct DrawGroup {
     bool keepOrder = false; // Z-Sort Priority: the children stay in tree order
 };
 
-// The render sequence (`#S*BACKGROUND*ALPHA`, S§13.1): how the frame's key (its alpha) is made.
-// AutoKey: the geometry's alpha over a keyless background. Fullscreen: the key is 1 everywhere,
-// over the background colour. Overlay: only items with a Key function write key. The other
-// values of the command are drawn as AutoKey.
-enum class RenderSequence { AutoKey, Fullscreen, Overlay };
+// The render sequence (`#S*BACKGROUND*ALPHA`, render/render-sequence.md RQ§2): how the frame's
+// key (its alpha) is made. AutoKey: every item writes key, over black. The others start from
+// `background` and only items with a Key function write key: Overlay (VIRTUAL, OVERLAY),
+// BackgroundImage (drawn as Overlay; the background image's own key rule, RQ§2.3, is not
+// implemented), Fullscreen (V4: the key is 1). The values not measured are drawn as AutoKey.
+enum class RenderSequence { AutoKey, Fullscreen, Overlay, BackgroundImage };
 
 struct EvaluatedScene {
     RenderEngine engine = RenderEngine::V3;
     RenderSequence renderSequence = RenderSequence::AutoKey;
-    Color4 background{0, 0, 0, 0}; // Fullscreen: the scene's background colour (BACKGROUND*COLOR), as stored
+    Color4 background{0, 0, 0, 0}; // not AutoKey: the frame's start, the background colour as stored + the key
     quint64 structure = 0;      // LiveScene::structureRevision() of the evaluation (sibling moves)
     CameraParams camera;
     QList<SceneLightInfo> lights;
@@ -283,7 +351,13 @@ struct EvaluatedScene {
     quint8 maskInvert = 0;
     bool maskTargets = false;
     bool noFastUpdate = false; // the editor shows a mask source too (two items of one node)
-    bool masking = false;      // an item has Masking weights (R4H§9): the output pass reads a mask
+    bool masking = false;      // an item of a V4 scene has an active Masking built-in (RK§7): the output pass reads the weights
+    // Window Mask (PWM): the output frame N × M its rectangles are pixels of (EvalOptions::outputSize),
+    // and, for a V3 scene, the POSITION / SIZE in percent each tracking Window Mask made of its
+    // tracked box in this frame (key: the mask's LiveNode) — what a save stores in place of the
+    // manual values (PWM§7).
+    QSize outputSize{1920, 1080};
+    QHash<const void *, std::array<float, 4>> windowMaskStored;
     QStringList approximations; // reasons the frame cannot match exactly (postfx.md §3)
     QStringList warnings;       // missing assets, unknown plugins
     // Live channels (live-inputs.md LI§4.2): the DVE channels in draw order
@@ -333,6 +407,7 @@ struct EvaluatedScene {
     // For SceneEvaluator::update(): the draw item of each node, and the node
     // states the item list depends on (visibility, geometry identity, alpha).
     QHash<const void *, int> itemOf;
+    QHash<const void *, QList<int>> textPartsOf; // the items of a text drawn in parts (DrawItem::textPart)
     QHash<const void *, quint64> nodeState;
 
     bool approximate() const { return !approximations.isEmpty(); }
@@ -351,7 +426,7 @@ struct EvalOptions {
     // loaded, live = run every frame (the default since PL§2.1, with the text-measurement
     // gate of LiveScene::runPlugin).
     PluginMode plugins = PluginMode::Live;
-    // Classic shader plugins in V3 scenes with the inferred maths (PL-Q10).
+    // Classic shader plugins of V3 scenes whose maths is inferred (PL-Q10; LiveOptions::guessedShaders).
     bool classicShaderGuess = true;
     // Independent director clocks (native view, NR§7.4): director index path →
     // director time; when set, camera channels use it instead of `time`.
@@ -366,12 +441,16 @@ struct EvalOptions {
     // image-based lighting until it is ready (R4F).
     bool waitForEnvironment = true;
     // A scene editor view (RK§1, §5): a mask source is also drawn there when
-    // FORCE_VISIBLE is on or its container is selected; never on the output.
+    // FORCE_VISIBLE is on or its container is selected (with its sub-containers
+    // when it inherits); never on the output.
     bool editor = false;
     QList<const void *> selectedNodes; // LiveNode pointers of the selection
     // Image channels are drawn (image-channels.md IC§4.8): off for the scene of a GFX channel
     // and for front / back layer scenes, which show none.
     bool imageChannels = true;
+    // The output format's frame N × M: a Window Mask's rectangle is whole pixels of it
+    // (PWM§3), whatever the size of the frame drawn.
+    QSize outputSize{1920, 1080};
 };
 
 // The inputs of a V4 material evaluation besides the material: the image of

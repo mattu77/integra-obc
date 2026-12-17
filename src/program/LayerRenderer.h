@@ -123,6 +123,7 @@ private:
                   const QList<native::DirectorClock> &clocks, int camera, QHash<QString, double> &times, qint64 tickNs);
     void adoptIncoming();
 
+    QSize m_outputSize{1920, 1080}; // the program format's frame (frame()'s size)
     MirrorCache *m_cache;
     Options m_options;
     std::unique_ptr<render::SceneRenderer> m_scene;

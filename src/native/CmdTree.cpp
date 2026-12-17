@@ -828,14 +828,13 @@ Reply Commands::containerObject(Container &k, ParsedCommand &c, int first)
                       .arg(st.primitives));
     }
     if (prop == QLatin1String("BOUNDING_BOX") && get) {
-        SceneMirror &m = m_rt.mirror(*s);
-        const render::BoundingBox b = m.subtreeBox(k.handle);
+        // §4.1 [V m01_bbox]: local min, local max, (max − min) ⊙ Π (VO§2.2.1).
+        const ContainerFrame f = containerFrame(m_rt, *s, k);
+        const render::BoundingBox &b = f.box;
         if (!b.valid)
             return ok(fmt::fixedList({0, 0, 0, 0, 0, 0, 0, 0, 0}));
-        const render::Mat4d wm = m.worldMatrix(k.handle);
-        const double sx = wm.mapVector({1, 0, 0}).length(), sy = wm.mapVector({0, 1, 0}).length(), sz = wm.mapVector({0, 0, 1}).length();
-        return ok(fmt::fixedList({b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], (b.max[0] - b.min[0]) * sx,
-                                  (b.max[1] - b.min[1]) * sy, (b.max[2] - b.min[2]) * sz}));
+        return ok(fmt::fixedList({b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], (b.max[0] - b.min[0]) * f.scaling.x,
+                                  (b.max[1] - b.min[1]) * f.scaling.y, (b.max[2] - b.min[2]) * f.scaling.z}));
     }
 
     // `#c*ANIMATION GET` → the property's location, for a container that has it [V:1138, 1141].

@@ -1,4 +1,6 @@
 #include "EditorPages.h"
+#include "ClassicTextEditor.h"
+#include "TextV4Editor.h"
 #include "ScreenSection.h"
 
 #include "docks/TreeIcons.h"
@@ -1193,99 +1195,9 @@ void buildLightV4(FormPage *page)
     f->addBool(QStringLiteral("LTC_ENABLED"));
 }
 
-// Names of fonts / font faces dropped in this session, by engine uuid: the
-// engine's GET answers only the reference, the slot shows the asset's name.
-QHash<QString, QString> &droppedFontNames()
-{
-    static QHash<QString, QString> names;
-    return names;
-}
-
-// Font drop field of the text editors (V4: FONT_FACE → `EDITOR*FONT_FACE SET`,
-// classic: FONT → `FONT SET`; scene-tree-commands.md MA-1/MA-2, property-commands.md).
-// The slot shows the current value with the asset's thumbnail (the engine icon
-// of the uuid, as for images; engine-command-link.md "Asset icons"), else a font icon.
-void addFontSlot(EditorForm *f, const QString &key, AssetSlot::Accept accept)
-{
-    auto *slot = new AssetSlot(accept, f);
-    props::PropertyModel *pm = f->model();
-    auto show = [slot](const props::AssetRef &a) {
-        QString name = a.name;
-        if ((name.isEmpty() || name.startsWith(u'#')) && !a.uuid.isEmpty())
-            name = droppedFontNames().value(a.uuid, name);
-        if (name.isEmpty())
-            name = a.object;
-        slot->setContent(name, QString());
-        slot->setThumbnailKey(a.uuid);
-        slot->setAssetUuid(a.uuid);
-    };
-    // The field is a FontSlot: commit sends `[#c*GEOM*EDITOR*SELECT ALL]` (the
-    // FieldDef pre-command, V4) + `<loc> SET <uuid>` inside a REMEMBER bracket.
-    QObject::connect(slot, &AssetSlot::assetDropped, slot, [pm, key, show](const QString &uuid, const QString &name) {
-        droppedFontNames().insert(uuid, name);
-        props::AssetRef a;
-        a.uuid = uuid;
-        a.name = name;
-        pm->commit(key, QVariant::fromValue(a));
-        show(a);
-    });
-    auto refresh = [pm, key, slot, show] {
-        const props::FieldValue v = pm->value(key);
-        if (v.mixed)
-            slot->setMixed();
-        else
-            show(v.value.value<props::AssetRef>());
-    };
-    QObject::connect(pm, &props::PropertyModel::refreshed, slot, refresh);
-    refresh();
-    f->addWidgetRow(QString(), slot);
-}
-
 void buildTextV4(FormPage *page)
 {
-    EditorForm *f = page->form();
-    f->setLiveTyping(true); // the view follows each keystroke, as the text itself
-    f->beginSection(QObject::tr("Font"));
-    addFontSlot(f, QStringLiteral("EDITOR*FONT_FACE"), AssetSlot::Accept::FontFace);
-    f->endSection();
-    f->addTextEdit(QStringLiteral("UTF8_TEXT"), QObject::tr("Text"), 80);
-    f->beginSection(QObject::tr("Basic Styling"));
-    f->addNumber(QStringLiteral("EDITOR*FONT_SIZE"));
-    f->addColor(QStringLiteral("EDITOR*COLOR"), QObject::tr("Color"));
-    f->endSection();
-    f->beginSection(QObject::tr("Layout"));
-    f->addSegmented(QStringLiteral("LAYOUT*HORIZONTAL*ALIGNMENT*HORIZONTAL"), QObject::tr("Horizontal"));
-    f->addSegmented(QStringLiteral("LAYOUT*HORIZONTAL*ALIGNMENT*VERTICAL"), QObject::tr("Vertical"));
-    f->addSegmented(QStringLiteral("WRAPPING*MODE"));
-    f->addNumber(QStringLiteral("LINE_HEIGHT*SCALE"));
-    f->addNumber(QStringLiteral("LINE_HEIGHT*EXTEND_ABS"));
-    f->addNumberRow(QObject::tr("Text Box"), {QStringLiteral("TEXT_BOX*WIDTH"), QStringLiteral("TEXT_BOX*HEIGHT")},
-                    {QStringLiteral("W"), QStringLiteral("H")});
-    f->endSection();
-    f->beginSection(QObject::tr("Rendering"));
-    f->addSegmented(QStringLiteral("RENDERING*METHOD"), QObject::tr("Method"));
-    f->endSection();
-}
-
-void buildTextClassic(FormPage *page)
-{
-    EditorForm *f = page->form();
-    f->setLiveTyping(true);
-    f->addTextEdit(QStringLiteral("TEXT"), QObject::tr("Text"), 80);
-    f->addCombo(QStringLiteral("ORIENTATION"), QObject::tr("Horizontal"));
-    f->addCombo(QStringLiteral("VERTICAL_ORIENTATION"), QObject::tr("Vertical"));
-    addFontSlot(f, QStringLiteral("FONT"), AssetSlot::Accept::ClassicFont);
-    f->beginSection(QObject::tr("Spacing"));
-    f->addNumber(QStringLiteral("KERNING"));
-    f->addNumber(QStringLiteral("WORD_SPACING"));
-    f->addNumber(QStringLiteral("LINE_SPACING"));
-    f->endSection();
-    f->beginSection(QObject::tr("Text Box"));
-    f->addBool(QStringLiteral("TBOX*STATE"));
-    f->addSegmented(QStringLiteral("TBOX*ANYCHAR"));
-    f->addBool(QStringLiteral("TBOX*SCALING"));
-    f->addNumberRow(QObject::tr("Size"), {QStringLiteral("TBOX*WIDTH"), QStringLiteral("TBOX*HEIGHT")}, {QStringLiteral("W"), QStringLiteral("H")});
-    f->endSection();
+    buildTextV4Editor(page->form()); // TextV4Editor.cpp
 }
 
 } // namespace
@@ -1395,7 +1307,7 @@ void PluginPage::init(const QString &container, const QString &instance, const Q
     m_title->setObjectName(QStringLiteral("pluginTitle"));
     m_title->setAlignment(Qt::AlignCenter);
     hl->addWidget(m_title, 1);
-    if (kind == EditorKind::FunctionPlugin) {
+    if (kind == EditorKind::FunctionPlugin || kind == EditorKind::ShaderPlugin) { // FUNCTION*<N>*ACTIVE, SHADER*ACTIVE (0336)
         m_activeBox = new QCheckBox(tr("Active"), m_header);
         hl->addWidget(m_activeBox);
         connect(m_activeBox, &QCheckBox::clicked, this, [this](bool on) { m_pm->setActive(on); });
@@ -1950,9 +1862,12 @@ EditorPage *createEditorPage(PanelContext ctx, EditorKind kind, const QList<Targ
     case EditorKind::TextV4:
         return form(textV4Fields(), buildTextV4);
     case EditorKind::TextClassic:
-        return form(classicTextFields(), buildTextClassic);
+        // The tabs' effects are drawn in V3 scenes only (TE§14, M3): a classic text in a V4
+        // scene keeps the short form.
+        return form(classicTextFields(classic), [classic](FormPage *p) { buildClassicTextEditor(p->form(), classic); });
     case EditorKind::GeometryPlugin:
     case EditorKind::FunctionPlugin:
+    case EditorKind::ShaderPlugin:
         if (!targets.isEmpty())
             return new PluginPage(ctx, kind, targets.first().container, targets.first().object, typeId, parent);
         break;

@@ -91,6 +91,12 @@ struct ChannelId {
     // The sub-channels of a split channel (S§12.3: the 02A9 children of the body's 02D8,
     // X Y Z or R G B [A]), aligned with them; each a float channel with its own key handles.
     QList<ChannelId> subs;
+    // When the channel joined its director (VR§5.3 stage order: an actor's place in a director is
+    // that of its first channel there): a Scene::joinSequence number and the director path it was
+    // taken in; 0: not seen yet (a loaded or re-inserted channel joins when stage::channelsOf
+    // first sees it, in tree order). Restored with the data by undo.
+    quint64 joined = 0;
+    QString joinedPath;
 };
 
 // The copy-on-write unit of a container.
@@ -285,9 +291,14 @@ class ScriptHooks
 public:
     virtual ~ScriptHooks() = default;
     virtual void containerGone(Handle container) = 0;
-    virtual void evaluationStarting(Scene &s) = 0;
-    virtual void parameterWritten(Container &k, const QByteArray &name, double value) = 0;
-    virtual void evaluationDone(Scene &s) = 0;
+    // An animated script parameter written by the evaluator (VR§5.3, §5.4): stored at once and,
+    // by `mode`, OnParameterChanged called before the next channel is written. True: a callback
+    // ran (the scene may have changed under the caller).
+    enum class Callback { IfChanged, Always, Never };
+    virtual bool parameterWritten(Container &k, const QByteArray &name, double value, Callback mode) = 0;
+    // A geometry changed (VR§4.6): its text (GEOM*TEXT SET, Geometry.Text), else one of its
+    // plugin parameters to a new value; OnGeometryChanged of the subscribers, synchronously.
+    virtual void geometryChanged(Container &k, bool text) = 0;
     // Animated script parameters (owner "SCRIPT" of the channel lists).
     struct ParameterInfo {
         int kind = 0; // 1 FLOAT, 2 INT, 3 BOOL (S§8.5 types), 0 none
@@ -344,6 +355,8 @@ struct Scene {
     // evaluated them (its own, or a director's above it): what a standing director's clock
     // tells the views (stage::clocks).
     QHash<Handle, double> evaluatedTimes;
+    quint64 joinSequence = 0; // ChannelId::joined
+
     QHash<QString, double> directorLengths; // cached like the engine's (A§3.3)
     struct Extent {
         bool infinite = false;
@@ -402,6 +415,12 @@ struct Scene {
     QHash<QString, Handle> fonts;        // FONT / FONT_FACE uuid → its `#f` (GEOM*FONT GET, MA-1)
 
     Element *document() { return root.child(0x0690); }
+};
+
+// One face of the font library (AD§5.2, TV§3.5): the columns of `FONT_LIBRARY*FONT_FACE SEARCH`.
+struct FontLibraryFace {
+    QString face, family, style, file, fileName, hash;
+    QString row() const { return QStringList{face, family, style, file, fileName, hash}.join(u'\t'); }
 };
 
 // A Viz Engine font import task (AD§5.5): IMPORTER*TASKS NEW "<file>" → #t.
@@ -613,6 +632,10 @@ public:
     QHash<codec::AssetId, AssetEntry> assets;
     QHash<codec::AssetId, std::shared_ptr<const GeometryInfo>> geometryInfo; // by asset (R2i)
     QHash<Handle, FontImportTask> importTasks; // R2k
+    // The font library (TV§3.5): the faces of the asset database as last read; empty optional:
+    // not read (the first SEARCH / LIST reads it; FONT_LIBRARY UPDATE reads it again, CLEAR
+    // and a font import of this renderer drop it).
+    std::optional<QList<FontLibraryFace>> fontLibrary;
     QHash<Handle, FbxImportTask> fbxTasks;     // FX§1.2
     QHash<QString, Handle> geometryTreeHandles; // "<container>/<inner path>" → the handle GEOM*TREE lists
 
@@ -647,6 +670,8 @@ public:
 
     Templates &templates() const { return *m_templates; }
     ScriptHooks *scripts = nullptr; // the VizScript bridge of the interpreter
+    // Above 0: key edits change the key only (script Keyframe writes, VR§5.4), no re-evaluation.
+    int keyEditsOnly = 0;
     QElapsedTimer clock;   // the steady clock of the director runs
     qint64 steadyOffsetNs = 0; // steadyNowNs() − clock.nsecsElapsed() (the views' time base)
     double fieldRate = 50; // of the output format (A§1.2)

@@ -54,6 +54,8 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     props/PropWidgets.cpp props/PropWidgets.h
     props/EditorForm.cpp props/EditorForm.h
     props/EditorPages.cpp props/EditorPages.h
+    props/ClassicTextEditor.cpp props/ClassicTextEditor.h
+    props/TextV4Editor.cpp props/TextV4Editor.h
     props/ScreenSection.cpp props/ScreenSection.h
     PropSelfTest.cpp PropSelfTest.h
     AnimSelfTest.cpp AnimSelfTest.h

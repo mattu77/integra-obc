@@ -212,9 +212,14 @@ Reply Commands::classicMaterialProps(Element *m, const QString &prop, ParsedComm
             if (!col)
                 return fail(r);
             writeColor(f.id, *col);
-            if (f.id == 0x0604) // S§9.1: DIFFUSE derives COLOR
-                writeColor(0x0603, {std::min(1.0f, (*col)[0] / 0.8f), std::min(1.0f, (*col)[1] / 0.8f),
-                                    std::min(1.0f, (*col)[2] / 0.8f), (*col)[3]});
+            if (f.id == 0x0604) {
+                // S§9.1: DIFFUSE derives COLOR = max(D, 0.2·A) per channel, the colour an unlit
+                // material shows (RM§3): 1 0 0 → 1 0.04 0.04, 0 0 0 → 0.04, 0.25 → 0.25 with the
+                // default ambient [V obc_r1_m3_calib, cv_rc_j1; I for another ambient].
+                const auto a = readColor(0x0602, {0.2f, 0.2f, 0.2f, 1});
+                writeColor(0x0603, {std::max((*col)[0], 0.2f * a[0]), std::max((*col)[1], 0.2f * a[1]),
+                                    std::max((*col)[2], 0.2f * a[2]), (*col)[3]});
+            }
             *changed = true;
             return ok();
         }

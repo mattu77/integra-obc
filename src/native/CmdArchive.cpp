@@ -9,6 +9,7 @@
 #include "codec/AssetData.h"
 #include "codec/ImageConvert.h"
 #include "codec/ViaArchive.h"
+#include "codec/ViaImport.h"
 #include "render/ImageExport.h"
 
 #include <QBuffer>
@@ -99,16 +100,15 @@ bool plainName(const QByteArray &name)
     return true;
 }
 
-// The archived folder path of a file ("vizartist-qt-test/sub"), checking every
-// folder name and the parent chain; empty with `error` set when unsafe.
-QString archivedFolder(const codec::ViaArchive &a, const codec::ViaFile &f, QString *error)
+// The archived path of a folder ("vizartist-qt-test/sub") through its parent
+// chain, checking every folder name; empty with `error` set when unsafe. With
+// `chain` also the folder records on the way, root downwards (what a missing
+// folder is created with).
+QString archivedFolderPath(const codec::ViaArchive &a, const codec::AssetId &folderId, int type, QString *error,
+                           QList<ArchivedFolder> *chain = nullptr)
 {
-    if (f.links.isEmpty()) {
-        *error = QStringLiteral("no folder link");
-        return {};
-    }
     QStringList parts;
-    codec::AssetId cur = f.links.first().folderId;
+    codec::AssetId cur = folderId;
     QSet<codec::AssetId> seen;
     while (!cur.isNull()) {
         if (seen.contains(cur)) {
@@ -116,7 +116,7 @@ QString archivedFolder(const codec::ViaArchive &a, const codec::ViaFile &f, QStr
             return {};
         }
         seen.insert(cur);
-        const codec::ViaFolder *folder = nullptr;
+        const codec::ViaFolder *folder = nullptr; // the root record too (ViaArchive::folder() leaves it out)
         for (const codec::ViaFolder &x : a.folders)
             if (x.id == cur)
                 folder = &x;
@@ -131,14 +131,28 @@ QString archivedFolder(const codec::ViaArchive &a, const codec::ViaFile &f, QStr
             return {};
         }
         parts.prepend(QString::fromUtf8(folder->name));
+        if (chain) {
+            const codec::ViaImportFolder pf = codec::viaImportFolder(*folder);
+            chain->prepend({QString::fromUtf8(pf.name), pf.project, pf.created});
+        }
         cur = folder->parent;
     }
     // Base fonts lie in the root project (a hub's Fonts folder holds the fonts themselves).
-    if (parts.isEmpty() && (f.type & 0x7FFF) != 148) {
+    if (parts.isEmpty() && (type & 0x7FFF) != 148) {
         *error = QStringLiteral("item outside any folder");
         return {};
     }
     return parts.join(u'/');
+}
+
+// The archived folder path of a file: that of its first folder link.
+QString archivedFolder(const codec::ViaArchive &a, const codec::ViaFile &f, QString *error)
+{
+    if (f.links.isEmpty()) {
+        *error = QStringLiteral("no folder link");
+        return {};
+    }
+    return archivedFolderPath(a, f.links.first().folderId, f.type, error);
 }
 
 QString fileWord(const codec::ViaArchive &a, const codec::ViaFile &f)
@@ -158,25 +172,6 @@ bool isEntryPoint(const codec::ViaFile &f)
         if (l.entryPoint)
             return true;
     return false;
-}
-
-// NP§5.3 rule 4: the archived VERSION with a "restored from an archive" record.
-QByteArray restoredVersion(const codec::AssetUnit *archived, quint32 now, int user, const QString &archivePath)
-{
-    std::optional<codec::VersionUnit> v = archived ? codec::VersionUnit::parse(archived->bytes) : std::nullopt;
-    const QByteArray text = QByteArrayLiteral("app=obc_editor;ver=" OBC_VERSION ";archive=") + archivePath.toUtf8();
-    if (!v)
-        return codec::VersionUnit::fresh({}, now, quint32(user), text).serialize();
-    codec::VersionUnit::Revision r;
-    r.time = now;
-    r.userId = quint32(user);
-    r.action = 0x50000300;
-    v->revisions.prepend(r);
-    codec::VersionUnit::Note n;
-    n.time = now;
-    n.text = text;
-    v->notes.prepend(n);
-    return v->serialize();
 }
 
 // Sequential asynchronous steps.
@@ -230,7 +225,7 @@ QByteArray withIcon(const QByteArray &stream, const QImage &image)
     return codec::ElementStream::serialize(pr.root);
 }
 
-QByteArray withTransparentIcon(const QByteArray &stream, const QImage &image)
+QByteArray withTransparentIcon(const QByteArray &stream, const QImage &image, bool ownSize = false)
 {
     codec::ParseResult pr = codec::ElementStream::parse(stream);
     if (!pr.ok)
@@ -242,7 +237,12 @@ QByteArray withTransparentIcon(const QByteArray &stream, const QImage &image)
         codec::Element *blob = holder ? holder->child(codec::Element::BlobId) : nullptr;
         if (!dims || !blob || dims->payloadSize() != 8)
             continue;
-        const QByteArray d = dims->payload();
+        QByteArray d = dims->payload();
+        if (ownSize) { // the picture's own size (a camera aspect, RQ§3)
+            qToLittleEndian<quint32>(quint32(image.width()), d.data());
+            qToLittleEndian<quint32>(quint32(image.height()), d.data() + 4);
+            dims->setPayload(d);
+        }
         const int w = int(qFromLittleEndian<quint32>(d.constData())), h = int(qFromLittleEndian<quint32>(d.constData() + 4));
         const QImage t = image.convertToFormat(QImage::Format_RGBA8888).scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         QByteArray px;
@@ -297,9 +297,9 @@ QByteArray iconStreamWith(const QByteArray &stream, const QImage &image)
     return withIcon(stream, image);
 }
 
-QByteArray transparentIconStreamWith(const QByteArray &stream, const QImage &image)
+QByteArray transparentIconStreamWith(const QByteArray &stream, const QImage &image, bool ownSize)
 {
-    return withTransparentIcon(stream, image);
+    return withTransparentIcon(stream, image, ownSize);
 }
 
 // --- NC§21 ---------------------------------------------------------------------------
@@ -538,14 +538,22 @@ Reply Commands::archiveImport(ParsedCommand &c)
     for (int i = 0; i < a.files.size(); ++i)
         if (listed.isEmpty() || listed.contains(words[i]) || listed.contains(u'"' + words[i] + u'"'))
             chosen << i;
-    const QList<codec::AssetItem> items = codec::itemsFromArchive(a);
+    chosen = codec::viaImportOrder(a, chosen); // what a file references is stored first
     Interpreter *in = &m_in;
-    const QString archivePath = path;
-    return later([store, in, a, items, chosen, words, archivePath](std::function<void(Reply)> done) {
+    // What an import stores of a file is the same for this import and for
+    // `obc-db import-via` (codec/ViaImport.h, ST§8.2). NP§5.3 rule 4: the record
+    // of this import on top of every VERSION.
+    codec::ViaImportRecord record;
+    record.application = "obc_editor";
+    record.version = OBC_VERSION;
+    record.archivePath = path.toUtf8();
+    record.user = quint32(store->userId());
+    record.time = quint32(QDateTime::currentSecsSinceEpoch());
+    return later([store, in, a, chosen, words, record](std::function<void(Reply)> done) {
         auto failures = std::make_shared<QStringList>();
         auto loop = std::make_shared<Steps>();
         loop->count = int(chosen.size());
-        loop->step = [store, in, a, items, chosen, words, archivePath, failures](int k, std::function<void()> next) {
+        loop->step = [store, in, a, chosen, words, record, failures](int k, std::function<void()> next) {
             const int i = chosen[k];
             const codec::ViaFile &f = a.files[i];
             emit in->broadcast(QStringLiteral("MESSAGE Importing %1/%2 %3").arg(k + 1).arg(chosen.size()).arg(words[i]));
@@ -554,60 +562,105 @@ Reply Commands::archiveImport(ParsedCommand &c)
                 failures->append(w + QStringLiteral(" (") + why + u')');
                 next();
             };
-            // Rule 7: plain names, folders inside the archived structure.
-            QString err;
-            const QString folder = archivedFolder(a, f, &err); // empty: the root project (base fonts)
-            const QByteArray name = f.links.isEmpty() ? f.name : f.links.first().name;
-            if (!err.isEmpty())
-                return failed(err);
-            if (!plainName(name))
-                return failed(QStringLiteral("unsafe name"));
-            codec::AssetItem item = items[i];
-            item.name = name;
-            const QString folderPath = u'/' + folder;
-            const quint32 now = quint32(QDateTime::currentSecsSinceEpoch());
-            if (codec::AssetUnit *vu = item.unit("VERSION")) {
-                vu->bytes = restoredVersion(vu, now, store->userId(), archivePath);
-                vu->framed = false;
+            const codec::ViaImportFile pf = codec::viaImportFile(f, record);
+            if (pf.links.isEmpty())
+                return failed(QStringLiteral("no folder link"));
+            // Rule 7: plain names, folders inside the archived structure — for
+            // every folder the archive links the file into (AR§5.3).
+            struct Dest {
+                QString folderPath; // "/a/b", "/" for the root project (base fonts)
+                QList<ArchivedFolder> chain;
+                QString name;
+            };
+            auto dests = std::make_shared<QList<Dest>>();
+            for (const codec::ViaImportLink &l : pf.links) {
+                QString err;
+                Dest d;
+                d.folderPath = u'/' + archivedFolderPath(a, l.folder, pf.type, &err, &d.chain);
+                if (!err.isEmpty())
+                    return failed(err);
+                if (!plainName(l.name))
+                    return failed(QStringLiteral("unsafe name"));
+                d.name = QString::fromUtf8(l.name);
+                dests->append(d);
             }
+            codec::AssetItem item = pf.toItem();
+            item.owner = quint16(codec::viaImportOwner(
+                a, pf.owner, store->userId(), [store](const QByteArray &nick) { return store->userIdOf(QString::fromUtf8(nick)); },
+                [store](int id) { return store->hasUser(id); }));
+            const QString folderPath = dests->first().folderPath;
+            // The further folder links, one after the other; `from` 0 also makes
+            // sure of the first folder (a replaced file may lie elsewhere). A link
+            // that cannot be made is reported, the file stays imported.
+            auto linkAll = [store, dests, failures, next, w = words[i]](const codec::AssetItem &item, int from) {
+                auto links = std::make_shared<Steps>();
+                links->count = int(dests->size()) - from;
+                links->step = [store, dests, failures, w, item, from](int n, std::function<void()> nextLink) {
+                    const Dest d = dests->at(from + n);
+                    auto refused = [failures, w, d, nextLink](const QString &why) {
+                        failures->append(w + QStringLiteral(" (link into ") + d.folderPath + QStringLiteral(": ") + why + u')');
+                        nextLink();
+                    };
+                    store->ensureArchivedFolders(d.chain, [store, item, d, refused, nextLink](const QString &e) {
+                        if (!e.isEmpty())
+                            return refused(e);
+                        // The first link's name may have been changed (a base font's name clash).
+                        store->linkInto(item.id, item.type, d.folderPath, d.name, [refused, nextLink](const QString &e2) {
+                            if (!e2.isEmpty())
+                                return refused(e2);
+                            nextLink();
+                        });
+                    });
+                };
+                links->done = next;
+                links->run();
+            };
             // Rule 3: missing folders from the folder records; rule 2: writable.
-            store->ensureFolder(folderPath, [store, item, folderPath, failed, next](const QString &e) {
+            store->ensureArchivedFolders(dests->first().chain, [store, item, folderPath, failed, next, linkAll](const QString &e) {
                 if (!e.isEmpty())
                     return failed(e);
-                store->isWritable(folderPath, [store, item, folderPath, failed, next](bool writable) {
+                store->isWritable(folderPath, [store, item, folderPath, failed, next, linkAll](bool writable) {
                     if (!writable)
                         return failed(QStringLiteral("folder not writable"));
                     // Rule 1: re-check the destination right before writing.
                     const QString filePath = (folderPath == QLatin1String("/") ? QString() : folderPath) + u'/' + QString::fromUtf8(item.name);
                     store->findFile(filePath, item.type,
-                                    [store, item, folderPath, failed, next](std::optional<codec::AssetId> byPath) mutable {
+                                    [store, item, folderPath, failed, next, linkAll](std::optional<codec::AssetId> byPath) mutable {
+                        const bool baseFont = (item.type & 0x7FFF) == 148;
                         if (byPath && *byPath != item.id) {
-                            // Fonts use a base font by id and a hub may hold several of one name (DB§8.2).
-                            if ((item.type & 0x7FFF) != 148)
+                            // Fonts use a base font by id and a hub may hold several of one
+                            // name (ST§8.2): another id is another base font, stored beside it.
+                            if (!baseFont)
                                 return failed(QStringLiteral("another file of that name exists"));
-                            item.name += '_' + item.id.toFileName().left(8).toLatin1();
+                            item.name = codec::baseFontClashName(item.name, item.id);
                         }
-                        store->info(item.id, [store, item, folderPath, failed, next](std::optional<AssetInfo> existing) {
+                        store->info(item.id, [store, item, folderPath, failed, next, linkAll, baseFont](std::optional<AssetInfo> existing) {
                             if (!existing) {
-                                store->restore(folderPath, item, false, [failed, next](const QString &e2) {
+                                store->restore(folderPath, item, false, [item, failed, linkAll](const QString &e2) {
                                     if (!e2.isEmpty())
                                         return failed(e2);
-                                    next();
+                                    linkAll(item, 1);
                                 });
                                 return;
                             }
-                            store->lockingUser(item.id, [store, item, folderPath, failed, next](int user, const QString &) {
+                            // The same base font is stored already: left as it is, as Viz
+                            // Artist's import leaves a file that exists under the same id
+                            // (ST§8.2). The dialog cannot ask about it: it knows names, and a
+                            // base font's name does not tell which one it is.
+                            if (baseFont)
+                                return next();
+                            store->lockingUser(item.id, [store, item, folderPath, failed, linkAll](int user, const QString &) {
                                 if (user && user != store->userId())
                                     return failed(QStringLiteral("locked by another session"));
                                 const bool ownLock = user != 0;
-                                store->lock(item.id, [store, item, folderPath, failed, next, ownLock](const QString &e3) {
+                                store->lock(item.id, [store, item, folderPath, failed, linkAll, ownLock](const QString &e3) {
                                     if (!e3.isEmpty())
                                         return failed(e3);
-                                    store->restore(folderPath, item, true, [store, item, failed, next, ownLock](const QString &e4) {
-                                        auto finish = [e4, failed, next] {
+                                    store->restore(folderPath, item, true, [store, item, failed, linkAll, ownLock](const QString &e4) {
+                                        auto finish = [e4, item, failed, linkAll] {
                                             if (!e4.isEmpty())
                                                 return failed(e4);
-                                            next();
+                                            linkAll(item, 0);
                                         };
                                         if (ownLock)
                                             return finish();

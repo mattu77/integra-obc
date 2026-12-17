@@ -234,9 +234,7 @@ bool exportVia(DbStore &st, const ExportViaOptions &opt, const QString &outFile,
                 *error = QStringLiteral("cannot read unit %1 of %2").arg(u.index).arg(id.toEngineString());
                 return false;
             }
-            if (!bytes.isEmpty())
-                vu.fragments.append({0, bytes, 0});
-            vu.size = quint32(bytes.size());
+            vu.setBytes(bytes); // AR§5.4: in fragments of 51200 bytes
             res->bytes += bytes.size();
             f.units.append(vu);
         }

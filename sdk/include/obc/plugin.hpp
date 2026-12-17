@@ -531,6 +531,32 @@ public:
         return true;
     }
     OBCResult worldMatrix(OBCNode n, OBCMat4 *out) const { return m_h.scene().world_matrix(m_c, n, out); }
+    // SCEN version 11 (ABI 1.17, SKA§29): the output frame's width / height (16:9 on an older host).
+    double frameAspect() const
+    {
+        const OBCSceneApi &s = m_h.scene();
+        if (s.version < 11 || s.struct_size < offsetof(OBCSceneApi, frame_aspect) + sizeof(s.frame_aspect))
+            return 16.0 / 9.0;
+        return s.frame_aspect(m_c);
+    }
+    // Where a world point appears in the output frame: x from the left, y from the top, as fractions
+    // of the frame; false behind a perspective camera or on an older host.
+    bool framePosition(const OBCVec3 &world, double *xy) const
+    {
+        const OBCSceneApi &s = m_h.scene();
+        if (s.version < 11 || s.struct_size < offsetof(OBCSceneApi, frame_position) + sizeof(s.frame_position))
+            return false;
+        return s.frame_position(m_c, &world, xy) == OBC_OK;
+    }
+    // PARM version 3 (ABI 1.17, SKA§29): the number a scene save writes for an own parameter in
+    // place of its current value; false on an older host.
+    bool setSavedNumber(uint32_t index, double v, bool on = true) const
+    {
+        const OBCParamApi &p = m_h.params();
+        if (p.version < 3 || p.struct_size < offsetof(OBCParamApi, set_saved_number) + sizeof(p.set_saved_number))
+            return false;
+        return p.set_saved_number(m_c, index, v, on ? 1 : 0) == OBC_OK;
+    }
     OBCResult setSceneBackground(std::string_view imageReference, bool key) const
     {
         return hasTextureServices() ? m_h.scene().set_scene_background(m_c, obc::str(imageReference), key ? 1 : 0) : OBC_ERR_NOT_AVAILABLE;

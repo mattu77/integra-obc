@@ -21,8 +21,8 @@ layout(std140, binding = 0) uniform Output {
 };
 layout(binding = 1) uniform sampler2D scene;
 layout(binding = 2) uniform sampler2D lut;
-// Masking (render/v4/r2h.md R4H§9): per pixel the TONEMAP (r) and GAMMA (g)
-// weights; c_out = mix(T(c), c, TONEMAP), then mix(γ(c'), c', GAMMA) [I].
+// Masking (render/masks.md RK§7): per pixel the TONEMAP (r) and GAMMA (g)
+// weights, the amounts of tone mapping and gamma correction applied.
 layout(binding = 3) uniform sampler2D maskTex;
 
 // The binary16 bits of a value that is exactly a half (the texel of an
@@ -82,11 +82,13 @@ void main()
     vec4 c = texelFetch(scene, ivec2(gl_FragCoord.xy), 0);
     bool gamma = params.x > 0.5;
     vec3 enc;
-    vec2 w = hableQ.z > 0.5 ? texelFetch(maskTex, ivec2(gl_FragCoord.xy), 0).rg : vec2(0.0);
-    if (w.x > 0.0 || w.y > 0.0) {
+    // Masking (RK§7, measured): the weights are the amounts applied — x = mix(c, T(c), TONEMAP),
+    // out = mix(x, x^(1/2.2), GAMMA); (1, 1) without the built-in.
+    vec2 w = hableQ.z > 0.5 ? texelFetch(maskTex, ivec2(gl_FragCoord.xy), 0).rg : vec2(1.0);
+    if (w.x < 1.0 || w.y < 1.0) {
         vec3 lin = clamp(c.rgb, 0.0, 1.0);
-        vec3 x = extra.y > 0.5 || extra.z > 0.5 ? mix(clamp(graded(c.rgb), 0.0, 1.0), lin, w.x) : lin;
-        vec3 e = gamma ? mix(pow(x, vec3(1.0 / 2.2)), x, w.y) : x;
+        vec3 x = extra.y > 0.5 || extra.z > 0.5 ? mix(lin, clamp(graded(c.rgb), 0.0, 1.0), w.x) : lin;
+        vec3 e = gamma ? mix(x, pow(x, vec3(1.0 / 2.2)), w.y) : x;
         enc = round(255.0 * e) / 255.0;
     } else if (extra.y > 0.5 || extra.z > 0.5) {
         vec3 x = clamp(graded(c.rgb), 0.0, 1.0);

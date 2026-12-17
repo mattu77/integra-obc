@@ -64,6 +64,7 @@
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QThread>
+#include <QFileInfo>
 #include <QTimer>
 #include <QTimeZone>
 
@@ -71,8 +72,10 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #ifdef Q_OS_UNIX
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -175,8 +178,11 @@ void setupLogging(const DbConfig &cfg, const QString &level)
                  : lv == QLatin1String("warning") ? QtWarningMsg
                  : lv == QLatin1String("debug") || lv == QLatin1String("trace") ? QtDebugMsg
                                                                                 : QtInfoMsg;
-    QLoggingCategory::setFilterRules(g_minLevel == QtDebugMsg ? QStringLiteral("obc.db.*.debug=true\nobc.gh.debug=false")
-                                                              : QStringLiteral("obc.*.debug=false"));
+    // D§5: `trace` adds the hex dumps of obc.db.trace to `debug`.
+    QLoggingCategory::setFilterRules(g_minLevel != QtDebugMsg ? QStringLiteral("obc.*.debug=false")
+                                     : lv == QLatin1String("trace")
+                                         ? QStringLiteral("obc.db.*.debug=true\nobc.gh.debug=false")
+                                         : QStringLiteral("obc.db.*.debug=true\nobc.db.trace.debug=false\nobc.gh.debug=false"));
     g_logMax = qint64(cfg.logMaxSizeMb) * 1024 * 1024;
     g_logKeep = cfg.logKeepFiles;
     const QString path = cfg.absoluteLogFile();
@@ -328,6 +334,100 @@ public:
 
 bool g_restart = false;
 
+// The executable this server was started from (D§1 restart, D§6 status). The
+// path is taken at the start: once the file has been replaced, Linux names the
+// running image "/proc/self/exe -> … (deleted)", and executing that link would
+// start the replaced file again.
+struct StartImage {
+    QByteArray path;       // native encoding; argv[0]'s own spelling when it names the image (a symbolic link stays one)
+    qint64 startedMs = 0;
+    qint64 size = -1;      // of the file at `path` when the server started
+    qint64 modifiedMs = 0;
+    quint64 device = 0, inode = 0;
+} g_image;
+
+struct ImageStamp {
+    bool exists = false;
+    qint64 size = -1, modifiedMs = 0;
+    quint64 device = 0, inode = 0;
+};
+
+ImageStamp imageStamp(const QByteArray &path)
+{
+    ImageStamp st;
+    if (path.isEmpty())
+        return st;
+#ifdef Q_OS_UNIX
+    struct stat sb;
+    if (::stat(path.constData(), &sb) != 0)
+        return st;
+    st.exists = true;
+    st.size = qint64(sb.st_size);
+    st.device = quint64(sb.st_dev);
+    st.inode = quint64(sb.st_ino);
+    st.modifiedMs = QFileInfo(QFile::decodeName(path)).lastModified().toMSecsSinceEpoch();
+#else
+    const QFileInfo fi(QFile::decodeName(path));
+    if (!fi.exists())
+        return st;
+    st.exists = true;
+    st.size = fi.size();
+    st.modifiedMs = fi.lastModified().toMSecsSinceEpoch();
+#endif
+    return st;
+}
+
+void rememberStartImage(const char *argv0)
+{
+    QByteArray image;
+#ifdef Q_OS_LINUX
+    char buf[4096];
+    const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf);
+    if (n > 0 && n < ssize_t(sizeof buf))
+        image = QByteArray(buf, n);
+#endif
+    if (image.isEmpty())
+        image = QFile::encodeName(QCoreApplication::applicationFilePath());
+    // argv[0] with a directory names the file the caller chose, possibly a
+    // symbolic link that an update points elsewhere: keep that spelling.
+    QByteArray called = argv0 ? QByteArray(argv0) : QByteArray();
+    if (called.contains('/') || called.contains('\\')) {
+        called = QFile::encodeName(QDir::cleanPath(QDir::current().absoluteFilePath(QFile::decodeName(called))));
+        const ImageStamp a = imageStamp(called), b = imageStamp(image);
+#ifdef Q_OS_UNIX
+        const bool same = a.exists && b.exists && a.device == b.device && a.inode == b.inode;
+#else
+        const bool same = a.exists && b.exists
+                          && QFileInfo(QFile::decodeName(called)).canonicalFilePath() == QFileInfo(QFile::decodeName(image)).canonicalFilePath();
+#endif
+        if (same)
+            image = called;
+    }
+    const ImageStamp st = imageStamp(image);
+    g_image.path = image;
+    g_image.startedMs = QDateTime::currentMSecsSinceEpoch();
+    g_image.size = st.size;
+    g_image.modifiedMs = st.modifiedMs;
+    g_image.device = st.device;
+    g_image.inode = st.inode;
+}
+
+// "" while the file at the start path is the running image; otherwise what
+// happened to it ("replaced", "removed").
+QString startImageChange()
+{
+    const ImageStamp st = imageStamp(g_image.path);
+    if (!st.exists)
+        return QStringLiteral("removed");
+#ifdef Q_OS_UNIX
+    if (st.device != g_image.device || st.inode != g_image.inode)
+        return QStringLiteral("replaced");
+#endif
+    if (st.size != g_image.size || st.modifiedMs != g_image.modifiedMs)
+        return QStringLiteral("replaced");
+    return {};
+}
+
 // --- init / import / check (DB1, DB2) --------------------------------------------------------
 
 // The compiled-in demo archive into the (stopped) database of `dataDir`.
@@ -443,7 +543,8 @@ int cmdImport(QCommandLineParser &p, const QString &dataDir)
         printf("%s\n", qPrintable(m));
     for (const auto &id : res.ids)
         printf("imported %s\n", qPrintable(id.toEngineString()));
-    printf("%d file(s), %d folder(s), %lld bytes, %d skipped\n", res.files, res.folders, res.bytes, res.skipped);
+    printf("%d file(s), %d folder(s), %lld bytes, %d skipped%s\n", res.files, res.folders, res.bytes, res.skipped,
+           res.missingReferences ? qPrintable(QStringLiteral(", %1 reference(s) to files that are not here").arg(res.missingReferences)) : "");
     if (!ok) {
         fprintf(stderr, "obc-db import-vdb: %s\n", qPrintable(err));
         return kExitInvalid;
@@ -867,6 +968,7 @@ int cmdTrash(QCommandLineParser &p, const QString &dataDir)
 
 int cmdServe(QCoreApplication &app, QCommandLineParser &p, const QString &dataDir)
 {
+    g_image.startedMs = QDateTime::currentMSecsSinceEpoch(); // a restart inside the process (Windows) counts as a new start
     // D§8 step 1: configuration, lock (exit 2).
     auto lock = lockDataDir(dataDir);
     if (!lock) {
@@ -965,6 +1067,25 @@ int cmdServe(QCoreApplication &app, QCommandLineParser &p, const QString &dataDi
                 s = {{QStringLiteral("status"), stopping ? QStringLiteral("stopping") : QStringLiteral("ok")},
                      {QStringLiteral("sessions"), server.sessions().count()}};
             }
+            if (!s.contains(QStringLiteral("server_name"))) { // --no-http: what the health object would say
+                s.insert(QStringLiteral("server_name"), cfg.serverName);
+                s.insert(QStringLiteral("instance"), store.instanceId());
+                s.insert(QStringLiteral("read_only"), !store.writable());
+                s.insert(QStringLiteral("uptime_s"), (QDateTime::currentMSecsSinceEpoch() - g_image.startedMs) / 1000);
+                s.insert(QStringLiteral("data_dir"), cfg.dataDir);
+                s.insert(QStringLiteral("listeners"),
+                         QJsonObject{{QStringLiteral("naming"), QJsonObject{{QStringLiteral("port"), int(server.namingPort())}}},
+                                     {QStringLiteral("server"), QJsonObject{{QStringLiteral("port"), int(server.serverPort())}}}});
+            }
+            // D§6: the version of the image that is running (not of the file
+            // on disk), where it was started from and whether that file is
+            // still the same one.
+            s.insert(QStringLiteral("version"), QStringLiteral(OBC_VERSION));
+            s.insert(QStringLiteral("executable"), QFile::decodeName(g_image.path));
+            s.insert(QStringLiteral("started_ms"), g_image.startedMs);
+            const QString change = startImageChange();
+            if (!change.isEmpty())
+                s.insert(QStringLiteral("executable_changed"), change);
             s.insert(QStringLiteral("ok"), true);
             s.insert(QStringLiteral("pid"), qint64(QCoreApplication::applicationPid()));
             return s;
@@ -972,7 +1093,8 @@ int cmdServe(QCoreApplication &app, QCommandLineParser &p, const QString &dataDi
         if (cmd == QLatin1String("stop") || cmd == QLatin1String("restart")) {
             const bool restart = cmd == QLatin1String("restart");
             QMetaObject::invokeMethod(&app, [stop, restart] { stop(restart); }, Qt::QueuedConnection);
-            return {{QStringLiteral("ok"), true}, {QStringLiteral("pid"), qint64(QCoreApplication::applicationPid())}};
+            return {{QStringLiteral("ok"), true}, {QStringLiteral("pid"), qint64(QCoreApplication::applicationPid())},
+                    {QStringLiteral("started_ms"), g_image.startedMs}, {QStringLiteral("version"), QStringLiteral(OBC_VERSION)}};
         }
         if (cmd == QLatin1String("reload")) {
             const DbConfig fresh = DbConfig::load(cfg.dataDir);
@@ -1143,7 +1265,23 @@ int cmdServe(QCoreApplication &app, QCommandLineParser &p, const QString &dataDi
     server.stop();
     store.journal(0, g_restart ? QByteArrayLiteral("OBC Database restarting") : QByteArrayLiteral("OBC Database stopped"), {}, 0,
                   DbStore::serverApplicationId());
-    qInfo() << (g_restart ? "restarting now" : "stopped");
+    if (g_restart) {
+        const QString change = startImageChange();
+#ifdef Q_OS_WIN
+        // No exec() here (D§7.2): the server runs again in this process.
+        if (!change.isEmpty())
+            qWarning().noquote() << QStringLiteral("restarting now in this process: %1 was %2 since the start and is not loaded; "
+                                                   "stop and start the server to run it")
+                                        .arg(QFile::decodeName(g_image.path), change);
+        else
+            qInfo() << "restarting now";
+#else
+        qInfo().noquote() << QStringLiteral("restarting now: %1%2").arg(QFile::decodeName(g_image.path),
+                                                                        change.isEmpty() ? QString() : QStringLiteral(" (%1 since the start)").arg(change));
+#endif
+    } else {
+        qInfo() << "stopped";
+    }
 #ifdef Q_OS_WIN
     SetConsoleCtrlHandler(onConsoleCtrl, FALSE);
     {
@@ -1201,6 +1339,9 @@ int cmdStatus(QCommandLineParser &p, const QString &dataDir)
     printf("OBC Database %s: %s (pid %lld)\n", qPrintable(s.value(QStringLiteral("version")).toString()),
            qPrintable(s.value(QStringLiteral("status")).toString()), qint64(s.value(QStringLiteral("pid")).toDouble()));
     printf("  data directory  %s\n", qPrintable(s.value(QStringLiteral("data_dir")).toString(dataDir)));
+    if (s.contains(QStringLiteral("executable_changed")))
+        printf("  executable      %s (%s since the start: `obc-db restart` runs the file on disk)\n",
+               qPrintable(s.value(QStringLiteral("executable")).toString()), qPrintable(s.value(QStringLiteral("executable_changed")).toString()));
     printf("  server          %s, naming port %d, server port %d\n", qPrintable(s.value(QStringLiteral("server_name")).toString()),
            l.value(QStringLiteral("naming")).toObject().value(QStringLiteral("port")).toInt(),
            l.value(QStringLiteral("server")).toObject().value(QStringLiteral("port")).toInt());
@@ -1219,14 +1360,38 @@ int cmdStop(const QString &dataDir, bool restart)
         fprintf(stderr, "obc-db: no server is running on %s\n", qPrintable(dataDir));
         return kExitUnreachable;
     }
-    if (restart) {
-        printf("restart requested (pid %lld)\n", qint64(r.value(QStringLiteral("pid")).toDouble()));
-        return 0;
-    }
-    // Wait until the directory lock is free (the server released it).
     const DbConfig cfg = DbConfig::load(dataDir);
     QElapsedTimer t;
     t.start();
+    if (restart) {
+        printf("restart requested (pid %lld)\n", qint64(r.value(QStringLiteral("pid")).toDouble()));
+        fflush(stdout);
+        if (!r.contains(QStringLiteral("started_ms")))
+            return 0; // a server from before the answer carried its start time
+        // Wait for the new start and say what runs now: after an update that
+        // is the new version (D§1).
+        const qint64 before = qint64(r.value(QStringLiteral("started_ms")).toDouble());
+        while (t.elapsed() < qint64(cfg.shutdownGrace + 30) * 1000) {
+            QThread::msleep(100);
+            const QJsonObject s = askServer(dataDir, {{QStringLiteral("cmd"), QStringLiteral("status")}}, &err, 1000);
+            if (s.isEmpty() || !s.contains(QStringLiteral("started_ms")) || qint64(s.value(QStringLiteral("started_ms")).toDouble()) == before)
+                continue;
+            const QString st = s.value(QStringLiteral("status")).toString();
+            if (st != QLatin1String("ok") && st != QLatin1String("degraded"))
+                continue;
+            const QString was = r.value(QStringLiteral("version")).toString(), now = s.value(QStringLiteral("version")).toString();
+            printf("restarted: OBC Database %s%s (pid %lld)\n", qPrintable(now),
+                   was != now ? qPrintable(QStringLiteral(", was %1").arg(was)) : "", qint64(s.value(QStringLiteral("pid")).toDouble()));
+            if (s.contains(QStringLiteral("executable_changed")))
+                printf("  note: %s was %s since the start; the running server is not that file\n",
+                       qPrintable(s.value(QStringLiteral("executable")).toString()),
+                       qPrintable(s.value(QStringLiteral("executable_changed")).toString()));
+            return 0;
+        }
+        fprintf(stderr, "obc-db: the server did not come back in time\n");
+        return kExitUnreachable;
+    }
+    // Wait until the directory lock is free (the server released it).
     while (t.elapsed() < qint64(cfg.shutdownGrace + 20) * 1000) {
         if (auto l = lockDataDir(dataDir)) {
             printf("stopped (pid %lld)\n", qint64(r.value(QStringLiteral("pid")).toDouble()));
@@ -1546,7 +1711,11 @@ int cmdImportHub(QCoreApplication &app)
 
 int main(int argc, char **argv)
 {
+    // The arguments as given, for a restart (QCoreApplication may take some out).
+    std::vector<char *> startArgv(argv, argv + argc);
+    startArgv.push_back(nullptr);
     QCoreApplication app(argc, argv);
+    rememberStartImage(startArgv[0]);
     QCoreApplication::setApplicationName(QStringLiteral("obc-db"));
     QCoreApplication::setApplicationVersion(QStringLiteral(OBC_VERSION));
     if (argc > 1 && QByteArray(argv[1]) == "import-hub")
@@ -1693,16 +1862,23 @@ int main(int argc, char **argv)
 #endif
 #ifdef Q_OS_UNIX
         if (g_restart && rc == 0) {
-            // D§1 restart: a fresh process image with the same arguments and pid
-            // (systemd or launchd keeps the service; the new image sends READY=1 again).
+            // D§1 restart: a fresh process image with the same arguments and
+            // pid (systemd or launchd keeps the service; the new image sends
+            // READY=1 again). The image is the file at the path this server
+            // was started from, as it is on disk now: after an update that is
+            // the new program. "/proc/self/exe" would be the replaced file.
             fflush(nullptr);
+            if (!g_image.path.isEmpty() && ::access(g_image.path.constData(), X_OK) == 0)
+                ::execv(g_image.path.constData(), startArgv.data());
+            const int err = errno;
 #ifdef Q_OS_LINUX
-            ::execv("/proc/self/exe", argv);
-#else
-            const QByteArray self = QFile::encodeName(QCoreApplication::applicationFilePath());
-            ::execv(self.constData(), argv);
+            // The file is gone or cannot be executed: the image that was running, rather than no server.
+            fprintf(stderr, "obc-db: restart: cannot execute %s (%s); starting the running image again\n", g_image.path.constData(),
+                    strerror(err));
+            fflush(stderr);
+            ::execv("/proc/self/exe", startArgv.data());
 #endif
-            fprintf(stderr, "obc-db: restart failed: %s\n", strerror(errno));
+            fprintf(stderr, "obc-db: restart failed: %s: %s\n", g_image.path.constData(), strerror(errno ? errno : err));
             return 1;
         }
 #endif

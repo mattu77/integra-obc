@@ -458,7 +458,7 @@ void ContainerPanel::rebuildColumn()
         }
         b->setIcon(icon);
         const EditorKind k = classify(p);
-        QString tip = k == EditorKind::GeometryPlugin || k == EditorKind::FunctionPlugin ? p.typeId.section(u'*', -1)
+        QString tip = k == EditorKind::GeometryPlugin || k == EditorKind::FunctionPlugin || k == EditorKind::ShaderPlugin ? p.typeId.section(u'*', -1)
                                                                                         : editorKindName(k);
         if (k == EditorKind::None)
             tip = p.typeId;
@@ -595,7 +595,7 @@ void ContainerPanel::buildPage()
     }
     m_pageKey = key;
     ui::EditorPage *page = nullptr;
-    const bool plugin = kind == EditorKind::GeometryPlugin || kind == EditorKind::FunctionPlugin;
+    const bool plugin = kind == EditorKind::GeometryPlugin || kind == EditorKind::FunctionPlugin || kind == EditorKind::ShaderPlugin;
     if (primary.kind == QLatin1String("SUBSCENE") && m_subscenePage && targets.size() == 1) {
         // The shared Subscene page (ui/editor-m6.md §4.2), pointed at this container.
         if (m_subsceneHost)

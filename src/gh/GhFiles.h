@@ -81,11 +81,29 @@ struct GhReadOptions {
     bool verifyCounts = true; // compare with GetTotalByteCount (W§3.1)
 };
 
+// The build number OBC Database reports in GetServerVersion_v2 (P§13); Graphic
+// Hub 3.1.1 reports 77542. No client behaviour depends on it.
+constexpr int kObcDatabaseBuild = 90010;
+
+// What an archive import restores with a file besides its content (ST§8.2),
+// sent between the open and CloseFile with the operations of Viz Artist's own
+// import (W§12a, measured on Graphic Hub 3.1.1): SetOwner, SetDate(file, 0, t)
+// for the creation date, SetDate(file, 1, t) for the modification date,
+// SetAccess. Zero / -1 = not sent. The checksum is not among them: the
+// server computes it at CloseFile from the units and the references (V§7).
+struct GhFileMeta {
+    quint32 created = 0;
+    quint32 modified = 0;
+    int access = -1;
+    int owner = 0;
+};
+
 // The contents of a new file or of an overwrite (W§5): units in index order
 // (0, 1, …; empty units allowed), references in link-list-2 order.
 struct GhFileWrite {
     QList<GhUnit> units;
     QList<GhUuid> references;
+    GhFileMeta meta;
 
     int maxAttributes() const
     {

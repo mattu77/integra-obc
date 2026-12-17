@@ -966,7 +966,23 @@ void AssetServerClient::finishThumbnail(const ThumbRequest &req, const QByteArra
 
 void AssetServerClient::objectInfo(const GhUuid &id, QObject *ctx, Callback<GhObjectInfo> cbIn)
 {
-    auto cb = guard<const GhError &, GhObjectInfo>(ctx, std::move(cbIn));
+    auto cbOut = guard<const GhError &, GhObjectInfo>(ctx, std::move(cbIn));
+    // GetPathName answers for folders only (W§4.1). The path of a file is the
+    // path of its first folder link plus the link name.
+    auto cb = [this, id, cbOut](const GhError &e, GhObjectInfo info) {
+        if (e || !info.path.isEmpty() || info.type == 1 || info.type == 2)
+            return cbOut(e, info);
+        fileLinks(id, this, [this, info, cbOut](const GhError &e2, const GhFileLinks &links) mutable {
+            if (e2 || links.folders.isEmpty())
+                return cbOut({}, info);
+            const GhFolderLink link = links.folders.first();
+            pathName(link.folder, this, [info, link, cbOut](const GhError &e3, QString path) mutable {
+                if (!e3)
+                    info.path = (path == QLatin1String("/") ? QString() : path) + u'/' + link.linkName;
+                cbOut({}, info);
+            });
+        });
+    };
     struct Acc {
         GhObjectInfo info;
         int left = 9;
@@ -1301,6 +1317,42 @@ void AssetServerClient::createFolder(const GhUuid &parent, const QString &name, 
                sendUpdateInFolder(parent, Update::FolderAdded);
                cb({}, v.value(0).value<GhUuid>());
            });
+}
+
+void AssetServerClient::createProject(const GhUuid &parent, const QString &name, QObject *ctx, Callback<GhUuid> cbIn)
+{
+    auto cb = guard<const GhError &, GhUuid>(ctx, std::move(cbIn));
+    invoke(QStringLiteral("CreateSubProject"),
+           {m_session, uuidValue({}), uuidValue(parent), name, 0, 0, QVariant(zeroKeywords()), false}, nullptr,
+           [this, parent, cb](const GhError &e, const QVariantList &v) {
+               if (e) {
+                   cb(e, {});
+                   return;
+               }
+               sendUpdateInFolder(parent, Update::FolderAdded);
+               cb({}, v.value(0).value<GhUuid>());
+           });
+}
+
+void AssetServerClient::setDate(const GhUuid &node, int which, quint32 seconds, QObject *ctx, Done cbIn)
+{
+    auto cb = guard<const GhError &>(ctx, std::move(cbIn));
+    invoke(QStringLiteral("SetDate"), {m_session, uuidValue(node), which, qint32(seconds)}, nullptr,
+           [cb](const GhError &e, const QVariantList &) { cb(e); });
+}
+
+void AssetServerClient::setAccess(const GhUuid &node, int access, QObject *ctx, Done cbIn)
+{
+    auto cb = guard<const GhError &>(ctx, std::move(cbIn));
+    invoke(QStringLiteral("SetAccess"), {m_session, uuidValue(node), access}, nullptr,
+           [cb](const GhError &e, const QVariantList &) { cb(e); });
+}
+
+void AssetServerClient::setOwner(const GhUuid &node, int user, QObject *ctx, Done cbIn)
+{
+    auto cb = guard<const GhError &>(ctx, std::move(cbIn));
+    invoke(QStringLiteral("SetOwner"), {m_session, uuidValue(node), user}, nullptr,
+           [cb](const GhError &e, const QVariantList &) { cb(e); });
 }
 
 void AssetServerClient::renameFolder(const GhUuid &folder, const QString &name, QObject *ctx, Done cbIn)

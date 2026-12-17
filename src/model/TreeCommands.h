@@ -22,7 +22,8 @@ QString treePosWord(TreePos p); // TOP, BOTTOM, RIGHT, LEFT
 // What can be added to a container as a property (§5.1).
 struct PropertySource {
     // MediaAsset: a Live or Clip channel `BUILT_IN*IMAGE*LIVE<n>` / `…*CLIP<n>` (LI§2.1, CL§1.4), applied as a texture.
-    enum class Kind { Geometry, Function, BuiltIn, MaterialDefinition, MediaAsset, Unsupported };
+    // Shader: a classic shader plugin `BUILT_IN*SHADER*<Name>` (specs/plugins/shaders.md PSH§2.5).
+    enum class Kind { Geometry, Function, Shader, BuiltIn, MaterialDefinition, MediaAsset, Unsupported };
     Kind kind = Kind::Unsupported;
     QString id;          // catalogue id: "BUILT_IN*GEOM*Cube", "BUILT_IN*FUNCTION*BoundingBox", "ALPHA",
                          // "MATERIAL_DEFINITION*RenderSystemMaterialPBR"
@@ -85,6 +86,8 @@ QString instancePop(const QString &instance);
 // Reading
 QString treeGetEx(const QString &scene); // #S*TREE GET_EX 1 1 0 1
 QString dataEx(int handle);              // #c*DATA_EX GET 1
+QString shaderGet(int handle);           // #c*SHADER GET -> #c*SHADER*<Name> (PSH§2.5)
+QString shaderClassOf(const QString &reply); // "#c*SHADER*SoftMask" -> "SoftMask"; empty without shader
 QString editedObjectsGet(const QString &scene);
 QString editedObjectGet(const QString &scene);
 

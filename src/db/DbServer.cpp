@@ -553,6 +553,8 @@ void DbServer::sendTo(quint64 connId, const QByteArray &key, const QString &op, 
         ServerConnection *c = m_connections.value(connId);
         if (!c)
             return;
+        if (traceEnabled())
+            traceCallback(connId, op, body);
         c->giop()->sendRequest(key, op, [&body](CdrWriter &w) { w.writeRaw(body); }, nullptr);
     });
 }

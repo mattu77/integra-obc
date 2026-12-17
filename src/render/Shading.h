@@ -14,7 +14,8 @@ namespace obc::render {
 // + S·Ld·max(0, N·H)^shininess), clamped; infinite viewer along `toViewer`.
 Color4 classicLit(const MaterialInfo &m, const QList<SceneLightInfo> &lights, const Vec3d &worldPos,
                   const Vec3d &worldNormal, const Vec3d &toViewer);
-// Unlit classic material: max(D, 0.2·A) per channel (RM§3).
+// Unlit classic material (RM§3): the stored colour 0603 (MaterialInfo::unlit) — which the engine
+// keeps at max(D, 0.2·A) on DIFFUSE SET and at c on COLOR SET c; without it max(D, 0.2·A).
 Color4 classicUnlit(const MaterialInfo &m);
 
 // V4 snapshot encoding of a linear value. The m4_calib and ord_*_v4 values fit

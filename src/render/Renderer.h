@@ -102,6 +102,13 @@ public:
     void evaluateGfxAhead(qint64 nextNs);
     // Textures the last record() drew with their placeholder (uploadBudget).
     int pendingUploads() const;
+    // Glyph atlas pages of texture text (TE§3.3): the uploads made so far (a whole page, or the
+    // cells added to one) and their bytes.
+    void atlasUploads(quint64 *uploads, quint64 *bytes) const;
+    // Sharp text (specs/render/text-v4.md TV§7.1): the uploads made so far — parts of the curve
+    // store (one per frame that met new glyphs) with their bytes, and vertex buffers of texts'
+    // quads (one per text whose content was new).
+    void sharpUploads(quint64 *curveUploads, quint64 *curveBytes, quint64 *meshUploads) const;
     // The last record() read the previous frame (SSR, R4P§2): a still image
     // settles after a few more frames (SceneRenderer::SettleFrames).
     bool usesHistory() const;

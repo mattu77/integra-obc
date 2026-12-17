@@ -6,7 +6,11 @@
 #                                                entries, the programs in /usr/bin and the renderer's unit
 #
 # Bundled: Qt (the official binaries, fetched with aqtinstall), FFmpeg and what they need. Left to the
-# host: glibc, libstdc++, OpenGL / Vulkan / DRM, X11 and Wayland client libraries, fontconfig, freetype.
+# host: glibc, libstdc++, OpenGL / Vulkan / DRM, X11 and Wayland client libraries, fontconfig, freetype,
+# harfbuzz (OBC Renderer links libharfbuzz.so.0 for the shaping of V4 text; it stays the host's because the
+# host's freetype may be built against the host's harfbuzz, and a second, older copy in the process breaks
+# that pair — the AppImage project's exclude list keeps it out for the same reason. The .deb names the
+# package that owns it among its Depends; an AppImage host needs libharfbuzz.so.0, which every desktop has).
 # Fetched from the network besides the distribution's packages: aqtinstall (PyPI), Qt (download.qt.io),
 # the AppImage type-2 runtime (github.com/AppImage/type2-runtime); their checksums go to <out>/bundle-inputs.txt.
 #
@@ -29,7 +33,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends g++ cmake ninja-build git file ca-certificates curl pkgconf patchelf squashfs-tools \
-    python3 python3-venv gcc-mingw-w64-x86-64 zlib1g-dev libfreetype-dev libfontconfig-dev libvulkan-dev libgl-dev libegl-dev \
+    python3 python3-venv gcc-mingw-w64-x86-64 zlib1g-dev libfreetype-dev libfontconfig-dev libharfbuzz-dev libvulkan-dev libgl-dev libegl-dev \
     libxkbcommon-dev libxkbcommon-x11-0 libxcb1-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
     libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-xfixes0 libxcb-sync1 libxcb-shm0 libxcb-glx0 libx11-xcb1 \
     libdbus-1-3 libcups2 \

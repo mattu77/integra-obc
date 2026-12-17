@@ -128,4 +128,5 @@ Mateusz Ryczko, <mateusz@integra.fun>
 
 GNU General Public License, version 3 (GPL-3.0-only); see [LICENSE](LICENSE).
 Copyright (C) 2026 INTEGRA Mateusz Ryczko. No warranty. Third-party components keep their own licences:
-Qt (LGPL-3.0), Qt Advanced Docking System (LGPL-2.1) and, in the Windows installer and the macOS disk image, FFmpeg (GPL-3.0-or-later).
+Qt (LGPL-3.0), Qt Advanced Docking System (LGPL-2.1), HarfBuzz (MIT; OBC Renderer shapes text with it — the system's library on
+Linux, a copy in the Windows installer and the macOS disk image) and, in the Windows installer and the macOS disk image, FFmpeg (GPL-3.0-or-later).

@@ -30,7 +30,7 @@ option(OBC_PLUGIN_ALLOW_UNDEFINED "Let modules keep undefined symbols (sanitizer
 set(_OBC_PLUGIN_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "")
 # The ABI the headers of this SDK declare (OBC_PLUGIN_ABI_MAJOR.MINOR in obc/plugin.h): the
 # version obc_plugin_abi() of OBC_PLUGIN_MODULE returns, written into every manifest.
-set(OBC_PLUGIN_ABI "1.16" CACHE INTERNAL "")
+set(OBC_PLUGIN_ABI "1.18" CACHE INTERNAL "")
 
 # A static C++ runtime needs the static libstdc++ (libstdc++-static on Fedora);
 # without it modules use the system's libstdc++ (an allowed dependency, SKB§2.2).
@@ -174,11 +174,16 @@ function(obc_add_plugin target)
 }
 ]=] @ONLY)
 
+    # Icons are copied by their own rules, so that an edited icon reaches the bundle without a
+    # relink of the module (a POST_BUILD step runs only when the module is linked again).
     set(copies "")
     foreach(f IN LISTS P_ICONS)
         get_filename_component(abs "${f}" ABSOLUTE)
         get_filename_component(n "${f}" NAME)
-        list(APPEND copies COMMAND ${CMAKE_COMMAND} -E copy_if_different "${abs}" "${bundle}/icons/${n}")
+        add_custom_command(OUTPUT "${bundle}/icons/${n}"
+            COMMAND ${CMAKE_COMMAND} -E copy "${abs}" "${bundle}/icons/${n}"
+            DEPENDS "${abs}" VERBATIM)
+        target_sources(${target} PRIVATE "${bundle}/icons/${n}")
     endforeach()
     foreach(f IN LISTS P_STAGES)
         get_filename_component(abs "${f}" ABSOLUTE)

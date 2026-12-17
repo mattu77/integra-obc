@@ -264,7 +264,8 @@ bool Compiler::implicitOk(const Type *from, const Type *to) const
         return from->kind == TK::Double || from->kind == TK::Integer;
     case TK::String:
     case TK::Text:
-        return isString(from);
+        // A Variant converts as (String)v (VL§5.1 [V m02_anim_edits b3: `R = System.Map["k"]`]).
+        return isString(from) || from->kind == TK::Variant;
     case TK::Object:
     case TK::Self:
         if (from->kind == TK::Null)
@@ -331,6 +332,8 @@ Expr *Compiler::implicit(Expr *e, const Type *to)
         Expr *c = constant(Value::fromObject({0, to->cls ? to->cls->id : 0}), to);
         return c;
     }
+    if ((to->kind == TK::String || to->kind == TK::Text) && from->kind == TK::Variant)
+        return convert(e, Conv::AnyToStringC, to);
     return e; // string↔text, object upcasts: same representation
 }
 
@@ -590,8 +593,11 @@ const Local *Compiler::findLocal(const QByteArray &lower) const
 
 void Compiler::checkRedefinition(const QByteArray &lower, const QByteArray &written)
 {
-    const bool clash = findLocal(lower) || m_prog->globalIndex.contains(lower) || m_declared.contains(lower)
-                       || (m_proc && m_proc->name.toLower() == lower);
+    // A Sub's own name is free for its locals (VL§4.2 [V m02_anim_edits b2: `Dim p` in `Sub P()`]);
+    // a Function's is its result variable.
+    const bool ownSub = m_proc && !m_proc->isFunction && m_proc->name.toLower() == lower;
+    const bool clash = findLocal(lower) || m_prog->globalIndex.contains(lower) || (m_declared.contains(lower) && !ownSub)
+                       || (m_proc && m_proc->isFunction && m_proc->name.toLower() == lower);
     if (clash)
         fail("'" + written + "': redefinition");
 }
@@ -1573,9 +1579,12 @@ Expr *Compiler::typeAssign(Tok t, Expr *target, Expr *value)
             fail(QByteArray("invalid operator expression (") + name + ':' + typeName(target->type) + ',' + typeName(value->type) + ')');
         v = implicit(r, target->type);
     } else {
-        if (!implicitOk(value->type, target->type))
+        // A `Text & String` chain (typed Base, VL§3) assigns to a String as the string it is
+        // [V m01_bbox a7: `R = CStr(x) & " t=[" & c.Geometry.Text & "]"`].
+        const bool textCat = dynamic_cast<CatE *>(value) && (target->type->kind == TK::String || target->type->kind == TK::Text);
+        if (!textCat && !implicitOk(value->type, target->type))
             fail(QByteArray("invalid operator expression (") + name + ':' + typeName(target->type) + ',' + typeName(value->type) + ')');
-        v = implicit(value, target->type);
+        v = textCat ? value : implicit(value, target->type);
     }
     if (const QByteArray ro = target->readOnlyName(); !ro.isEmpty())
         fail("'" + ro + "': property is read-only");

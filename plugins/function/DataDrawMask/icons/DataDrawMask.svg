@@ -1,4 +1,7 @@
-<!-- DataDrawMask: an icon drawn for OBC (SK§8.2) -->
+<!-- DataDrawMask: an icon drawn for OBC (SK§8.2): a data field (the braces) holding a draw mask: one half drawn, one half masked -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M26 12 C18 12 22 30 14 32 C22 34 18 52 26 52 M38 12 C46 12 42 30 50 32 C42 34 46 52 38 52"/></g>
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M16 10 C8 10 12 30 5 32 C12 34 8 54 16 54 M48 10 C56 10 52 30 59 32 C52 34 56 54 48 54"/></g>
+  <path d="M20 20 H32 V44 H20 Z" fill="currentColor" fill-opacity="0.85"/>
+  <path d="M20 20 H32 V44 H20 Z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 20 H44 V44 H32" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5"/>
 </svg>

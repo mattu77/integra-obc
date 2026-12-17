@@ -265,7 +265,7 @@ const OBCCoreApi g_core = {
 
 OBCResult stageRegister(OBCClass cls, OBCStr path);
 
-const OBCGpuStageApi g_stage = {sizeof(OBCGpuStageApi), 1, stageRegister};
+const OBCGpuStageApi g_stage = {sizeof(OBCGpuStageApi), 2, stageRegister}; // 2: stage template 3 (SKA§30)
 
 const void *hostQuery(uint32_t iface, uint32_t minVersion) { return PluginHost::instance().query(iface, minVersion); }
 
@@ -295,7 +295,7 @@ PluginHost &PluginHost::instance()
 PluginHost::PluginHost()
 {
     m_ifaces.insert(OBC_IFACE_CORE, {1, &g_core});
-    m_ifaces.insert(OBC_IFACE_GPU_STAGE, {1, &g_stage});
+    m_ifaces.insert(OBC_IFACE_GPU_STAGE, {2, &g_stage});
     if (qEnvironmentVariable("OBC_PLUGIN_FAULT_GUARD") == QLatin1String("0"))
         FaultGuard::setEnabled(false);
 }

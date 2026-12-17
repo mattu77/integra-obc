@@ -250,18 +250,20 @@ QList<QList<GhUuid>> DbStore::duplicateGroups() const
 {
     QList<QList<GhUuid>> out;
     QSqlQuery q(db());
-    q.exec(QStringLiteral("SELECT r.checksum, r.size, n.id FROM nodes n JOIN revisions r ON r.file = n.id AND r.rev = n.rev"
-                          " WHERE n.kind = 3 AND r.checksum IN (SELECT r2.checksum FROM nodes n2 JOIN revisions r2"
-                          " ON r2.file = n2.id AND r2.rev = n2.rev WHERE n2.kind = 3 GROUP BY r2.checksum, r2.size"
-                          " HAVING COUNT(*) > 1) ORDER BY r.checksum, r.size, n.id"));
-    qint64 lastSum = 0, lastSize = -1;
+    // Same checksum (WEB§3.9). Not the size: the version history is outside the
+    // checksum (V§7) and grows with every import, so two copies of one content
+    // differ in size.
+    q.exec(QStringLiteral("SELECT r.checksum, n.id FROM nodes n JOIN revisions r ON r.file = n.id AND r.rev = n.rev"
+                          " WHERE n.kind = 3 AND r.checksum != 0 AND r.checksum IN (SELECT r2.checksum FROM nodes n2 JOIN revisions r2"
+                          " ON r2.file = n2.id AND r2.rev = n2.rev WHERE n2.kind = 3 GROUP BY r2.checksum"
+                          " HAVING COUNT(*) > 1) ORDER BY r.checksum, n.id"));
+    qint64 lastSum = 0;
     while (q.next()) {
-        const qint64 sum = q.value(0).toLongLong(), size = q.value(1).toLongLong();
-        if (out.isEmpty() || sum != lastSum || size != lastSize)
+        const qint64 sum = q.value(0).toLongLong();
+        if (out.isEmpty() || sum != lastSum)
             out.append(QList<GhUuid>());
-        out.last().append(toId(q.value(2)));
+        out.last().append(toId(q.value(1)));
         lastSum = sum;
-        lastSize = size;
     }
     out.removeIf([](const QList<GhUuid> &g) { return g.size() < 2; });
     return out;

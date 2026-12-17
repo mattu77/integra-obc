@@ -4,9 +4,11 @@
 # public configuration (OBC_ENGINE_DATA off).
 #
 # Needs Xcode's command line tools and the libraries from
-#   Apple silicon (arm64): Homebrew: cmake ninja pkgconf qt ffmpeg
+#   Apple silicon (arm64): Homebrew: cmake ninja pkgconf qt ffmpeg harfbuzz
 #   Intel (x86_64): MacPorts (Homebrew has no Intel bottles any more): cmake ninja
-#     pkgconfig qt6-qtbase qt6-qtsvg qt6-qtshadertools qt6-sqlite-plugin ffmpeg8
+#     pkgconfig qt6-qtbase qt6-qtsvg qt6-qtshadertools qt6-sqlite-plugin ffmpeg8 harfbuzz
+# (harfbuzz: the shaping of V4 text, found with pkg-config; without it the build goes on and V4 text
+# has no GPOS kerning and no ligatures — the configure output says which).
 # QT_PREFIX and FFMPEG_PREFIX override where they are looked for.
 #
 # OBC Editor.app holds the whole installation: the editor, obc-renderer,

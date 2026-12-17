@@ -123,6 +123,7 @@ struct LayerRenderer::Ahead {
     qint64 tickNs = 0;
     SceneMirror *mirror = nullptr;
     int camera = 1;
+    QSize outputSize{1920, 1080};
     QList<native::DirectorClock> clocks;
     QHash<QString, double> times;
     render::EvaluatedScene evaluated;
@@ -331,6 +332,7 @@ bool LayerRenderer::evaluate(SceneMirror &mirror, render::EvaluatedScene &out, b
     eo.waitForEnvironment = false; // real time: prepared on a worker (R4F)
     eo.camera = camera;
     eo.directorTimes = &times;
+    eo.outputSize = m_outputSize; // Window Mask pixels (PWM§3)
     if (full || !haveEvaluated || !render::SceneEvaluator::update(live, eo, out))
         out = render::SceneEvaluator::evaluate(live, eo);
     haveEvaluated = true;
@@ -345,6 +347,7 @@ void LayerRenderer::launchAhead(qint64 tickNs)
     a->tickNs = tickNs;
     a->mirror = m_mirror.get();
     a->camera = m_camera.value(scene(), 1);
+    a->outputSize = m_outputSize;
     a->clocks = m_clocks.value(scene());
     a->times = std::move(m_shownTimes);
     a->evaluated = std::move(m_evaluated);
@@ -361,6 +364,7 @@ void LayerRenderer::launchAhead(qint64 tickNs)
         eo.waitForEnvironment = false; // real time: prepared on a worker (R4F)
         eo.camera = a->camera;
         eo.directorTimes = &a->times;
+        eo.outputSize = a->outputSize;
         if (!a->haveEvaluated || !render::SceneEvaluator::update(live, eo, a->evaluated))
             a->evaluated = render::SceneEvaluator::evaluate(live, eo);
         a->haveEvaluated = true;
@@ -420,6 +424,8 @@ bool LayerRenderer::frame(QRhiCommandBuffer *cb, QSize size, qint64 tickNs, Laye
     QElapsedTimer timer;
     timer.start();
     *stats = LayerFrameStats{};
+    if (!size.isEmpty())
+        m_outputSize = size; // the program format's frame: what a Window Mask's percent are of (PWM§3)
 
     // A finished build becomes the incoming scene (the old content stays meanwhile).
     if (m_build && m_build->done) {

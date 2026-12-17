@@ -513,7 +513,10 @@ bool DbStore::initDataDir(const QString &dirIn, DbInitOptions &opt, QString *err
     const GhUuid root = !opt.rootId.isNull() ? opt.rootId
                         : opt.fixture       ? GhUuid::parse(QStringLiteral("<C14F9B0C-635F-4FCA-BFEEE5EF2126B6EE>"))
                                             : GhUuid::createRandom();
-    const GhUuid fonts = GhUuid::createRandom();
+    // The fixture's Fonts folder has the id the captured vectors use as a pool cursor (038).
+    const GhUuid fonts = !opt.fontsId.isNull() ? opt.fontsId
+                         : opt.fixture         ? GhUuid::parse(QStringLiteral("<FF92D55B-674C-B345-99CE8F9756473B0F>"))
+                                               : GhUuid::createRandom();
     const quint32 now = nowSecs();
     const QString adminHash = hashPassword(opt.adminPassword, opt.pbkdf2Iterations);
     const bool ok = s.writeTxn([&](QSqlDatabase &dd) {
@@ -1073,13 +1076,13 @@ QList<DbFileEntry> DbStore::filesInFolder(const GhUuid &folder, int typeFilter, 
 {
     QList<DbFileEntry> out;
     QSqlDatabase d = db();
-    qint64 afterSeq = -1;
-    if (!after.isNull()) {
-        const auto l = link(folder, after);
-        if (!l)
-            return out; // unknown cursor: nothing follows it
-        afterSeq = l->seq;
-    }
+    // G§7.5: pools are in ascending id order (the order of the 16 id bytes)
+    // and the cursor is the id of the last record received; the primary key
+    // (folder, file) serves both.
+    if (!after.isNull() && !link(folder, after))
+        return out; // unknown cursor: nothing follows it (the protocol answers CantGetID)
+    // One zero byte sorts before every 16-byte id (an empty array would bind as NULL).
+    const QByteArray afterId = after.isNull() ? QByteArray(1, '\0') : after.wire();
     // Only the columns a file record needs (ST§11: a pool page <= 5 ms).
     QSqlQuery q(d);
     q.setForwardOnly(true);
@@ -1088,11 +1091,11 @@ QList<DbFileEntry> DbStore::filesInFolder(const GhUuid &folder, int typeFilter, 
                              " (SELECT COUNT(*) FROM links l2 WHERE l2.file = n.id)"
                              " FROM links l JOIN nodes n ON n.id = l.file"
                              " LEFT JOIN revisions r ON r.file = n.id AND r.rev = n.rev"
-                             " WHERE l.folder = ? AND (? = 0 OR n.type = ?) AND l.seq > ? ORDER BY l.seq LIMIT ?"));
+                             " WHERE l.folder = ? AND (? = 0 OR n.type = ?) AND l.file > ? ORDER BY l.file LIMIT ?"));
     q.addBindValue(folder.wire());
     q.addBindValue(typeFilter);
     q.addBindValue(typeFilter);
-    q.addBindValue(afterSeq);
+    q.addBindValue(afterId);
     q.addBindValue(limit > 0 ? limit : -1);
     if (!q.exec())
         return out;
@@ -1126,15 +1129,15 @@ QList<DbFileEntry> DbStore::filesInFolder(const GhUuid &folder, int typeFilter, 
     }
     if (out.isEmpty())
         return out;
-    // Keywords of the listed files only: driven by the (folder, seq) range of
+    // Keywords of the listed files only: driven by the (folder, file) range of
     // this page (ST§11: pools from covering indexes).
     QSqlQuery k(d);
     k.setForwardOnly(true);
     k.prepare(QStringLiteral("SELECT fk.file, fk.keyword FROM links l CROSS JOIN file_keywords fk ON fk.file = l.file"
-                             " WHERE l.folder = ? AND l.seq > ? AND l.seq <= ? ORDER BY fk.file, fk.pos"));
+                             " WHERE l.folder = ? AND l.file > ? AND l.file <= ? ORDER BY fk.file, fk.pos"));
     k.addBindValue(folder.wire());
-    k.addBindValue(afterSeq);
-    k.addBindValue(out.last().linkSeq);
+    k.addBindValue(afterId);
+    k.addBindValue(out.last().node.id.wire());
     if (k.exec()) {
         QHash<GhUuid, QList<int>> kw;
         while (k.next())
@@ -1864,8 +1867,8 @@ bool DbStore::commit(const DbCommit &c, quint64 *checksumOut, QString *error, in
             v.links()[0].append(codec::AssetId::fromWire(l.folder.wire()));
     for (const GhUuid &r : c.refs)
         v.links()[2].append(codec::AssetId::fromWire(r.wire()));
-    const QByteArray bytes = v.write();
-    // V§7 value as write() stored it in the header (computed once).
+    QByteArray bytes = v.write();
+    // V§7 value (units, then the references) as write() stored it in the header (computed once).
     const quint64 checksum = quint64(qFromLittleEndian<quint32>(bytes.constData() + codec::VdbHeader::Checksum))
                              | quint64(qFromLittleEndian<quint32>(bytes.constData() + codec::VdbHeader::Checksum + 4)) << 32;
     // V§9 layout of a fresh blob: header, attribute table, then the unit bytes
@@ -2838,6 +2841,7 @@ DbCheckReport DbStore::check(bool fix, bool online)
             revs.append({q.value(0).toByteArray(), q.value(1).toInt(), q.value(2).toByteArray(), quint64(q.value(3).toLongLong())});
         rep.revisions = int(revs.size());
         QHash<QByteArray, std::optional<codec::VdbFile>> parsed; // shared blobs (CopyFile) are read once
+        QHash<QByteArray, quint64> headerSums;
         QList<Rev> orphanRevs;
         for (const Rev &r : revs) {
             usedBlobs.insert(r.blob);
@@ -2851,8 +2855,13 @@ DbCheckReport DbStore::check(bool fix, bool online)
             if (it == parsed.end()) {
                 QFile f(blobPath(r.blob));
                 std::optional<codec::VdbFile> v;
-                if (f.open(QIODevice::ReadOnly))
-                    v = codec::VdbFile::parse(f.readAll());
+                if (f.open(QIODevice::ReadOnly)) {
+                    const QByteArray all = f.readAll();
+                    v = codec::VdbFile::parse(all);
+                    if (v && all.size() >= codec::VdbHeader::Checksum + 8)
+                        headerSums.insert(r.blob, quint64(qFromLittleEndian<quint32>(all.constData() + codec::VdbHeader::Checksum))
+                                                      | quint64(qFromLittleEndian<quint32>(all.constData() + codec::VdbHeader::Checksum + 4)) << 32);
+                }
                 it = parsed.insert(r.blob, v);
             }
             if (!*it) {
@@ -2860,8 +2869,10 @@ DbCheckReport DbStore::check(bool fix, bool online)
                 continue;
             }
             const codec::VdbFile &v = **it;
-            const codec::CheckValue cv = v.computeChecksum();
-            const quint64 sum = quint64(cv.lo()) | quint64(cv.hi()) << 32;
+            // The value in the blob's header. It is the V§7 value of the units and the
+            // references for everything written since that rule is known (2026-12-16); older revisions with
+            // references carry the value of the units alone, or an archived one.
+            const quint64 sum = headerSums.value(r.blob);
             if (sum != r.checksum)
                 rep.problems << QStringLiteral("%1: stored checksum differs from the blob's").arg(what);
             // unit rows
@@ -2934,9 +2945,21 @@ DbCheckReport DbStore::check(bool fix, bool online)
     {
         QSqlQuery q(d);
         q.exec(QStringLiteral("SELECT r.file, r.ref FROM refs r JOIN nodes n ON n.id = r.file AND n.rev = r.rev"));
+        // Which file it is goes into the line (type and first path): the ids
+        // alone do not tell a test scene from a font without its base font.
+        QList<QPair<QByteArray, QByteArray>> dangling;
         while (q.next())
             if (!nodeIds.contains(q.value(1).toByteArray()))
-                rep.warnings << QStringLiteral("file %1 references the missing %2").arg(hexOf(q.value(0)), hexOf(q.value(1)));
+                dangling.append({q.value(0).toByteArray(), q.value(1).toByteArray()});
+        for (const auto &dr : std::as_const(dangling)) {
+            const GhUuid file = GhUuid::fromWire(dr.first);
+            const DbNode n = node(file);
+            const auto t = objectType(n.type);
+            const QByteArray path = pathName(file).value_or(n.name);
+            rep.warnings << QStringLiteral("file %1 (%2 %3) references the missing %4")
+                                .arg(file.toEngineString(), t ? QString::fromUtf8(t->name) : QString::number(n.type),
+                                     QString::fromUtf8(path), GhUuid::fromWire(dr.second).toEngineString());
+        }
         QSqlQuery k(d);
         k.exec(QStringLiteral("SELECT file, keyword FROM file_keywords"));
         while (k.next()) {

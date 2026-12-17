@@ -124,6 +124,8 @@ int ImagePicture::bytesPerPixel() const
     case GlRgba: return 4;
     case GlRgb: return 3;
     case GlLuminance: return 1;
+    case GlAlpha: return 1;
+    case GlLuminanceAlpha: return 2;
     case GlRgba32F: return 16;
     case GlRgb32F: return 12;
     case GlRgba16F: return 8;
@@ -142,6 +144,8 @@ int ImagePicture::channels() const
     case GlRgb32F:
     case GlRgb16F: return 3;
     case GlLuminance: return 1;
+    case GlAlpha: return 1;
+    case GlLuminanceAlpha: return 2;
     default: return 0;
     }
 }

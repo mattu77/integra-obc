@@ -245,6 +245,10 @@ void Types::load(const QByteArray &sig)
                 }
                 par.name = pw.value(0);
                 par.type = parseTypeName(pw.value(1));
+                // The reference names some output parameters `…_out` without the [out] mark
+                // (GetBoundingBox(v1_out, v2_out), written by the engine [V m01_bbox]).
+                if (par.name.endsWith("_out"))
+                    par.out = true;
                 m->params.append(par);
             }
         } else {

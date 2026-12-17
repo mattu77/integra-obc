@@ -2,10 +2,12 @@
 
 #include "CustomGeometry.h"
 #include "Font.h"
+#include "TextTexture.h"
 
 #include "codec/AssetData.h"
 #include "codec/BlockFraming.h"
 #include "codec/Bytes.h"
+#include "codec/ClassicFont.h"
 #include "codec/ElementStream.h"
 #include "codec/ImageConvert.h"
 #include "codec/VdbFile.h"
@@ -134,8 +136,12 @@ QImage AssetLibrary::image(const codec::AssetId &id)
         };
         QString e;
         if (auto a = codec::ImageAsset::decodeUnits(unit, &e))
-            img = codec::pictureToImage(a->picture).convertToFormat(QImage::Format_RGBA8888);
-        else
+        {
+            const QImage decoded = codec::pictureToImage(a->picture);
+            img = decoded.convertToFormat(QImage::Format_RGBA8888);
+            if (const quint32 f = codec::textureFormat(decoded))
+                img.setText(QStringLiteral("obc.gl"), QString::number(f, 16)); // RT§2.5.1
+        } else
             m_errors << id.toEngineString() + QStringLiteral(": ") + e;
     }
     m_images.insert(id, img);
@@ -304,6 +310,21 @@ std::optional<FontAsset> AssetLibrary::font(const codec::AssetId &id)
             f.family = QString::fromUtf8(it->name).section(u'-', 0, 0);
             out = f;
         }
+        {
+            // The texture glyphs of this variant (AD§5.4.3), decoded when a text first draws them.
+            std::shared_ptr<TextureFont> &texture = m_textureFonts[id];
+            if (!texture) {
+                const codec::AssetItem item = *it;
+                texture = std::make_shared<TextureFont>(
+                    [item]() -> std::shared_ptr<const codec::ClassicFontData> {
+                        if (auto d = codec::ClassicFontData::decode(unitTree(item, "Data")))
+                            return std::make_shared<const codec::ClassicFontData>(std::move(*d));
+                        return nullptr;
+                    },
+                    out->characterMap);
+            }
+            out->texture = texture;
+        }
         break;
     case 148: { // BASE_FONT (AD§5.3)
         FontAsset f;
@@ -315,6 +336,17 @@ std::optional<FontAsset> AssetLibrary::font(const codec::AssetId &id)
             f.unitsPerScene = f32Value(b->child(0x0496)).value_or(80);
             if (!(f.unitsPerScene > 0))
                 f.unitsPerScene = 80;
+            // 0484: [u16 n] + n × (u16 character, u16 glyph index).
+            if (const codec::Element *m = b->child(0x0484); m && m->payloadSize() >= 2) {
+                const QByteArray p = m->payload();
+                const int n = std::min<int>(codec::readU16(p.constData()), int((p.size() - 2) / 4));
+                auto map = std::make_shared<QHash<quint32, quint32>>();
+                map->reserve(n);
+                for (int i = 0; i < n; ++i)
+                    map->insert(codec::readU16(p.constData() + 2 + 4 * i), codec::readU16(p.constData() + 4 + 4 * i));
+                if (!map->isEmpty())
+                    f.characterMap = std::move(map);
+            }
         }
         f.font = Font::fromData(embeddedFontFile(*it), 0, &error);
         if (!f.font)

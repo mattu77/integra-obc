@@ -36,6 +36,9 @@ public:
     virtual Value call(ObjRef o, const MemberInfo *m, Value *args, int n) = 0;
     // The handle still names an object of that class.
     virtual bool valid(ObjRef o) = 0;
+    // Base.VizId: the handle the command language names the object by (a view object such as a
+    // container's Geometry may differ from the handle it is reached through).
+    virtual qint64 vizId(ObjRef o) { return o.handle; }
     // Fast paths for numeric properties (Position.x, Alpha.Value, …): the
     // same effect as get / set with a Double, without Values and dispatch;
     // false when the member has none (the VM then calls get / set).

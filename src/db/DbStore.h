@@ -30,6 +30,7 @@ struct DbInitOptions {
     QByteArray adminPassword;          // empty = generate (returned in generatedPassword)
     bool fixture = false;              // specs/db/vectors/fixture.md ids
     GhUuid rootId;                     // null = random (fixture: fixed)
+    GhUuid fontsId;                    // the system folder /Fonts: null = random (fixture: fixed)
     int pbkdf2Iterations = 310000;     // ST§5.1
     QByteArray generatedPassword;      // out
 };

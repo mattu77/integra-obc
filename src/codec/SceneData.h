@@ -116,7 +116,13 @@ struct SceneTexture { // object 0770 (S§9.2)
     // (GFX …: kept, not drawn).
     QString builtInImage;
     int liveChannel = 0;
-    bool hasImage() const { return imageRef.present() || liveChannel > 0; }
+    // 078B/0001/0590: an inline image "Dynamic" (render/dynamic-texture.md DT§1): its source
+    // kind 0B00 (1 sub-scene, 2 procedural; 0 none) and the stored picture (0592/0591: size,
+    // GL format, pixels bottom-up).
+    quint32 dynamicKind = 0;
+    quint32 dynamicWidth = 0, dynamicHeight = 0, dynamicFormat = 0;
+    QByteArray dynamicPixels;
+    bool hasImage() const { return imageRef.present() || liveChannel > 0 || dynamicKind != 0; }
     QList<SceneChannel> channels; // POSITION*X … (S§12.3)
 };
 
@@ -339,6 +345,7 @@ struct SceneContainer { // 0300 (S§6)
     Field<quint8> expertActive;             // 0309
     QList<ScenePlugin> functions;           // 030C
     std::optional<ScenePlugin> shader;      // 0335 → 0A80, classic shader slot (plugins B1)
+    Field<quint8> shaderActive;             // 0336: SHADER*ACTIVE, directly before 0335 (PSH§2.6)
     std::optional<SceneV4Material> v4Material; // slot 1
     Field<quint32> v4MaterialRef;           // slot 1 as a reference <0004 [i]> → list 2: an MD asset (S§6.2)
     Field<Vec4> v4LightColor;               // slot 3, 05E0 key 1

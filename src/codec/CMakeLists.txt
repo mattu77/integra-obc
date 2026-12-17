@@ -9,10 +9,12 @@ add_library(obccodec STATIC
     BlockFraming.cpp   BlockFraming.h
     VdbFile.cpp        VdbFile.h
     ViaArchive.cpp     ViaArchive.h
+    ViaImport.cpp      ViaImport.h
     SceneData.cpp      SceneData.h
     LiveChannels.cpp   LiveChannels.h
     AssetData.cpp      AssetData.h
     GeometryData.cpp   GeometryData.h
+    ClassicFont.cpp    ClassicFont.h
     AssetPackage.cpp   AssetPackage.h
     Describe.cpp       Describe.h
     Verify.cpp         Verify.h
