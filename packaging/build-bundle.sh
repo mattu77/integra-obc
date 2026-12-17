@@ -27,6 +27,10 @@ work=$(mktemp -d "${TMPDIR:-$HOME/.cache}/obc-bundle.XXXXXX")
 trap 'podman unshare rm -rf "$work"' EXIT
 git -C "$root" archive --format=tar "$ref" | tar -xf - -C "$work"
 QT=${OBC_APPIMAGE_QT:-6.10.1}
+# OBC_QT_MIRROR: a Qt mirror to fetch from instead of download.qt.io's redirect (e.g.
+# https://qt.mirror.constant.com/ when the mirror chosen for this network serves a broken archive;
+# aqtinstall still checks every archive against download.qt.io's checksums).
+QT_MIRROR=${OBC_QT_MIRROR:-}
 
 cat > "$work/bundle-inner.sh" <<'INNER'
 set -euo pipefail
@@ -41,7 +45,7 @@ apt-get install -y -qq --no-install-recommends g++ cmake ninja-build git file ca
     libwayland-dev libwayland-bin libdrm-dev libgbm-dev >/dev/null
 
 python3 -m venv /opt/aqt && /opt/aqt/bin/pip -q install aqtinstall
-/opt/aqt/bin/aqt install-qt linux desktop "$QT" linux_gcc_64 -m qtshadertools -O /opt/qt >/dev/null
+/opt/aqt/bin/aqt install-qt linux desktop "$QT" linux_gcc_64 -m qtshadertools -O /opt/qt ${QT_MIRROR:+-b "$QT_MIRROR"} >/dev/null
 QTDIR=/opt/qt/$QT/gcc_64
 test -x "$QTDIR/bin/qmake"
 
@@ -156,5 +160,5 @@ ls "$A/usr/lib" | grep '\.so' > /out/bundle-libs.txt
 echo "built /out/$name and the .deb"
 INNER
 
-podman run --rm --network=host --security-opt label=disable -e QT="$QT" -e JOBS="${JOBS:-12}" \
+podman run --rm --network=host --security-opt label=disable -e QT="$QT" -e QT_MIRROR="$QT_MIRROR" -e JOBS="${JOBS:-12}" \
     -v "$work:/src" -v "$out:/out" docker.io/library/ubuntu:24.04 bash /src/bundle-inner.sh
