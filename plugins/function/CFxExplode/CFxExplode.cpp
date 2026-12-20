@@ -82,7 +82,7 @@ public:
             }
         }
         if (random || approx)
-            ctx.approximate("CFxExplode: own random generator for directions, spread and spin (PB4A-Q7)");
+            ctx.approximate("CFxExplode: own random generator for directions, spread and spin");
         return OBC_OK;
     }
 

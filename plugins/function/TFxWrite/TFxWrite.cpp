@@ -58,7 +58,7 @@ public:
                 ctx.setCharFx(self, uint32_t(i), fx);
             }
         if (approx)
-            ctx.approximate("TFxWrite: random symbols / order are OBC's own (PB4A-Q7, Q8)");
+            ctx.approximate("TFxWrite: random symbols / order are OBC's own");
         return OBC_OK;
     }
 };

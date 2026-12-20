@@ -145,7 +145,7 @@ function dialog(title, fields, okText = 'OK', extra) {
         v[k] = i.type === 'checkbox' ? i.checked : i.getMask ? i.getMask() : i.value;
       done(v);
     } });
-    d.append(el('h2', { text: title }), form, extra || null,
+    d.append(el('h2', { text: title }), form, extra || '',
       el('div', { class: 'buttons' }, el('button', { text: 'Cancel', onclick: () => done(null) }), ok));
     d.addEventListener('cancel', () => done(null));
     document.body.append(d);
@@ -159,7 +159,7 @@ function confirmBox(title, text, okText = 'OK', danger = true, extra) {
   return new Promise(resolve => {
     const d = el('dialog');
     const done = v => { d.close(); d.remove(); resolve(v); };
-    d.append(el('h2', { text: title }), el('p', { text }), extra || null,
+    d.append(el('h2', { text: title }), el('p', { text }), extra || '',
       el('div', { class: 'buttons' }, el('button', { text: 'Cancel', onclick: () => done(false) }),
         el('button', { class: danger ? 'danger primary' : 'primary', text: okText, onclick: () => done(true) })));
     d.addEventListener('cancel', () => done(false));
@@ -239,6 +239,21 @@ const PAGES = [
   ['settings', 'Settings'], ['about', 'About'],
 ];
 
+// The user manual's anchor of each page (docs/manual/database.md; tests/tst_manual checks
+// that every one exists). /manual/go/<id> opens the manual page that holds it.
+const HELP = {
+  dashboard: 'database-web-dashboard', browse: 'database-web-browse', search: 'database-web-search',
+  sessions: 'database-web-sessions', users: 'database-web-users', keywords: 'database-web-keywords',
+  journal: 'database-web-journal', log: 'database-web-log', backup: 'database-web-backup',
+  import: 'database-web-import', maintenance: 'database-web-maintenance', settings: 'database-web-settings',
+  about: 'database-web-about',
+};
+
+function openHelp() {
+  const page = (location.hash.match(/^#\/([a-z]+)/) || [])[1];
+  window.open('/manual/go/' + (HELP[page] || 'database-web'), '_blank', 'noopener');
+}
+
 function shell() {
   const app = document.getElementById('app');
   app.className = '';
@@ -258,6 +273,7 @@ function shell() {
     el('span', { class: 'banner hidden', id: 'tls-banner', text: 'Not encrypted' }),
     el('span', { class: 'spacer' }),
     el('span', { class: 'dim', text: `${user.nick}${user.admin ? ' (administrator)' : ''}` }),
+    el('button', { class: 'small hidden', id: 'help-button', text: 'Help', title: 'The user manual at this page', onclick: openHelp }),
     el('button', { class: 'small', text: 'Change password', onclick: changeOwnPassword }),
     el('button', { class: 'small', text: 'Log out', onclick: logout }));
   app.append(top, nav, el('main', { class: 'main', id: 'main' }));
@@ -266,6 +282,10 @@ function shell() {
     b.classList.remove('hidden');
     b.title = 'The web interface is reachable from other machines without HTTPS (http.tls_cert / http.tls_key).';
   }
+  // The Help button only when the manual is installed next to the server.
+  fetch('/manual/index.html', { method: 'HEAD' }).then((r) => {
+    if (r.ok) document.getElementById('help-button').classList.remove('hidden');
+  }).catch(() => {});
   startEvents();
 }
 
@@ -317,7 +337,7 @@ function showLogin(msg) {
     el('label', { for: 'login-user', text: 'User' }), user,
     el('label', { for: 'login-password', text: 'Password' }), pw,
     err, el('button', { class: 'primary', text: 'Log in', onclick: go }),
-    el('p', { class: 'dim', text: 'Use the same account as in Viz Artist.' })));
+    el('p', { class: 'dim', text: 'Use the same account as in OBC Editor.' })));
   user.focus();
 }
 
@@ -381,9 +401,9 @@ async function pageDashboard(main) {
       kvBox(
         'State', el('span', { class: s.status === 'ok' ? 'ok' : 'warn', text: s.status }),
         'Naming service', `${s.corba.naming ? 'running' : 'down'} — port ${L.naming.port} on ${L.naming.addresses.join(', ')}`,
-        'VizDb server', `${s.corba.server ? 'running' : 'down'} — “${L.server.name}” port ${L.server.port}`,
+        'Database server', `${s.corba.server ? 'running' : 'down'} — “${L.server.name}” port ${L.server.port}`,
         'Web interface', `port ${L.http.port}${L.http.tls ? ' (HTTPS)' : ''} on ${L.http.addresses.join(', ')}`,
-        'Viz connection', el('span', { class: 'mono', text: s.connection }))));
+        'Connection', el('span', { class: 'mono', text: s.connection }))));
     box.append(el('div', { class: 'card' }, el('h3', { text: 'Instance' }),
       kvBox( 'Version', s.version, 'Instance', el('span', { class: 'mono', text: s.instance }),
         'Data directory', el('span', { class: 'mono', text: s.data_dir }), 'Started', fmtDate(s.started_at),
@@ -393,7 +413,7 @@ async function pageDashboard(main) {
     box.append(el('div', { class: 'card' }, el('h3', { text: 'Activity' }),
       el('div', { class: 'big', text: `${s.session_counts.total} session(s)` }),
       kvBox(
-        'Engines / GUIs', `${m.engine} / ${m.gui}`, 'OBC / other', `${m.obc} / ${m.other + m.terminal}`,
+        'Renderers / editors', `${m.engine} / ${m.gui}`, 'OBC / other', `${m.obc} / ${m.other + m.terminal}`,
         'Orphaned', s.session_counts.orphaned, 'Open files', `${s.open_files} (${s.open_writes} writing)`,
         'Locks / check-outs', `${s.locks} / ${s.checked_out}`,
         'Requests', `${s.requests.rate.toFixed(1)}/s now, peak ${s.requests.peak.toFixed(1)}/s, average ${s.requests.average.toFixed(2)}/s`)));
@@ -437,7 +457,7 @@ async function serverControl(restart) {
   const s = await api('GET', '/sessions');
   const list = el('ul', null, s.sessions.map(x => el('li', { text: `${x.user ? x.user.nick : '?'} — ${x.module} on ${x.host}` })));
   const ok = await confirmBox(restart ? 'Restart the server?' : 'Stop the server?',
-    `${s.sessions.length} session(s) are connected. Viz sessions lose their connection; open saves are given ${'a few'} seconds to finish.`,
+    `${s.sessions.length} session(s) are connected. Client sessions lose their connection; open saves are given a few seconds to finish.`,
     restart ? 'Restart' : 'Stop', true, s.sessions.length ? list : null);
   if (!ok) return;
   await attempt(() => api('POST', restart ? '/server/restart' : '/server/stop', {}), restart ? 'Restarting…' : 'Stopping…');
@@ -732,7 +752,7 @@ async function checkOut(n) {
 async function unlockFile(n) {
   const l = n.locked_by;
   const ok = await confirmBox('Remove the lock?', `The file is locked by ${nick(l.user)} (${l.module} on ${l.host}). `
-    + 'An engine that holds the lock may lose its edit lock and overwrite later changes. Only administrators can remove other users\' locks.', 'Unlock');
+    + 'A renderer or editor that holds the lock may lose its edit lock and overwrite later changes. Only administrators can remove other users\' locks.', 'Unlock');
   if (!ok) return;
   await attempt(() => api('POST', `/nodes/${n.id}/unlock`, {}), 'Unlocked.');
   await refreshAll();
@@ -758,7 +778,7 @@ async function setAccess(n) {
   const fields = [{ name: 'access', label: 'Access', type: 'mask', value: n.access, bits: 'access' }];
   if (n.kind !== 'file') fields.push({ name: 'recursive', label: 'Apply to everything below', type: 'checkbox' });
   const v = await dialog('Set access', fields, 'Apply', el('div', { class: 'help' },
-    el('p', { text: 'User = the owner, Group = users in the owner\'s group, World = everybody else. Read lets Viz load the file; write lets Viz save over it or create files in a folder (if the user\'s own rights allow writing too).' })));
+    el('p', { text: 'User = the owner, Group = users in the owner\'s group, World = everybody else. Read lets a client load the file; write lets it save over the file or create files in a folder (if the user\'s own rights allow writing too).' })));
   if (!v) return;
   const r = await attempt(() => api('PUT', `/nodes/${n.id}/access`, { access: v.access, recursive: !!v.recursive }), 'Access changed.');
   if (r && r.skipped && r.skipped.length) toast(`${r.skipped.length} node(s) skipped (not yours).`);
@@ -986,7 +1006,7 @@ async function pageSessions(main) {
         } }), ' ',
         el('button', { class: 'small danger', text: 'End', onclick: async () => {
           const locks = x.locks.length ? el('ul', null, x.locks.map(l => el('li', { text: l.path || l.id }))) : null;
-          if (!await confirmBox('End session?', `The session ends now and releases ${x.locks.length} lock(s). An engine may lose its edit lock.`, 'End session', true, locks)) return;
+          if (!await confirmBox('End session?', `The session ends now and releases ${x.locks.length} lock(s). A renderer or editor may lose its edit lock.`, 'End session', true, locks)) return;
           await attempt(() => api('DELETE', `/sessions/${x.id}`), 'Session ended.');
           load();
         } })) : '' },
@@ -1075,7 +1095,7 @@ async function editUser(u) {
     { name: 'password', label: u ? 'New password (empty = keep)' : 'Password', type: 'password' },
     ...(u ? [{ name: 'must', label: 'Must set a new password', type: 'checkbox', value: u.password === 'must_set' }] : []),
   ];
-  const extra = u && isAdmin() ? el('div', { class: 'actions' }, el('button', { class: 'small', text: 'Delete Viz user settings', onclick: async () => {
+  const extra = u && isAdmin() ? el('div', { class: 'actions' }, el('button', { class: 'small', text: 'Delete stored user settings', onclick: async () => {
     const r = await attempt(() => api('DELETE', `/users/${u.id}/settings`));
     if (r) toast(`${r.deleted} setting row(s) deleted.`);
   } })) : null;
@@ -1097,7 +1117,7 @@ async function editUser(u) {
 }
 
 async function deleteUser(u) {
-  if (!await confirmBox('Delete user?', `Delete the user “${u.nick}”? Viz sessions of this user keep running until they log off.`, 'Delete')) return;
+  if (!await confirmBox('Delete user?', `Delete the user “${u.nick}”? Client sessions of this user keep running until they log off.`, 'Delete')) return;
   let r = await api('DELETE', `/users/${u.id}`, undefined, { okStatuses: [409] }).catch(e => { toast(e.message, true); return null; });
   if (r && r.owned) {
     // the user owns nodes: ask for the new owner (WEB§3.7) and run the set-owner pass
@@ -1155,7 +1175,7 @@ function rightsHelp() {
     el('p', { text: 'Every folder and file has an owner and an access mask with read and write for three classes: User (the owner), Group (users in the owner\'s group) and World (everybody else).' }),
     el('p', { text: 'Every user has a rights mask with the same layout. A user may write a node only when the node\'s access allows writing for the user\'s class and the user\'s own rights allow writing for that class too. Reading needs only the node\'s read bit.' }),
     el('p', { text: 'Creating a file or folder inside a folder needs the user\'s own User-write right and write access to the folder. New folders get the creator\'s group mask, new files the requested mask limited by the group mask.' }),
-    el('p', { text: 'Administrators (group 1) can do everything. Viz Artist and Viz Engine see and enforce exactly these rights: a refused save shows the access-rights message.' }));
+    el('p', { text: 'Administrators (group 1) can do everything. OBC Editor, OBC Renderer and the other compatible clients see and enforce exactly these rights: a refused save shows the access-rights message.' }));
 }
 
 // ---------------------------------------------------------------- keywords and types (WEB§3.8)
@@ -1189,7 +1209,7 @@ async function pageKeywords(main) {
       el('button', { text: 'Add type…', onclick: async () => {
         const v = await dialog('Add object type', [{ name: 'id', label: 'Id', type: 'number' }, { name: 'name', label: 'Name (upper case)' }], 'Add');
         if (v) { await attempt(() => api('POST', '/types', { id: Number(v.id), name: v.name }), 'Added.'); load(); }
-      } })) : null,
+      } })) : '',
     table([{ label: 'Id', key: 'id', num: true }, { label: 'Name', key: 'name' }, { label: 'Files', key: 'files', num: true },
       { label: 'Size', num: true, render: x => fmtSize(x.bytes) }], t.types));
   };
@@ -1228,7 +1248,7 @@ async function pageJournal(main) {
   ];
   let rows = [];
   const draw = () => clear(body).append(table(cols, rows, { rowClass: r => 'lv-' + r.level_name, empty: 'No journal rows.' }),
-    next ? el('button', { text: 'More…', onclick: more }) : null);
+    next ? el('button', { text: 'More…', onclick: more }) : '');
   const load = async () => {
     const r = await api('GET', '/journal?' + params().toString() + '&limit=200');
     rows = r.rows;
@@ -1324,7 +1344,7 @@ async function pageSettings(main) {
   };
   main.append(el('p', { class: 'dim', text: 'File: ' + c.file + ' (comments are kept).' }),
     el('div', { class: 'toolbar' }, el('button', { class: 'primary', text: 'Save', onclick: save })), box,
-    c.unknown.length ? el('p', { class: 'warn', text: 'Unknown keys in the file (kept): ' + c.unknown.join(', ') }) : null);
+    c.unknown.length ? el('p', { class: 'warn', text: 'Unknown keys in the file (kept): ' + c.unknown.join(', ') }) : '');
 }
 
 async function pageAbout(main) {
@@ -1348,7 +1368,7 @@ async function pageAbout(main) {
       kvBox( 'Version', a.version, 'Part of', a.suite, 'Protocol', a.protocol, 'Build', a.build, 'Compiler', a.compiler,
         'Qt', a.qt, 'SQLite', a.sqlite, 'System', a.os)),
     el('div', { class: 'card' }, el('h3', { text: 'Third-party components' }), el('ul', null, a.third_party.map(l => el('li', { text: l }))),
-      el('p', { class: 'dim', text: 'Documentation: specs/db in the Integra OBC source tree.' })),
+      el('p', { class: 'dim', text: 'Documentation: the OBC Manual (the Help button at the top).' })),
     el('div', { class: 'card' }, el('h3', { text: 'Your API tokens' }), tokens)));
   await loadTokens();
 }

@@ -67,6 +67,8 @@ target_compile_options(obccore PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wex
 add_subdirectory(codec)
 # The HTTP/1.1 server of the OBC Database and OBC Control's REST API.
 add_subdirectory(http)
+# The user manual in the programs: its location, the context-help ids and the help viewer.
+add_subdirectory(help)
 # OBC Database (specs/db): obcdb library + obc-db executable.
 add_subdirectory(db)
 

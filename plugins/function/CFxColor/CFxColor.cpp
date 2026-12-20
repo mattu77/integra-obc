@@ -48,7 +48,7 @@ public:
             fx.hasColor = true;
         }
         if (approx)
-            ctx.approximate("CFxColor: Random order uses OBC's own permutation (PB4A-Q7)");
+            ctx.approximate("CFxColor: Random order uses OBC's own permutation");
         return OBC_OK;
     }
 

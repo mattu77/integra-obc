@@ -28,7 +28,7 @@ public:
     OBCResult execute(obc::Context &ctx)
     {
         if (ctx.params().b(P_Active))
-            ctx.approximate("GlobalMagnifierController: OBC has no global magnifier (nothing drawn, PB4E§14)");
+            ctx.approximate("GlobalMagnifierController: OBC has no global magnifier (nothing drawn)");
         return OBC_OK;
     }
 };

@@ -36,7 +36,7 @@ public:
     {
         if (!m_noted) { // once per instance: the effect is not modelled
             m_noted = true;
-            ctx.approximate("DataDispatcher: the distribution of structure members is not modelled (PB4K-Q4)");
+            ctx.approximate("DataDispatcher: the distribution of structure members is not modelled");
         }
     }
 

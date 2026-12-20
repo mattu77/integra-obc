@@ -123,9 +123,9 @@ private:
             return cfx::Vec3{v.x, v.y, v.z};
         }();
         if (shape == 0 && p.i(P_stepMode) == 1)
-            ctx.approximate("Cloner: Bounding Box step mode laid out as Step (PB4C-Q8)");
+            ctx.approximate("Cloner: Bounding Box step mode laid out as Step");
         if (shape != 0 && plane != XY)
-            ctx.approximate("Cloner: ellipse / sphere on the XZ / YZ plane by axis permutation (PB4C-Q8 [I])");
+            ctx.approximate("Cloner: ellipse / sphere on the XZ / YZ plane by axis permutation");
         // Every existing container within the rows × cols slots is laid out (an inactive excess
         // one too [V n5_rows2_cols3, ellipse_n4_rows2]); the first `count` are named and active,
         // missing ones up to `count` are created.

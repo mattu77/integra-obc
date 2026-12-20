@@ -2,15 +2,21 @@
 // PTX§3.1): the parent's own geometry box in its own space (no subtree, no scaling, no
 // position), the image quad of a container without geometry, a group parent (nothing written),
 // the empty classic text (0.005 / 2·(L + R) wide, the line's height), Hide On Empty, PREV with
-// no target, SCALE mode, the direction axes. Scenes made by commands on a memory store, the
+// no target, SCALE mode, the direction axes; PTX§3.2: the background's own SCALING / CENTER,
+// margin changes reaching the interpreter mirror and a view mirror (the editor's path, also
+// past the live gate of a text target), the plugin's own parameter writes stored, the panel's
+// SHOW flags; RX§1.5: TextBG without the live gate in a scene last written by Viz 3.x, a Noggi
+// background fitted by its drawn box (hAlignment / vAlignment). Scenes made by commands on a memory store, the
 // plugin's results read from the interpreter's scene mirror after its function pass. No
 // recorded data; the classic text uses the free DejaVu Sans (skipped without it).
 #include "SoftMaskTestUtil.h"
 
 #include "pluginhost/InstanceRecord.h"
+#include "codec/VdbFile.h"
 
 #include <QFile>
 #include <QGuiApplication>
+#include <QRegularExpression>
 
 using namespace obc;
 using softmask::Session;
@@ -326,6 +332,502 @@ private slots:
             near(r.height, 40, "height");
             QVERIFY(r.active);
         }
+    }
+
+    // PTX§3.2 checklist 4 [V `u_case_b20`, `u_case_l30`]: a margin SET re-runs the plugin; the
+    // size and position follow at once, frame after frame, also after several changes.
+    void liveMarginUpdate()
+    {
+        Session s;
+        const QString sc = s.newScene();
+        const QString p = s.rect(sc, QStringLiteral("p"), 100, 125);
+        const QString bg = background(s, sc, p, 1, 0, 0, 10, 10, 10, 10);
+        Result r = settle(s, sc);
+        near(r.width, 140, "width");
+        near(r.height, 165, "height");
+        const QString f = bg + QStringLiteral("*FUNCTION*TextBG*");
+        s.run(f + QStringLiteral("m_iBottomMargin SET 20"));
+        r = settle(s, sc);
+        near(r.height, 185, "height after B 20");
+        near(r.position.y, -10, "y after B 20");
+        r = settle(s, sc);
+        near(r.height, 185, "height, next frame");
+        s.run(f + QStringLiteral("m_iLeftMargin SET 30"));
+        r = settle(s, sc);
+        near(r.width, 180, "width after L 30");
+        near(r.position.x, -20, "x after L 30");
+        near(r.height, 185, "height kept");
+        // High Precision: the float set drives it.
+        s.run(f + QStringLiteral("m_bHighPrecision SET 1"));
+        s.run(f + QStringLiteral("m_fTopMargin SET 2.5"));
+        r = settle(s, sc);
+        near(r.height, 125 + 2 * (20 + 2.5), "height after HP U 2.5");
+        // The background's own scaling changed: followed too.
+        s.run(bg + QStringLiteral("*TRANSFORMATION*SCALING SET 2 0.5 1"));
+        r = settle(s, sc);
+        near(r.width, 180 / 2.0, "width / S.x");
+        near(r.height, (125 + 2 * (20 + 2.5)) / 0.5, "height / S.y");
+        // Replacing the geometry stops the updates [V PTX§3].
+        s.run(bg + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+        r = settle(s, sc);
+        const double w = r.width;
+        s.run(f + QStringLiteral("m_iLeftMargin SET 50"));
+        r = settle(s, sc);
+        near(r.width, w, "no update after the geometry was replaced");
+    }
+
+    // The same with a classic text as the parent (the subtitle case): a text target makes the
+    // live gate compare the plugin's reads with the scene as loaded, so a margin change must
+    // count as a changed input even when the node is re-read (a new instance).
+    void liveMarginUpdateTextParent()
+    {
+        const QString ttf = dejaVuPath();
+        if (ttf.isEmpty())
+            QSKIP("DejaVuSans.ttf not found (set OBC_DEJAVU_SANS)");
+        Session s;
+        const QString imported = s.run(QStringLiteral("FONT IMPORT \"/f\" tbg_dv \"%1\"").arg(ttf));
+        QVERIFY2(!imported.startsWith(QLatin1String("ERROR")), qPrintable(imported));
+        const auto font = s.store->idOf(QStringLiteral("/f/tbg_dv"));
+        QVERIFY(font);
+        const QString sc = s.newScene();
+        const QString p = s.container(sc, QStringLiteral("p"));
+        s.run(p + QStringLiteral("*GEOM SET BUILT_IN*GEOM*CLASSIC_TEXT"));
+        s.run(p + QStringLiteral("*GEOM*FONT SET ") + font->toEngineString(true));
+        s.run(p + QStringLiteral("*GEOM*TEXT SET HH"));
+        s.run(p + QStringLiteral("*TRANSFORMATION*SCALING SET 0.31 0.31 0.31"));
+        const QString bg = background(s, sc, p, 1, 0, 0, 12, 12, 0, 7);
+        s.run(bg + QStringLiteral("*TRANSFORMATION*SCALING SET 0.73 1.15 1"));
+        s.run(bg + QStringLiteral("*TRANSFORMATION*CENTER SET 0 -36.098 0"));
+        const render::BoundingBox hh = ownBox(s, sc, QStringLiteral("p"));
+        QVERIFY(hh.valid);
+        const double tw = hh.max[0] - hh.min[0], th = hh.max[1] - hh.min[1], tcx = (hh.min[0] + hh.max[0]) / 2,
+                     tcy = (hh.min[1] + hh.max[1]) / 2;
+        Result r = settle(s, sc);
+        near(r.width, (tw + 48) / 0.73, "width");
+        near(r.height, (th + 14) / 1.15, "height");
+        near(r.position.x, tcx, "x");
+        near(r.position.y, tcy - 7 - 36.098, "y");
+        const QString f = bg + QStringLiteral("*FUNCTION*TextBG*");
+        s.run(f + QStringLiteral("m_iBottomMargin SET 20"));
+        r = settle(s, sc);
+        near(r.height, (th + 40) / 1.15, "height after B 20");
+        near(r.position.y, tcy - 20 - 36.098, "y after B 20");
+        s.run(f + QStringLiteral("m_iLeftMargin SET 30"));
+        r = settle(s, sc);
+        near(r.width, (tw + 84) / 0.73, "width after L 30");
+        near(r.position.x, tcx - 18, "x after L 30");
+        // Back to the values the scene had: the plugin's result follows again.
+        s.run(f + QStringLiteral("m_iLeftMargin SET 12"));
+        s.run(f + QStringLiteral("m_iBottomMargin SET 7"));
+        r = settle(s, sc);
+        near(r.width, (tw + 48) / 0.73, "width back");
+        near(r.height, (th + 14) / 1.15, "height back");
+    }
+
+    // The editor's path: the Renderer's view mirror gets the changed container as a whole
+    // (ViewDelta::Container, the node re-read, a new TextBG instance). With a text target the
+    // live gate compares the plugin's reads with the scene as loaded; a scene whose stored
+    // values are already the plugin's result (as the engine saves it) is gated at first, and
+    // a margin change must still reach the drawn background.
+    void viewMarginUpdateStoredResult()
+    {
+        const QString ttf = dejaVuPath();
+        if (ttf.isEmpty())
+            QSKIP("DejaVuSans.ttf not found (set OBC_DEJAVU_SANS)");
+        Session s;
+        const QString imported = s.run(QStringLiteral("FONT IMPORT \"/f\" tbg_dv \"%1\"").arg(ttf));
+        QVERIFY2(!imported.startsWith(QLatin1String("ERROR")), qPrintable(imported));
+        const auto font = s.store->idOf(QStringLiteral("/f/tbg_dv"));
+        QVERIFY(font);
+        const QString sc = s.newScene();
+        const QString p = s.container(sc, QStringLiteral("p"));
+        s.run(p + QStringLiteral("*GEOM SET BUILT_IN*GEOM*CLASSIC_TEXT"));
+        s.run(p + QStringLiteral("*GEOM*FONT SET ") + font->toEngineString(true));
+        s.run(p + QStringLiteral("*GEOM*TEXT SET HH"));
+        const QString bg = background(s, sc, p, 1, 0, 0, 12, 12, 0, 7);
+        s.run(bg + QStringLiteral("*TRANSFORMATION*SCALING SET 0.73 1.15 1"));
+        s.run(bg + QStringLiteral("*TRANSFORMATION*CENTER SET 0 -36.098 0"));
+        const render::BoundingBox hh = ownBox(s, sc, QStringLiteral("p"));
+        QVERIFY(hh.valid);
+        const double th = hh.max[1] - hh.min[1], tcy = (hh.min[1] + hh.max[1]) / 2;
+        // The plugin's result stored, as a scene saved by the engine holds it.
+        const Result first = settle(s, sc);
+        s.run(bg + QStringLiteral("*GEOM*width SET %1").arg(first.width, 0, 'g', 17));
+        s.run(bg + QStringLiteral("*GEOM*height SET %1").arg(first.height, 0, 'g', 17));
+        s.run(QStringLiteral("%1*TRANSFORMATION*POSITION SET %2 %3 %4").arg(bg).arg(first.position.x, 0, 'g', 17).arg(first.position.y, 0, 'g', 17).arg(first.position.z, 0, 'g', 17));
+
+        // A view mirror built from the scene as it is now (a Renderer view after the load).
+        native::Runtime &rt = s.in.runtime();
+        native::Scene *scene = s.scene(sc);
+        QVERIFY(scene);
+        native::SceneMirror view(rt.sceneSource(*scene));
+        render::LiveScene &live = view.live();
+        auto bgResult = [&] {
+            live.settle();
+            Result r;
+            if (const render::LiveNode *n = live.findByName(QStringLiteral("bg"))) {
+                r.found = true;
+                r.width = geometryNumber(*n, "width");
+                r.height = geometryNumber(*n, "height");
+                r.position = n->position;
+            }
+            return r;
+        };
+        Result r = bgResult();
+        QVERIFY(r.found);
+        near(r.height, (th + 14) / 1.15, "height as loaded");
+        auto sendContainer = [&] {
+            native::Container *c = rt.container(bg.mid(1).toLongLong());
+            QVERIFY(c);
+            native::ViewDelta d;
+            d.kind = native::ViewDelta::Container;
+            d.scene = scene->handle;
+            d.container = c->handle;
+            d.element = std::make_shared<const codec::Element>(c->get().el);
+            d.references = scene->references;
+            d.assets = scene->assets;
+            view.beginDeltas();
+            view.apply(d);
+            view.endDeltas();
+        };
+        s.run(bg + QStringLiteral("*FUNCTION*TextBG*m_iBottomMargin SET 20"));
+        sendContainer();
+        r = bgResult();
+        near(r.height, (th + 40) / 1.15, "view height after B 20");
+        near(r.position.y, tcy - 20 - 36.098, "view y after B 20");
+        s.run(bg + QStringLiteral("*FUNCTION*TextBG*m_iBottomMargin SET 7"));
+        sendContainer();
+        r = bgResult();
+        near(r.height, (th + 14) / 1.15, "view height back at B 7");
+    }
+
+    // PTX§3.2: the background's own SCALING S and CENTER c (as GET answers it). W/H: size / S,
+    // position = T.centre + margin difference + c; SCALE: position = … + S_new·c; S and c
+    // are not written; PREV / OTHER the same way.
+    void ownScalingCenter()
+    {
+        struct Case {
+            const char *name;
+            int which, sizeParam;
+            double sx, sy, cx, cy;
+            double w, h, x, y, outSx, outSy;
+        };
+        const Case cases[] = {
+            {"parent_s2", 1, 0, 2, 0.5, 0, 0, 70, 330, 0, 0, 2, 0.5},
+            {"parent_c", 1, 0, 1, 1, 20, -10, 140, 165, 20, -10, 1, 1},
+            {"parent_combo", 1, 0, 0.73, 1.15, 0, 36.098, 140 / 0.73, 165 / 1.15, 0, 36.098, 0.73, 1.15},
+            {"parent_combo2", 1, 0, 2, 0.5, 20, -10, 70, 330, 20, -10, 2, 0.5},
+            {"parent_scale_combo", 1, 1, 0.73, 1.15, 0, 36.098, 100, 100, 0, 36.098 * 1.65, 1.4, 1.65},
+            {"parent_scale_c", 1, 1, 2, 0.5, 20, -10, 100, 100, 28, -16.5, 1.4, 1.65},
+            {"prev_combo2", 0, 0, 2, 0.5, 20, -10, 70, 330, 60, 0, 2, 0.5},
+            {"other_combo2", 3, 0, 2, 0.5, 20, -10, 70, 330, 60, 0, 2, 0.5},
+            {"prev_scale_combo2", 0, 1, 2, 0.5, 20, -10, 100, 100, 68, -6.5, 1.4, 1.65},
+        };
+        for (const Case &c : cases) {
+            Session s;
+            const QString sc = s.newScene();
+            QString bg;
+            if (c.which == 1) {
+                const QString p = s.rect(sc, QStringLiteral("p"), 100, 125);
+                bg = background(s, sc, p, 1, 0, 0, 10, 10, 10, 10);
+            } else {
+                const QString g = s.container(sc, QStringLiteral("g"));
+                const QString t = s.rect(sc, QStringLiteral("t"), 100, 125, 40, 10, 0, g);
+                bg = s.run(sc + QStringLiteral("*TREE CREATE BOTTOM ") + t);
+                s.run(bg + QStringLiteral("*NAME SET bg"));
+                s.run(bg + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+                s.run(bg + QStringLiteral("*FUNCTION SET BUILT_IN*FUNCTION*TextBG"));
+                const QString f = bg + QStringLiteral("*FUNCTION*TextBG*");
+                s.run(f + QStringLiteral("m_iWhichTextContainer SET %1").arg(c.which));
+                s.run(f + QStringLiteral("m_bLockMargins SET 0"));
+                if (c.which == 3)
+                    s.run(f + QStringLiteral("m_pszContainer SET ") + t);
+            }
+            s.run(QStringLiteral("%1*TRANSFORMATION*SCALING SET %2 %3 1").arg(bg).arg(c.sx).arg(c.sy));
+            s.run(QStringLiteral("%1*TRANSFORMATION*CENTER SET %2 %3 0").arg(bg).arg(c.cx).arg(c.cy));
+            s.run(bg + QStringLiteral("*FUNCTION*TextBG*m_iSizeParam SET %1").arg(c.sizeParam));
+            const Result r = settle(s, sc);
+            QVERIFY2(r.found, c.name);
+            const QByteArray n = c.name;
+            near(r.width, c.w, (n + " width").constData());
+            near(r.height, c.h, (n + " height").constData());
+            near(r.position.x, c.x, (n + " x").constData());
+            near(r.position.y, c.y, (n + " y").constData());
+            near(r.scaling.x, c.outSx, (n + " scaling x").constData(), 1e-6);
+            near(r.scaling.y, c.outSy, (n + " scaling y").constData(), 1e-6);
+        }
+    }
+
+    // The plugin's own parameter writes are stored like a SET (they survive the re-read of the
+    // container): Lock Margins copies left ↔ right and top ↔ bottom; switching High Precision
+    // on copies the ints into the floats, off truncates the floats into the ints [V PTX§3];
+    // setting High Precision to the value it has changes nothing (PTX§3.2 `u_case` [V]).
+    void companionWritesStored()
+    {
+        Session s;
+        const QString sc = s.newScene();
+        const QString p = s.rect(sc, QStringLiteral("p"), 100, 125);
+        const QString bg = background(s, sc, p, 1, 0, 0, 12, 12, 0, 7);
+        const QString f = bg + QStringLiteral("*FUNCTION*TextBG*");
+        auto get = [&](const char *name) { return s.run(f + QLatin1String(name) + QStringLiteral(" GET")).toDouble(); };
+        s.run(f + QStringLiteral("m_bHighPrecision SET 0"));
+        QCOMPARE(get("m_iLeftMargin"), 12.0);
+        QCOMPARE(get("m_iBottomMargin"), 7.0);
+        s.run(f + QStringLiteral("m_bHighPrecision SET 1"));
+        QCOMPARE(get("m_fLeftMargin"), 12.0);
+        QCOMPARE(get("m_fBottomMargin"), 7.0);
+        QCOMPARE(get("m_fTopMargin"), 0.0);
+        s.run(f + QStringLiteral("m_fLeftMargin SET 2.5"));
+        s.run(f + QStringLiteral("m_fBottomMargin SET 1.5"));
+        s.run(f + QStringLiteral("m_bHighPrecision SET 0"));
+        QCOMPARE(get("m_iLeftMargin"), 2.0);
+        QCOMPARE(get("m_iBottomMargin"), 1.0);
+        s.run(f + QStringLiteral("m_bLockMargins SET 1"));
+        s.run(f + QStringLiteral("m_iLeftMargin SET 3"));
+        QCOMPARE(get("m_iRightMargin"), 3.0);
+        QCOMPARE(get("m_iBottomMargin"), 1.0);
+        const Result r = settle(s, sc);
+        near(r.width, 100 + 2 * 6, "width with the locked pair");
+    }
+
+    // PTX§3.2 GUI table: `DATA GET_WITH_ESCAPED_CHARS` reports SHOW 0 (ENABLED stays 1) for the
+    // fields that do not apply, and follows a SET at once.
+    void panelVisibility()
+    {
+        static const QStringList names{QStringLiteral("m_iSizeParam"),     QStringLiteral("m_iWhichTextContainer"), QStringLiteral("m_pszContainer"),
+                                       QStringLiteral("m_iDirection"),     QStringLiteral("m_bHideOnEmpty"),        QStringLiteral("m_bKeepMargins"),
+                                       QStringLiteral("m_bHighPrecision"), QStringLiteral("m_iRightMargin"),        QStringLiteral("m_iLeftMargin"),
+                                       QStringLiteral("m_iBottomMargin"),  QStringLiteral("m_iTopMargin"),          QStringLiteral("m_fRightMargin"),
+                                       QStringLiteral("m_fLeftMargin"),    QStringLiteral("m_fBottomMargin"),       QStringLiteral("m_fTopMargin"),
+                                       QStringLiteral("m_bLockMargins"),   QStringLiteral("m_bEnableSubstring"),    QStringLiteral("m_iFirstChar"),
+                                       QStringLiteral("m_iLastChar")};
+        Session s;
+        const QString sc = s.newScene();
+        const QString p = s.container(sc, QStringLiteral("p"));
+        s.run(p + QStringLiteral("*GEOM SET BUILT_IN*GEOM*CLASSIC_TEXT"));
+        s.run(p + QStringLiteral("*GEOM*TEXT SET HH"));
+        const QString bg = s.container(sc, QStringLiteral("bg"), p);
+        s.run(bg + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+        s.run(bg + QStringLiteral("*FUNCTION SET BUILT_IN*FUNCTION*TextBG"));
+        const QString rect = s.run(sc + QStringLiteral("*TREE CREATE BOTTOM ") + bg);
+        s.run(rect + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+        const QString f = bg + QStringLiteral("*FUNCTION*TextBG*");
+        auto hidden = [&] {
+            static const QRegularExpression re(QStringLiteral("\\{ (\"[^\"]*\"|\\S+) (\\d) (\\d) (\\d) \\}"));
+            QStringList out;
+            int i = 0;
+            for (auto it = re.globalMatch(s.run(f + QStringLiteral("DATA GET_WITH_ESCAPED_CHARS"))); it.hasNext(); ++i) {
+                const auto m = it.next();
+                if (m.captured(2) != QLatin1String("1"))
+                    out << QStringLiteral("greyed:") + names.value(i);
+                if (m.captured(3) == QLatin1String("0"))
+                    out << names.value(i);
+            }
+            return out.join(u' ');
+        };
+        // Defaults (PREV, no previous container): one int set, no container, no Keep Margins, no substring.
+        QCOMPARE(hidden(), QStringLiteral("m_pszContainer m_bKeepMargins m_fRightMargin m_fLeftMargin m_fBottomMargin m_fTopMargin "
+                                          "m_bEnableSubstring m_iFirstChar m_iLastChar"));
+        s.run(f + QStringLiteral("m_bHighPrecision SET 1"));
+        QCOMPARE(hidden(), QStringLiteral("m_pszContainer m_bKeepMargins m_iRightMargin m_iLeftMargin m_iBottomMargin m_iTopMargin "
+                                          "m_bEnableSubstring m_iFirstChar m_iLastChar"));
+        s.run(f + QStringLiteral("m_iDirection SET 0"));
+        QCOMPARE(hidden(), QStringLiteral("m_pszContainer m_bKeepMargins m_iRightMargin m_iLeftMargin m_iBottomMargin m_iTopMargin "
+                                          "m_fBottomMargin m_fTopMargin m_bEnableSubstring m_iFirstChar m_iLastChar"));
+        s.run(f + QStringLiteral("m_bHighPrecision SET 0"));
+        s.run(f + QStringLiteral("m_iDirection SET 1"));
+        s.run(f + QStringLiteral("m_bHideOnEmpty SET 0"));
+        QCOMPARE(hidden(), QStringLiteral("m_pszContainer m_iRightMargin m_iLeftMargin m_fRightMargin m_fLeftMargin m_fBottomMargin m_fTopMargin "
+                                          "m_bEnableSubstring m_iFirstChar m_iLastChar"));
+        s.run(f + QStringLiteral("m_iDirection SET 2"));
+        s.run(f + QStringLiteral("m_bHideOnEmpty SET 1"));
+        // PARENT = the text: Enable Substring shown, First / Last only when it is on.
+        s.run(f + QStringLiteral("m_iWhichTextContainer SET 1"));
+        QCOMPARE(hidden(), QStringLiteral("m_pszContainer m_bKeepMargins m_fRightMargin m_fLeftMargin m_fBottomMargin m_fTopMargin "
+                                          "m_iFirstChar m_iLastChar"));
+        s.run(f + QStringLiteral("m_bEnableSubstring SET 1"));
+        QCOMPARE(hidden(), QStringLiteral("m_pszContainer m_bKeepMargins m_fRightMargin m_fLeftMargin m_fBottomMargin m_fTopMargin"));
+        // NEXT = a Rectangle: no substring fields even with the value 1; OTHER: the container slot.
+        s.run(f + QStringLiteral("m_iWhichTextContainer SET 2"));
+        QCOMPARE(hidden(), QStringLiteral("m_pszContainer m_bKeepMargins m_fRightMargin m_fLeftMargin m_fBottomMargin m_fTopMargin "
+                                          "m_bEnableSubstring m_iFirstChar m_iLastChar"));
+        s.run(f + QStringLiteral("m_iWhichTextContainer SET 3"));
+        s.run(f + QStringLiteral("m_pszContainer SET ") + p);
+        QCOMPARE(hidden(), QStringLiteral("m_bKeepMargins m_fRightMargin m_fLeftMargin m_fBottomMargin m_fTopMargin"));
+    }
+
+    // RX§1.5.7 item 3: a scene last written by Viz 3.x stores TextBG results fitted to that
+    // version's text box; 5.x re-runs TextBG when it draws, so OBC lets TextBG write from the
+    // first evaluation there (no live gate). The user's subtitle case with DejaVu Sans for the
+    // store font: CENTER / BOTTOM, L −8.2, K 3.5, the background's own S (0.73, 1.15) and
+    // c (0, −36.098), margins 12 / 12 / 7 / 0, the stale 3.14 values stored. A 5.x writer, an
+    // OBC-made scene and a 3.x scene whose font is missing keep the gate (the stored values).
+    void vizThreeSceneRewritesTextBG_data()
+    {
+        QTest::addColumn<QByteArray>("notes"); // newest first, '|' between notes; empty: as OBC saved it
+        QTest::addColumn<bool>("dropFont");
+        QTest::addColumn<bool>("rewritten");
+        QTest::newRow("viz_3_14_archive") << QByteArray("app=obc_editor;ver=0.1.16;archive=/x/1712.via|app=viz;ver=3.14.2.91637") << false << true;
+        QTest::newRow("viz_3_14_then_obc") << QByteArray("app=obc;ver=0.1.17|app=viz;ver=3.14.2.91637") << false << true;
+        QTest::newRow("viz_5_3") << QByteArray("app=viz;ver=5.3.0.60024|app=viz;ver=3.14.2.91637") << false << false;
+        QTest::newRow("obc_only") << QByteArray() << false << false;
+        QTest::newRow("viz_3_14_font_missing") << QByteArray("app=viz;ver=3.14.2.91637") << true << false;
+    }
+    void vizThreeSceneRewritesTextBG()
+    {
+        QFETCH(QByteArray, notes);
+        QFETCH(bool, dropFont);
+        QFETCH(bool, rewritten);
+        const QString ttf = dejaVuPath();
+        if (ttf.isEmpty())
+            QSKIP("DejaVuSans.ttf not found (set OBC_DEJAVU_SANS)");
+        Session s;
+        const QString imported = s.run(QStringLiteral("FONT IMPORT \"/f\" tbg_dv \"%1\"").arg(ttf));
+        QVERIFY2(!imported.startsWith(QLatin1String("ERROR")), qPrintable(imported));
+        const auto font = s.store->idOf(QStringLiteral("/f/tbg_dv"));
+        QVERIFY(font);
+        const QString sc = s.newScene();
+        const QString p = s.container(sc, QStringLiteral("p"));
+        s.run(p + QStringLiteral("*GEOM SET BUILT_IN*GEOM*CLASSIC_TEXT"));
+        s.run(p + QStringLiteral("*GEOM*FONT SET ") + font->toEngineString(true));
+        s.run(p + QStringLiteral("*GEOM*TEXT SET Co Pan robi w ambasadzie?"));
+        s.run(p + QStringLiteral("*GEOM*ORIENTATION SET CENTER"));
+        s.run(p + QStringLiteral("*GEOM*VERTICAL_ORIENTATION SET BOTTOM"));
+        s.run(p + QStringLiteral("*GEOM*LINE_SPACING SET -8.2"));
+        s.run(p + QStringLiteral("*GEOM*KERNING SET 3.5"));
+        s.run(p + QStringLiteral("*TRANSFORMATION*SCALING SET 0.31 0.31 0.31"));
+        const QString bg = background(s, sc, p, 1, 0, 0, 12, 12, 0, 7);
+        s.run(bg + QStringLiteral("*TRANSFORMATION*SCALING SET 0.73 1.15 1"));
+        s.run(bg + QStringLiteral("*TRANSFORMATION*CENTER SET 0 -36.098 0"));
+        // The values Viz 3.14 stored (classic_text_vbox.json, user_subtitle_case).
+        s.run(bg + QStringLiteral("*GEOM*width SET 1357.8423"));
+        s.run(bg + QStringLiteral("*GEOM*height SET 66.134262"));
+        s.run(bg + QStringLiteral("*TRANSFORMATION*POSITION SET -2.775 -8.79406 0"));
+        auto item = s.save(sc, QStringLiteral("tbg_v314"));
+        QVERIFY(item);
+        if (!notes.isEmpty()) {
+            codec::AssetUnit *vu = item->unit("VERSION");
+            QVERIFY(vu);
+            auto v = codec::VersionUnit::parse(vu->bytes);
+            QVERIFY(v);
+            v->notes.clear();
+            for (const QByteArray &n : notes.split('|')) {
+                codec::VersionUnit::Note note;
+                note.time = 1765000000;
+                note.text = n;
+                v->notes.append(note);
+            }
+            vu->bytes = v->serialize();
+            s.store->put(*item, softmask::kFolder);
+        }
+        if (dropFont) {
+            // The scene names a font the store does not have: a system-font stand-in (RX§1.3).
+            for (codec::AssetItem::Reference &r : item->references)
+                if (r.id == *font)
+                    r.id = codec::AssetId::createRandom();
+            s.store->put(*item, softmask::kFolder);
+        }
+        const QString loaded = s.load(*item);
+        QVERIFY2(loaded.startsWith(u'#'), qPrintable(loaded));
+        render::LiveScene &live = s.mirror(loaded).live();
+        const render::LiveNode *text = live.findByName(QStringLiteral("p"));
+        QVERIFY(text);
+        QCOMPARE(live.textStandIn(*text), dropFont);
+        QCOMPARE(live.document().vizVersion.startsWith(QLatin1String("3.")), !notes.isEmpty() && !notes.startsWith("app=viz;ver=5"));
+        const render::BoundingBox t = live.geometryBox(*text);
+        QVERIFY(t.valid);
+        const double tw = t.max[0] - t.min[0], th = t.max[1] - t.min[1], tcx = (t.min[0] + t.max[0]) / 2, tcy = (t.min[1] + t.max[1]) / 2;
+        for (int frame = 0; frame < 2; ++frame) {
+            const Result r = settle(s, loaded);
+            QVERIFY(r.found);
+            if (rewritten) {
+                // PTX§3.2 on OBC's box: with DIN2014-Regular-_ (y −10.0375 … 41.575) this is
+                // height 57.0543 and y −27.3293 (RX§1.5.4 point 4).
+                near(r.width, (tw + 48) / 0.73, "width");
+                near(r.height, (th + 14) / 1.15, "height");
+                near(r.position.x, tcx, "x");
+                near(r.position.y, tcy - 7 - 36.098, "y");
+            } else {
+                near(r.width, 1357.8423, "stored width");
+                near(r.height, 66.134262, "stored height");
+                near(r.position.x, -2.775, "stored x");
+                near(r.position.y, -8.79406, "stored y");
+            }
+        }
+    }
+
+    // RX§1.5.6: TextBG fits a Noggi background by its drawn box. hAlignment 0 (x ∈ [0, w]) and
+    // vAlignment 2 (y ∈ [−h, 0]): x = T.left − 2·L, y = T.top + 2·U at S 1, c 0 [S]; with own
+    // S and c the drawn centre keeps PTX§3.2's c·(1 − S) offset [I]; SCALE mode likewise.
+    void alignedNoggiBackground()
+    {
+        struct Case {
+            const char *name;
+            int hAlign, vAlign, sizeParam;
+            double sx, sy, cx, cy;
+        };
+        const Case cases[] = {
+            {"h0_v2", 0, 2, 0, 1, 1, 0, 0},
+            {"h2_v0", 2, 0, 0, 1, 1, 0, 0},
+            {"h1_v1", 1, 1, 0, 1, 1, 0, 0},
+            {"h0_v2_combo", 0, 2, 0, 2, 0.5, 20, -10},
+            {"h0_v2_scale", 0, 2, 1, 1, 1, 0, 0},
+            {"h0_v2_scale_combo", 0, 2, 1, 2, 0.5, 20, -10},
+        };
+        for (const Case &c : cases) {
+            Session s;
+            const QString sc = s.newScene();
+            const QString p = s.rect(sc, QStringLiteral("p"), 100, 125); // T: x −50 … 50, y −62.5 … 62.5
+            const QString bg = background(s, sc, p, 1, 0, 0, 10, 10, 10, 10);
+            s.run(bg + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Noggi"));
+            s.run(bg + QStringLiteral("*GEOM*hAlignment SET %1").arg(c.hAlign));
+            s.run(bg + QStringLiteral("*GEOM*vAlignment SET %1").arg(c.vAlign));
+            s.run(bg + QStringLiteral("*GEOM*stretch SET 0")); // no shear: the drawn box is w × h
+            s.run(QStringLiteral("%1*TRANSFORMATION*SCALING SET %2 %3 1").arg(bg).arg(c.sx).arg(c.sy));
+            s.run(QStringLiteral("%1*TRANSFORMATION*CENTER SET %2 %3 0").arg(bg).arg(c.cx).arg(c.cy));
+            s.run(bg + QStringLiteral("*FUNCTION*TextBG*m_iSizeParam SET %1").arg(c.sizeParam));
+            const Result r = settle(s, sc);
+            QVERIFY2(r.found, c.name);
+            const QByteArray n = c.name;
+            if (c.sizeParam == 0 && c.sx == 1 && c.sy == 1) {
+                near(r.width, 140, (n + " width").constData());
+                near(r.height, 165, (n + " height").constData());
+                const double x = c.hAlign == 0 ? -70 : c.hAlign == 2 ? 70 : 0, y = c.vAlign == 2 ? 82.5 : c.vAlign == 0 ? -82.5 : 0;
+                near(r.position.x, x, (n + " x").constData());
+                near(r.position.y, y, (n + " y").constData());
+            }
+            // The drawn box: position + S·(v − c) over the Noggi's own box.
+            render::LiveScene &live = s.mirror(sc).live();
+            const render::LiveNode *b = live.findByName(QStringLiteral("bg"));
+            QVERIFY(b);
+            const render::BoundingBox own = live.geometryBox(*b);
+            QVERIFY2(own.valid, c.name);
+            const double S[2] = {r.scaling.x, r.scaling.y}, C[2] = {c.cx, c.cy}, P[2] = {r.position.x, r.position.y};
+            const double size[2] = {140, 165};
+            for (int k = 0; k < 2; ++k) {
+                const double a = P[k] + S[k] * (own.min[k] - C[k]), z = P[k] + S[k] * (own.max[k] - C[k]);
+                near(std::abs(z - a), size[k], (n + " drawn size " + char('x' + k)).constData());
+                // W/H keeps the original's c·(1 − S) offset; SCALE centres the drawn box.
+                const double centre = c.sizeParam == 1 ? 0 : C[k] * (1 - (k ? c.sy : c.sx));
+                near((a + z) / 2, centre, (n + " drawn centre " + char('x' + k)).constData());
+            }
+        }
+    }
+
+    // A background hidden by the user whose target is not a text (NEXT = a Rectangle) stays
+    // hidden with Hide On Empty: the plugin writes ACTIVE only for a text target.
+    void hiddenWithNonTextTarget()
+    {
+        Session s;
+        const QString sc = s.newScene();
+        const QString p = s.rect(sc, QStringLiteral("p"), 100, 125);
+        const QString bg = background(s, sc, p, 2);
+        const QString next = s.run(sc + QStringLiteral("*TREE CREATE BOTTOM ") + bg);
+        s.run(next + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+        s.run(bg + QStringLiteral("*ACTIVE SET 0"));
+        const Result r = settle(s, sc);
+        QVERIFY(r.found);
+        QVERIFY(!r.active);
     }
 };
 

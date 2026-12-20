@@ -2,6 +2,7 @@
 # The widgets are a library of their own so that tst_control_gui drives the same window.
 add_library(obccontrolui STATIC
     ControlWindow.cpp ControlWindow.h
+    ControlDocShots.cpp
     ActionCanvas.cpp  ActionCanvas.h
     ActionForm.cpp    ActionForm.h
     EnginesDialog.cpp EnginesDialog.h

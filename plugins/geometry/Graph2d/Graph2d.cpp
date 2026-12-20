@@ -37,11 +37,11 @@ public:
         m.add(vtx(0, -1, 0, 1, 0));
         m.add(vtx(0, 1, 0, 1, 1));
         m.endPrimitive();
-        m.note = "Graph2d: no data source (channel / data file) is read; nothing drawn (PB4M-Q8)";
+        m.note = "Graph2d: no data source (channel / data file) is read; nothing drawn";
         m.finish();
         return OBC_OK;
     }
-    void onButton(obc::Context &ctx, uint32_t) { ctx.approximate("Graph2d: Refresh Data File not implemented (PB4M-Q8)"); }
+    void onButton(obc::Context &ctx, uint32_t) { ctx.approximate("Graph2d: Refresh Data File not implemented"); }
 };
 
 } // namespace

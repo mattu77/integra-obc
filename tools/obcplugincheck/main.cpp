@@ -2,6 +2,7 @@
 //
 //   obc-plugin-check <bundle>... [--json] [--load] [--catalog <catalog.json>]
 //                    [--render <scene.vdb> -o <out.png>]
+//   obc-plugin-check <bundle>... --describe
 //
 // Manifest validation, the platform binary, exported symbols (exactly the
 // three entry points), forbidden dependencies (Qt, GL / Vulkan loaders, X11 /
@@ -9,8 +10,10 @@
 // the registered classes with the manifest and prints every class's
 // descriptor; --catalog compares descriptors, display names, folders and
 // engine tags with a recorded catalogue (SKT A5); --render renders a scene with
-// the bundles on the plugin path. Exit status 1 on any error; warnings (name
-// collisions, missing icons) do not fail.
+// the bundles on the plugin path; --describe loads the bundles and prints their
+// classes and parameters as JSON (the plugin reference of the user manual is
+// made from it: tools/manual/plugin-reference.py). Exit status 1 on any error;
+// warnings (name collisions, missing icons) do not fail.
 #include "render/AssetLibrary.h"
 #include "render/Plugin.h"
 #include "render/Renderer.h"
@@ -228,6 +231,59 @@ void checkStatic(const QString &bundle, Report &r, QStringList *classes)
     }
 }
 
+// One class as JSON for --describe: names, folder, pipelines and the parameters
+// the editor shows (those of the descriptor).
+QJsonObject describeClass(const pluginhost::ModuleRecord &m, const pluginhost::ClassRecord &c)
+{
+    auto engineList = [](uint32_t bits) {
+        QJsonArray a;
+        if (bits & OBC_ENGINE_V3)
+            a.append(QStringLiteral("V3"));
+        if (bits & OBC_ENGINE_V4)
+            a.append(QStringLiteral("V4"));
+        return a;
+    };
+    QJsonArray params;
+    if (!(c.flags & OBC_CLASS_NO_DESCRIPTOR)) {
+        for (const pluginhost::ParamInfo &p : c.params) {
+            if (!p.inDescriptor())
+                continue;
+            QJsonObject o{{QStringLiteral("name"), p.name},
+                          {QStringLiteral("label"), p.label},
+                          {QStringLiteral("type"), pluginhost::paramTypeName(p.type)},
+                          {QStringLiteral("hidden"), bool(p.flags & OBC_PF_HIDDEN)},
+                          {QStringLiteral("readOnly"), bool(p.flags & OBC_PF_GUI_READONLY)}};
+            if (p.numeric()) {
+                o.insert(QStringLiteral("default"), p.def);
+                if (p.hasRange()) {
+                    o.insert(QStringLiteral("min"), p.min);
+                    o.insert(QStringLiteral("max"), p.max);
+                }
+            }
+            if (p.isColor())
+                o.insert(QStringLiteral("default"), QJsonArray{p.defColor[0], p.defColor[1], p.defColor[2], p.defColor[3]});
+            if (p.textual() || p.type == OBC_PARAM_INFO)
+                o.insert(QStringLiteral("defaultText"), p.defText);
+            if (!p.items.isEmpty())
+                o.insert(QStringLiteral("items"), QJsonArray::fromStringList(p.items));
+            params.append(o);
+        }
+    }
+    return QJsonObject{{QStringLiteral("module"), m.name},
+                       {QStringLiteral("moduleId"), m.id},
+                       {QStringLiteral("version"), m.version},
+                       {QStringLiteral("description"), m.description},
+                       {QStringLiteral("kind"), pluginhost::kindName(c.kind)},
+                       {QStringLiteral("name"), c.name},
+                       {QStringLiteral("displayName"), c.displayName},
+                       {QStringLiteral("folder"), c.folder},
+                       {QStringLiteral("info"), c.info},
+                       {QStringLiteral("hiddenClass"), bool(c.flags & OBC_CLASS_HIDDEN)},
+                       {QStringLiteral("engines"), engineList(c.enginesListed)},        // listed in (none: every)
+                       {QStringLiteral("enginesEffective"), engineList(c.enginesEffective)}, // acts in (none: every)
+                       {QStringLiteral("parameters"), params}};
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -236,6 +292,22 @@ int main(int argc, char **argv)
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     QStringList args = app.arguments().mid(1);
+    if (args.contains(QStringLiteral("--help")) || args.contains(QStringLiteral("-h"))) {
+        QTextStream(stdout)
+            << "Usage: obc-plugin-check <bundle>... [options]\n"
+               "Checks OBC plugin bundles (<Name>.obcplugin) before they are shipped: the manifest, the\n"
+               "platform binary, its exported symbols and the libraries it needs. Exit status 1 on any\n"
+               "error; warnings do not fail.\n"
+               "\n"
+               "Options:\n"
+               "  --json                     print the reports as JSON\n"
+               "  --load                     also load each bundle and print every class and parameter\n"
+               "  --describe                 load the bundles and print their classes and parameters as JSON\n"
+               "  --catalog <catalog.json>   compare the classes with a recorded catalogue\n"
+               "  --render <scene> -o <png>  render a scene with the bundles on the plugin path\n"
+               "  -h, --help                 this help\n";
+        return 0;
+    }
     auto option = [&args](const QString &name) {
         const qsizetype i = args.indexOf(name);
         if (i < 0 || i + 1 >= args.size())
@@ -245,12 +317,14 @@ int main(int argc, char **argv)
         return v;
     };
     const bool json = args.removeAll(QStringLiteral("--json")) > 0;
-    const bool load = args.removeAll(QStringLiteral("--load")) > 0;
+    const bool describe = args.removeAll(QStringLiteral("--describe")) > 0;
+    const bool load = describe || args.removeAll(QStringLiteral("--load")) > 0;
     const QString catalogPath = option(QStringLiteral("--catalog"));
     const QString scene = option(QStringLiteral("--render"));
     const QString output = option(QStringLiteral("-o"));
     if (args.isEmpty()) {
-        QTextStream(stderr) << "usage: obc-plugin-check <bundle>... [--json] [--load] [--catalog <catalog.json>] [--render <scene> -o <png>]\n";
+        QTextStream(stderr) << "usage: obc-plugin-check <bundle>... [--json] [--load] [--catalog <catalog.json>] [--render <scene> -o <png>]\n"
+                               "       obc-plugin-check <bundle>... --describe\n";
         return 2;
     }
     QList<Report> reports;
@@ -324,6 +398,22 @@ int main(int argc, char **argv)
         }
     }
     int errors = 0;
+    if (describe) {
+        // The classes of every loaded bundle as JSON; errors go to stderr.
+        QJsonArray classes;
+        for (const auto &mod : pluginhost::PluginHost::instance().modules())
+            if (mod->refusal.isEmpty())
+                for (const pluginhost::ClassRecord *c : mod->classes)
+                    if (c->refusal.isEmpty())
+                        classes.append(describeClass(*mod, *c));
+        for (const Report &r : reports) {
+            errors += int(r.errors.size());
+            for (const QString &e : r.errors)
+                QTextStream(stderr) << r.bundle << ": error: " << e << "\n";
+        }
+        out() << QJsonDocument(classes).toJson();
+        return errors ? 1 : 0;
+    }
     QJsonArray all;
     for (const Report &r : reports) {
         errors += int(r.errors.size());

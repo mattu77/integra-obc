@@ -35,7 +35,7 @@ public:
         m_loaded = true;
         const obc::Params p = ctx.params();
         if (p.b(P_EnableUDP) || p.b(P_EnableMC))
-            ctx.warn("DataPool UDP / multicast input is not opened by OBC yet (SK-Q19)");
+            ctx.warn("DataPool UDP / multicast input is not opened by OBC yet");
         if (p.b(P_UpdateOnLoad))
             assign(ctx, p.str(P_Data));
     }

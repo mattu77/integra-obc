@@ -63,6 +63,7 @@ struct SceneSource {
     QList<codec::AssetItem> assets;    // referenced items (images, geometry) resolved so far
     render::V4Settings v4Settings;     // the scene's V4 settings (native/V4Scene.h)
     QHash<int, codec::AssetId> channelImages; // the hub images its Image channels show (image-channels.md IC§4.2)
+    QString vizVersion; // the Viz version that last wrote the loaded scene (SceneDocument::vizVersion)
     // Producers may assemble the root lazily instead (NF§2.2: a large tree is
     // put together on the consumer's worker, not on the interpreter thread):
     // `assemble` runs once, on the first rootElement().

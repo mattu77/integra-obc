@@ -4,14 +4,14 @@
 # packaging/build-arch.sh builds it in a container for the release.
 pkgbase=integra-obc
 pkgname=(integra-obc integra-obc-sdk)
-pkgver=0.1.16
+pkgver=0.1.17
 pkgrel=1
 pkgdesc='OBC Editor, OBC Renderer, OBC Database and OBC Control: scene editor, renderer, asset database and operator panel for broadcast graphics'
 arch=(x86_64)
 url='https://github.com/mattu77/integra-obc'
 license=(GPL-3.0-only)
 _adstag=v5.1.1
-makedepends=(cmake ninja git mingw-w64-gcc vulkan-headers
+makedepends=(cmake ninja git mingw-w64-gcc vulkan-headers pandoc-cli
              qt6-base qt6-svg qt6-shadertools qt6-wayland ffmpeg vulkan-icd-loader
              wayland libdrm mesa freetype2 fontconfig harfbuzz zlib)
 source=("$pkgbase::git+$url.git#tag=v$pkgver"
@@ -23,6 +23,7 @@ build() {
         -DCMAKE_BUILD_TYPE=None \
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DOBC_BUILD_TESTS=OFF \
+        -DOBC_BUILD_MANUAL=ON \
         -DOBC_ADS_SOURCE_DIR="$srcdir/qtads"
     cmake --build build
 }

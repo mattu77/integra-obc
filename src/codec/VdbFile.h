@@ -36,6 +36,12 @@ struct VersionUnit {
     QByteArray serialize() const;
     // A fresh unit for a new file as V§5.5 describes for writers.
     static VersionUnit fresh(const QByteArray &xml, quint32 time, quint32 userId, const QByteArray &note);
+    // The version of the newest note Viz itself wrote ("app=viz;ver=3.14.2.91637" →
+    // "3.14.2.91637"; notes are newest first), skipping archive-import notes (";archive=") and
+    // every other application's, OBC's included (OBC stores a scene as commanded, not its
+    // plugins' results). Empty: no such note (RX§1.5.7 item 3).
+    QString lastVizVersion() const;
+    static QString lastVizVersion(QByteArrayView unitBytes);
 };
 
 struct VdbFragment {

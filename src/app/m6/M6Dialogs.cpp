@@ -1,4 +1,5 @@
 #include "OutputFormatsPage.h"
+#include "help/HelpMenu.h"
 #include "ClipPlayersPage.h"
 #include "CommunicationPage.h"
 #include "DatabasePage.h"
@@ -80,6 +81,7 @@ OpenSceneDialog::OpenSceneDialog(gh::AssetServerClient *client, const QString &f
     , m_client(client)
 {
     setWindowTitle(tr("Open Scene"));
+    help::setHelpId(this, help::id::EditorOpenScene);
     auto *lay = new QVBoxLayout(this);
     auto *split = new QSplitter(this);
     m_model = new ServerTreeModel(client, this);
@@ -188,10 +190,11 @@ bool askFbxOptions(QWidget *parent, const QString &fileName, fileimport::Job *jo
 {
     QDialog d(parent);
     d.setWindowTitle(QObject::tr("Import %1").arg(fileName));
+    help::setHelpId(&d, help::id::EditorImport);
     auto *form = new QFormLayout(&d);
     auto *engine = new QComboBox(&d);
-    engine->addItem(QObject::tr("Viz Engine Renderer (V4)"), QStringLiteral("V4"));
-    engine->addItem(QObject::tr("Legacy Renderer (V3)"), QStringLiteral("V3"));
+    engine->addItem(QObject::tr("Modern"), QStringLiteral("V4"));
+    engine->addItem(QObject::tr("Legacy"), QStringLiteral("V3"));
     QSettings s;
     engine->setCurrentIndex(qMax(0, engine->findData(s.value(QStringLiteral("import/fbxRenderEngine"), QStringLiteral("V4")))));
     auto *textures = new QCheckBox(QObject::tr("Import textures"), &d);
@@ -199,7 +202,7 @@ bool askFbxOptions(QWidget *parent, const QString &fileName, fileimport::Job *jo
     auto *skinning = new QCheckBox(QObject::tr("Import vertex skinning"), &d);
     skinning->setChecked(s.value(QStringLiteral("import/fbxSkinning"), true).toBool());
     skinning->setToolTip(QObject::tr("Off: skeleton nodes and everything below them are not created"));
-    form->addRow(QObject::tr("Render engine"), engine);
+    form->addRow(QObject::tr("Renderer"), engine);
     form->addRow(textures);
     form->addRow(skinning);
     // OBC's additions: the original does none of these.
@@ -253,6 +256,7 @@ bool askFbxExportOptions(QWidget *parent, int scenes, assetexport::Options *opti
 {
     QDialog d(parent);
     d.setWindowTitle(QObject::tr("Export %n scene(s) to FBX", nullptr, scenes));
+    help::setHelpId(&d, help::id::EditorAssetExport);
     auto *form = new QFormLayout(&d);
     using Options = assetexport::Options;
     struct Row {
@@ -299,6 +303,7 @@ ImportDialog::ImportDialog(CommandBackend *link, const QString &destFolder, QWid
     , m_cfg(new config::EngineConfig(link, this))
 {
     setWindowTitle(tr("Import"));
+    help::setHelpId(this, help::id::EditorImport);
     auto *lay = new QVBoxLayout(this);
     auto *top = new QHBoxLayout;
     m_type = new QComboBox(this);
@@ -373,7 +378,7 @@ ImportDialog::ImportDialog(CommandBackend *link, const QString &destFolder, QWid
     bottom->addWidget(m_cancel);
     lay->addLayout(bottom);
 
-    // Ctrl+1..7 = the type (Import_Shortcuts.html).
+    // Ctrl+1 … = the types in the list's order.
     for (int i = 0; i < fileimport::panelTypes().size(); ++i) {
         auto *sc = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_1 + i)), this);
         connect(sc, &QShortcut::activated, this, [this, i] { m_type->setCurrentIndex(i); QSettings().setValue(QStringLiteral("import/lastType"), m_type->currentText()); });
@@ -614,6 +619,7 @@ ArchiveDialog::ArchiveDialog(CommandBackend *link, gh::AssetServerClient *client
     , m_archive(new archive::ArchiveSession(link, this))
 {
     setWindowTitle(tr("Archive"));
+    help::setHelpId(this, help::id::EditorArchive);
     setAcceptDrops(true);
     // Existence check through the hub (E§5.7 step 2): folder path + name + type.
     m_archive->setExistsCheck([this](const archive::Item &it, std::function<void(bool, bool)> cb) {
@@ -780,7 +786,7 @@ void ArchiveDialog::addAssets(const QList<QPair<int, QString>> &typeAndUuid)
         });
     }
     if (!refused.isEmpty())
-        QMessageBox::information(this, tr("Archive"), tr("These items cannot be archived through the engine: %1").arg(refused.join(QStringLiteral(", "))));
+        QMessageBox::information(this, tr("Archive"), tr("These items cannot be archived through the Renderer: %1").arg(refused.join(QStringLiteral(", "))));
 }
 
 void ArchiveDialog::refreshListing()
@@ -916,7 +922,7 @@ void ArchiveDialog::importItems(bool selectedOnly)
             m_note->setText(tr("Nothing to import."));
             return;
         }
-        m_note->setText(tr("Importing… (the engine answers when the import is finished)"));
+        m_note->setText(tr("Importing… (the Renderer answers when the import is finished)"));
         m_importAll->setEnabled(false);
         m_importSel->setEnabled(false);
         m_archive->import(m_openFile, plan, QString(), [this](bool ok, const QString &err) {
@@ -963,8 +969,9 @@ ConfigDialog::ConfigDialog(CommandBackend *link, const gh::GhServerConfig &asset
     , m_link(link)
 {
     setWindowTitle(tr("Configuration"));
+    help::setHelpId(this, help::id::EditorConfiguration);
     auto *lay = new QVBoxLayout(this);
-    auto *banner = new QLabel(tr("Values come from the running engine. Most engine settings take effect only after the engine is restarted."), this);
+    auto *banner = new QLabel(tr("Values come from the running Renderer. Most Renderer settings take effect only after the Renderer is restarted."), this);
     banner->setWordWrap(true);
     banner->setStyleSheet(QStringLiteral("background: #3a3320; padding: 6px;"));
     lay->addWidget(banner);
@@ -1030,6 +1037,7 @@ ConfigDialog::ConfigDialog(CommandBackend *link, const gh::GhServerConfig &asset
         if (!page)
             continue; // this renderer has no such page: the section is not listed
         new QListWidgetItem(label, m_sections);
+        help::setHelpId(page, help::configPageAnchor(label)); // F1 on a page: its section of the manual
         m_pages->addWidget(page);
     }
     connect(m_sections, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
@@ -1108,6 +1116,14 @@ QWidget *ConfigDialog::buildPage(const config::Section &s)
     auto *form = new QFormLayout(page);
     QStringList keys;
     QHash<QString, QLineEdit *> edits;
+    // Where an editable value goes: OBC Renderer keeps the generic keys in the settings of
+    // the user who runs it (the native/config group of "OBC Editor"), another renderer in
+    // its own configuration file.
+    const bool obcRenderer = m_link && m_link->capabilities().hasToken(QStringLiteral("config=obc"));
+    const QString savedBadge = obcRenderer ? tr("saved in the OBC Editor settings") : tr("saved in the Renderer's configuration file");
+    const QString savedTip = obcRenderer ? tr("OBC Renderer keeps this value in the OBC Editor settings of the user who runs it "
+                                              "(group native/config), not in its configuration file.")
+                                         : tr("Saved in the Renderer's configuration file.");
     for (const config::Field &f : s.fields) {
         auto *row = new QWidget(page);
         auto *rl = new QHBoxLayout(row);
@@ -1115,8 +1131,9 @@ QWidget *ConfigDialog::buildPage(const config::Section &s)
         auto *e = new QLineEdit(row);
         e->setReadOnly(!f.editable);
         rl->addWidget(e, 1);
-        auto *badge = new QLabel(f.editable ? tr("saved in the engine's configuration file") : QStringLiteral("R"), row);
-        badge->setToolTip(f.editable ? tr("Saved in the engine's configuration file") : tr("Takes effect after the engine is restarted"));
+        auto *badge = new QLabel(f.editable ? savedBadge : QStringLiteral("R"), row);
+        badge->setObjectName(QStringLiteral("configBadge"));
+        badge->setToolTip(f.editable ? savedTip : tr("Read only: the Renderer's value, shown for reference."));
         badge->setStyleSheet(QStringLiteral("color: #9a9ea3;"));
         rl->addWidget(badge);
         form->addRow(f.label, row);
@@ -1124,14 +1141,15 @@ QWidget *ConfigDialog::buildPage(const config::Section &s)
         edits.insert(f.key, e);
         if (f.editable) {
             const QString key = f.key;
-            connect(e, &QLineEdit::editingFinished, this, [this, e, key] {
+            connect(e, &QLineEdit::editingFinished, this, [this, e, key, obcRenderer] {
                 const QString now = m_cfg->values().value(key);
                 if (e->text() == now)
                     return;
                 // Permanent (E§9.3): ask before every write.
+                const QString where = obcRenderer ? tr("This changes the setting permanently for the user who runs the Renderer:")
+                                                  : tr("This changes the Renderer's configuration file permanently:");
                 if (QMessageBox::question(this, tr("Configuration"),
-                                          tr("This changes the engine's configuration file permanently:\nCONFIGURATION*%1 = %2\nContinue?")
-                                              .arg(key, e->text()))
+                                          tr("%1\nCONFIGURATION*%2 = %3\nContinue?").arg(where, key, e->text()))
                     != QMessageBox::Yes) {
                     e->setText(now);
                     return;
@@ -1141,24 +1159,20 @@ QWidget *ConfigDialog::buildPage(const config::Section &s)
         }
     }
     if (s.name == QLatin1String("User Interface")) {
-        // OBC-local options (QSettings).
+        // OBC Editor's own option (QSettings).
         QSettings st;
         auto *ac = new QCheckBox(tr("Script Editor Autocompletion"), page);
         ac->setChecked(st.value(QStringLiteral("scriptEditor/autocomplete"), true).toBool());
         connect(ac, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("scriptEditor/autocomplete"), on); });
-        auto *hc = new QCheckBox(tr("Highlight Complete Container"), page);
-        hc->setChecked(st.value(QStringLiteral("tree/highlightCompleteContainer"), false).toBool());
-        connect(hc, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("tree/highlightCompleteContainer"), on); });
-        auto *ed = new QLineEdit(st.value(QStringLiteral("externalImageEditor")).toString(), page);
-        connect(ed, &QLineEdit::editingFinished, this, [ed] { QSettings().setValue(QStringLiteral("externalImageEditor"), ed->text()); });
         form->addRow(tr("OBC Editor"), ac);
-        form->addRow(QString(), hc);
-        form->addRow(tr("External Image Editor"), ed);
     }
     scroll->setWidget(page);
     m_cfg->read(keys, [edits](const QHash<QString, QString> &v) {
         for (auto it = edits.cbegin(); it != edits.cend(); ++it) {
-            it.value()->setText(v.value(it.key()));
+            QString text = v.value(it.key());
+            if (it.key() == QLatin1String("SCENE_DEFAULTS*RENDERENGINE_VERSION"))
+                text = text == QLatin1String("V3") ? tr("Legacy") : text == QLatin1String("V4") ? tr("Modern") : text;
+            it.value()->setText(text);
             if (!v.contains(it.key()))
                 it.value()->setPlaceholderText(tr("(not readable)"));
         }

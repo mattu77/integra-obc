@@ -1,6 +1,7 @@
 #include "DatabaseSession.h"
 
 #include "dialogs/AssetServerDialogs.h"
+#include "help/HelpMenu.h"
 
 #include <QTimer>
 #include <QWidget>
@@ -132,6 +133,7 @@ void DatabaseSession::showLoginDialog(QWidget *parent, const QString &error)
     if (settings.password.isEmpty() && !envPassword.isEmpty())
         settings.password = envPassword; // offered in the field, not stored unless "remember" is ticked
     auto *dlg = new LoginDialog(&m_client, settings, parent);
+    help::setHelpId(dlg, help::id::ControlDatabaseLogin); // F1: OBC Control's login, not the editor's
     m_dialog = dlg;
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setWindowModality(Qt::WindowModal);

@@ -108,7 +108,7 @@ public:
         }
         (axis == 0 ? r.x : axis == 1 ? r.y : r.z) = m_angle;
         ctx.setRotation(self, r);
-        ctx.approximate("AutoRotate: per-frame rotation from the guide's description only (PB4C-Q6)");
+        ctx.approximate("AutoRotate: per-frame rotation from the guide's description only");
         return OBC_OK;
     }
 

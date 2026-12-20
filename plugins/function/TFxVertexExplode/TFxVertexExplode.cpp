@@ -81,9 +81,9 @@ public:
             fx.used = OBC_CHARUSE_EFFECT | (rotate ? uint32_t(OBC_CHARUSE_TRANSFORM) : 0u);
             ctx.setCharFx(self, uint32_t(i), fx);
         }
-        ctx.approximate("TFxVertexExplode: whole characters move (the original explodes LevelX × LevelY pieces per glyph, PB4D-Q12)");
+        ctx.approximate("TFxVertexExplode: whole characters move (the original explodes LevelX × LevelY pieces per glyph)");
         if (approx)
-            ctx.approximate("TFxVertexExplode: Random order / sorted text order (PB4A-Q7, Q8)");
+            ctx.approximate("TFxVertexExplode: Random order / sorted text order");
         return OBC_OK;
     }
 };

@@ -34,7 +34,7 @@ public:
         if (!self.h || !ctx.hasText(self) || !ctx.hasCharFx())
             return OBC_OK;
         if (ctx.renderEngine() != OBC_ENGINE_V4) {
-            ctx.approximate("AlignTextByCharacter: V4 text only (classic text unsupported, PB4D-Q10)");
+            ctx.approximate("AlignTextByCharacter: V4 text only (classic text unsupported)");
             return OBC_OK;
         }
         const obc::Params p = ctx.params();
@@ -67,7 +67,7 @@ public:
             }
             lineStart = i + 1;
         }
-        ctx.approximate("AlignTextByCharacter: inferred model (the guide's description only, PB4D§9)");
+        ctx.approximate("AlignTextByCharacter: inferred model (the guide's description only)");
         return OBC_OK;
     }
 };

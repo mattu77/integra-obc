@@ -178,28 +178,28 @@ QString CommandBackend::refusalReason(const QString &command)
     // (animation-commands.md §3.4).
     static const QRegularExpression popupSelect(QStringLiteral(R"((^|[ *])POPUP_SELECT(\s|$))"));
     if (popupSelect.match(c).hasMatch())
-        return QStringLiteral("POPUP_SELECT drives the engine's own director popup (animation-commands.md §3.4)");
+        return QStringLiteral("POPUP_SELECT drives the engine's own director popup");
     // OBC draws its own Stage and never creates engine dopesheet editors (M5-Q1).
     static const QRegularExpression dopesheet(QStringLiteral(R"(^EDITOR\s+CREATE\s+DOPESHEET(\s|$))"));
     if (dopesheet.match(c).hasMatch())
-        return QStringLiteral("OBC never creates an engine dopesheet editor (QUESTIONS.md M5-Q1)");
+        return QStringLiteral("OBC never creates an engine dopesheet editor");
     // M6 hazards (editor-commands-m6.md §0).
     static const QRegularExpression modeSwitch(QStringLiteral(R"(^MAIN\s*[ *]\s*(SWITCH_\w*|ON_AIR)(\s|$))"));
     if (modeSwitch.match(c).hasMatch())
-        return QStringLiteral("switches the whole engine into Post / Edit / External / On Air mode (E§0)");
+        return QStringLiteral("switches the whole engine into Post / Edit / External / On Air mode");
     static const QRegularExpression restart(QStringLiteral(R"(^MAIN\s*[ *]\s*RESTART(\s|$))"));
     if (restart.match(c).hasMatch())
-        return QStringLiteral("MAIN RESTART exits and restarts the engine (E§0)");
+        return QStringLiteral("MAIN RESTART exits and restarts the engine");
     static const QRegularExpression postMode(QStringLiteral(R"(^RENDERER\s*\*\s*POST_MODE\s+SET(\s|$))"));
     static const QRegularExpression record(QStringLiteral(R"(^RENDER_TO_DISK\s*[ *]\s*(RECORD|STOP)(\s|$))"));
     if (postMode.match(c).hasMatch() || record.match(c).hasMatch())
-        return QStringLiteral("takes the renderer over / writes clips (E§0)");
+        return QStringLiteral("takes the renderer over / writes clips");
     static const QRegularExpression cfgFile(QStringLiteral(R"(^CONFIGURATION\s*[ *]\s*(SAVE|LOAD|RESET)(\s|$))"));
     if (cfgFile.match(c).hasMatch())
-        return QStringLiteral("rewrites or replaces the engine's configuration file (E§0)");
+        return QStringLiteral("rewrites or replaces the engine's configuration file");
     static const QRegularExpression cfgSet(QStringLiteral(R"(^CONFIGURATION\s*\*\s*(\S+)\s+SET(\s|$))"));
     if (const auto m = cfgSet.match(c); m.hasMatch() && !isConfigurationWriteAllowed(m.captured(1)))
-        return QStringLiteral("CONFIGURATION*%1 SET is not on the editor's whitelist; the engine may persist it (E§0, E§9.3)")
+        return QStringLiteral("CONFIGURATION*%1 SET is not on the editor's whitelist; the engine may persist it")
             .arg(m.captured(1));
     // Engine-side asset deletes by path: the asset-server client (with its
     // confirmations) is the only way OBC deletes assets. Container property
@@ -207,14 +207,14 @@ QString CommandBackend::refusalReason(const QString &command)
     static const QRegularExpression poolDelete(QStringLiteral(
         R"(^(MAIN|SCENE|IMAGE|GEOM|FONT|MATERIAL|MATERIAL_DEFINITION|AUDIO_CLIP|VIDEO_CLIP|CLIP|SUBSTANCE|ARCHIVE)(\*\S*)?\s+(FORCE_)?DELETE(\s|$))"));
     if (poolDelete.match(c).hasMatch())
-        return QStringLiteral("deletes assets in the asset server by engine path; use the asset-server client (E§0)");
+        return QStringLiteral("deletes assets in the asset server by engine path; use the asset-server client");
     static const QRegularExpression dbSession(QStringLiteral(
         R"(^DATABASE\s*(\s(CONNECT|DISCONNECT|RECONNECT|SYNC_CONNECTION)(\s|$)|\*\s*ROOT\s+SET(\s|$)|\*\s*USER\s+PWD(\s|$)|\*\s*EXPIRATION_DATE(\s|$)))"));
     if (dbSession.match(c).hasMatch())
-        return QStringLiteral("changes the engine's own asset-server session (E§0)");
+        return QStringLiteral("changes the engine's own asset-server session");
     static const QRegularExpression preview(QStringLiteral(R"(^(IMAGE|GEOM|FONT|SCENE|MAIN|SUBSTANCE)\s*[ *]\s*PREVIEW(\s|$))"));
     if (preview.match(c).hasMatch())
-        return QStringLiteral("PREVIEW answers raw binary without a request id and breaks the text channel (E§0)");
+        return QStringLiteral("PREVIEW answers raw binary without a request id and breaks the text channel");
     // SSE§6: no SNAPSHOT verb reaches an engine (EDITOR*n SNAPSHOT is a crash suspect,
     // E-crash 2026-10-19), except the Scene Editor's Snap: `IMAGE SNAPSHOT "IMAGE*<path>"
     // RGB|RGBA <w> <h>` with 1 <= w, h <= 8192.
@@ -223,11 +223,11 @@ QString CommandBackend::refusalReason(const QString &command)
         static const QRegularExpression snap(QStringLiteral(R"(^IMAGE SNAPSHOT "IMAGE\*[^"*]+" RGBA? ([1-9]\d{0,3}) ([1-9]\d{0,3})$)"));
         const auto m = snap.match(c);
         if (!m.hasMatch() || m.captured(1).toInt() > 8192 || m.captured(2).toInt() > 8192)
-            return QStringLiteral("only the Scene Editor's IMAGE SNAPSHOT (1…8192 pixels) is sent; other SNAPSHOT commands are refused (SSE§6)");
+            return QStringLiteral("only the Scene Editor's IMAGE SNAPSHOT (1…8192 pixels) is sent; other SNAPSHOT commands are refused");
     }
     static const QRegularExpression undoOff(QStringLiteral(R"(^UNDOREDO\s*\*\s*ENABLED\s+SET(\s|$))"));
     if (undoOff.match(c).hasMatch())
-        return QStringLiteral("OBC never switches the engine's undo recording (E§1.1)");
+        return QStringLiteral("OBC never switches the engine's undo recording");
     if (command.contains(QChar(0)))
         return QStringLiteral("command contains a NUL character");
     // An engine error echo looks like "ERROR <cmd > : reason". Seeing it inside

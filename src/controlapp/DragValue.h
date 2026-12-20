@@ -6,6 +6,8 @@
 #pragma once
 
 class QAbstractSpinBox;
+class QSpinBox;
+class QString;
 class QWidget;
 
 namespace obc::control {
@@ -13,5 +15,7 @@ namespace obc::control {
 void enableDragValue(QAbstractSpinBox *box);
 // Every spin box under `root`.
 void enableDragValues(QWidget *root);
+// A unit after the value of `box` that follows it: " column" for 1, " columns" else.
+void setCountSuffix(QSpinBox *box, const QString &one, const QString &many);
 
 } // namespace obc::control

@@ -1,0 +1,24 @@
+# Metadata of the PDF manual (tools/manual/build-pdf.sh adds the version and the date).
+title: "Integra OBC User Manual"
+subtitle: "OBC Editor, OBC Renderer, OBC Database and OBC Control"
+author: "INTEGRA Mateusz Ryczko"
+lang: en-GB
+documentclass: report
+papersize: a4
+fontsize: 10pt
+geometry: "margin=2.2cm"
+colorlinks: true
+linkcolor: NavyBlue
+urlcolor: NavyBlue
+toccolor: black
+toc-depth: 2
+header-includes: |
+  ```{=latex}
+  \makeatletter
+  \renewcommand*\l@section{\@dottedtocline{1}{1.5em}{2.9em}}
+  \renewcommand*\l@subsection{\@dottedtocline{2}{4.4em}{3.7em}}
+  \makeatother
+  % Pictures stay where they are in the text (no float pages far from their section).
+  \usepackage{float}
+  \floatplacement{figure}{H}
+  ```

@@ -95,9 +95,9 @@ public:
             ctx.setCharFx(self, uint32_t(i), fx);
         }
         (void)approx;
-        ctx.approximate("TFXPlusPlus: curves and path positions not modelled exactly (PB4A-Q6)");
+        ctx.approximate("TFXPlusPlus: curves and path positions not modelled exactly");
         if (ctx.renderEngine() == OBC_ENGINE_V4)
-            ctx.approximate("TFXPlusPlus in a V4 text: the V3 model at draw time (PB4A-Q4)");
+            ctx.approximate("TFXPlusPlus in a V4 text: the V3 model at draw time");
         return OBC_OK;
     }
 };

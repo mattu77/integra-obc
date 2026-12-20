@@ -43,7 +43,7 @@ public:
         static const double dir[5][2] = {{0, 0}, {1, -1}, {-1, -1}, {1, 1}, {-1, 1}}; // None, SE, SW, NE, NW (t up)
         const int k = std::clamp(int(p.i(P_uDirection)), 0, 4);
         put4(out.uniforms, dir[k][0], dir[k][1], p.f(P_emboss) / 50, k == 0 ? 0 : 1);
-        ctx.approximate("Emboss: inferred relief (PB4G§2.5)");
+        ctx.approximate("Emboss: inferred relief");
         return true;
     }
 };

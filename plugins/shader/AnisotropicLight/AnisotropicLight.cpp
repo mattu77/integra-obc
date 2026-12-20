@@ -42,7 +42,7 @@ public:
         const obc::Params p = ctx.params();
         (void)p;
         put4(out.uniforms, 0, 0, 0, 0); // no parameters: every property comes from the material
-        ctx.approximate("AnisotropicLight: inferred Heidrich-Seidel specular (PB4G§2.11)");
+        ctx.approximate("AnisotropicLight: inferred Heidrich-Seidel specular");
         return true;
     }
 };

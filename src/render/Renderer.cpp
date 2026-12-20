@@ -55,8 +55,12 @@ struct DrawUniforms {
     float stageInfo[4];                          // the frame for shader-plugin stages (SKA§10.2)
     // B4f (specs/plugins/b4f.md PB4F), after the 1024-byte prefix of stage packs.
     float clipPlanes[6][4], b4f[4], screenRect[4], glowColor[4], glowOffset[4], projector[16];
+    // Classic multitexturing (render/multitexture.md MTX§4, §5; scene.vert / scene.frag): the
+    // further units' count and the chain's start, which texel holds units 1 … 4, per further
+    // unit its coordinate rows, environment / mapping / factor / operand, and the formats.
+    float mtx[4], mtxUnit[4], mtxRow0[3][4], mtxRow1[3][4], mtxParams[3][4], mtxFormat[4];
 };
-static_assert(sizeof(DrawUniforms) == 1248, "std140 layout of the Draw block");
+static_assert(sizeof(DrawUniforms) == 1440, "std140 layout of the Draw block");
 constexpr quint32 StageBlockSize = 256; // ObcStageBlock (vec4 v[16]) of the stage template, binding 3
 
 // std140 layout of the `V4Lights` block (binding 4): the frame's V4 lights (R4L).
@@ -137,6 +141,50 @@ QShader loadShader(const QString &name)
 }
 
 // One colour per draw item for the edge-mask pass (index + 1, 24 bits).
+// The colour state of an Expert render mode other than BLEND (render/expert-blending.md
+// XB§4.1) on a colour pass's blend (which holds the BLEND state). The source is the shader's
+// output: V3 the straight colour s with alpha α; V4 the premultiplied α·s, except for the modes
+// rendermode::straightColour() (s) and the advanced equations (the blended result, colour only).
+void applyRenderMode(QRhiGraphicsPipeline::TargetBlend &b, int mode, bool v4)
+{
+    using G = QRhiGraphicsPipeline;
+    const auto rgb = G::R | G::G | G::B;
+    auto set = [&b](G::BlendFactor src, G::BlendFactor dst, G::BlendOp op = G::Add) {
+        b.enable = true;
+        b.srcColor = src;
+        b.dstColor = dst;
+        b.opColor = op;
+    };
+    const G::BlendFactor alphaScaled = v4 ? G::One : G::SrcAlpha; // α·s
+    if (!v4 && (mode == rendermode::Invalid || mode >= rendermode::BlendPma)) {
+        set(G::Zero, G::Zero); // V3: BLEND_PMA, ADV_* and invalid write black, the key as usual (XB-Q1)
+        return;
+    }
+    switch (mode) {
+    case rendermode::Add: set(alphaScaled, G::One); break;                       // d + α·s
+    case rendermode::RevSubtract: set(alphaScaled, G::One, G::ReverseSubtract); break; // d − α·s
+    case rendermode::Subtract: set(alphaScaled, G::One, G::Subtract); break;     // α·s − d
+    case rendermode::Multiply: set(G::DstColor, G::Zero); break;                 // s·d
+    case rendermode::RevMultiply: set(G::Zero, G::OneMinusSrcColor); break;      // d·(1 − s)
+    case rendermode::Min: set(G::One, G::One, G::Min); break;
+    case rendermode::Max: set(G::One, G::One, G::Max); break;
+    case rendermode::BlendPma: set(G::One, G::OneMinusSrcAlpha); break;          // s + (1 − α)·d
+    case rendermode::Invalid:                                                    // s, and the key α
+        set(G::One, G::Zero);
+        b.srcAlpha = G::One;
+        b.dstAlpha = G::Zero;
+        break;
+    case rendermode::AdvSubtract: // d − s, no key
+        set(G::One, G::One, G::ReverseSubtract);
+        b.colorWrite &= rgb;
+        break;
+    default: // the advanced equations: the shader's result replaces the colour, no key
+        set(G::One, G::Zero);
+        b.colorWrite &= rgb;
+        break;
+    }
+}
+
 QColor idColour(int index)
 {
     const int v = index + 1;
@@ -258,8 +306,23 @@ struct SceneRenderer::Private {
         QHash<quint64, QRhiGraphicsPipeline *> pipelines;
         // The environment as the background (R4E§1, ENVIRONMENT_MAP*RENDER), made when a scene first draws it.
         QRhiGraphicsPipeline *envBgPipeline = nullptr;
+        // Advanced render modes (render/expert-blending.md XB§4.2): a V4 frame with an item whose
+        // Expert mode is an ADV_* equation is drawn in segments. The colour target is a texture
+        // (multisampled: resolved into `colour` at each pass end) with a depth-stencil texture,
+        // so that a pass can resume it (`rtKeep`). A second target of the same layout, the fill
+        // target, draws the same colours with the hidden fill alpha F in its alpha (XB§4.3: the
+        // BLEND factors on alpha, every mode) instead of the key; before each such item its
+        // resolved image is copied to `advDest`, the item's destination (Cd, Ad = F).
+        bool adv = false;
+        QRhiTextureRenderTarget *rtKeep = nullptr, *fillRt = nullptr, *fillRtKeep = nullptr;
+        QRhiRenderPassDescriptor *rpKeep = nullptr, *fillRp = nullptr, *fillRpKeep = nullptr;
+        QRhiTexture *fillRes = nullptr, *advDest = nullptr;
         void release()
         {
+            adv = false;
+            rtKeep = fillRt = fillRtKeep = nullptr;
+            rpKeep = fillRp = fillRpKeep = nullptr;
+            fillRes = advDest = nullptr;
             delete envBgPipeline;
             envBgPipeline = nullptr;
             for (QRhiShaderResourceBindings *b : outSrbs)
@@ -374,6 +437,9 @@ struct SceneRenderer::Private {
     // polygon offset), made when a scene first casts a shadow.
     QShader shadowVs, shadowFs, maskFs;
     QShader fsExt; // scene.frag with OBC_EXTENDED: Texture Slot layers, shadow maps (loaded on first use)
+    // scene.vert / scene.frag with OBC_MULTITEXTURE: a classic texture-unit chain (MTX§4, §5);
+    // the vertex stage also for the shader-plugin stages (their template reads those units).
+    QShader vsMt, fsMt;
     // Sharp text (TV§7.1, SharpText.h): the OBC_SHARP variants of scene.vert / scene.frag (loaded
     // with the first Sharp item), the curve store's texture — one RGBA32F texture, SharpGlyphs::Width
     // texels wide, of which only the rows added since the last frame are uploaded — the quads'
@@ -949,6 +1015,8 @@ SceneRenderer::SceneRenderer(QRhi *rhi) : d(std::make_unique<Private>())
     d->rhi = rhi;
     d->rtCapable = rtReflectionsEnabled(rhi);
     d->vs = loadShader(QStringLiteral("scene.vert"));
+    d->vsMt = loadShader(QStringLiteral("scene_mt.vert"));
+    d->fsMt = loadShader(QStringLiteral("scene_mt.frag"));
     d->fs = loadShader(QStringLiteral("scene.frag"));
     d->outVs = loadShader(QStringLiteral("output.vert"));
     d->outFs = loadShader(QStringLiteral("output.frag"));
@@ -974,7 +1042,7 @@ void SceneRenderer::setGfxPass(GfxPass *root)
         d->live->setGfx(d->gfx());
 }
 
-bool SceneRenderer::isValid() const { return d->rhi && d->vs.isValid() && d->fs.isValid() && d->outVs.isValid() && d->outFs.isValid(); }
+bool SceneRenderer::isValid() const { return d->rhi && d->vs.isValid() && d->vsMt.isValid() && d->fs.isValid() && d->outVs.isValid() && d->outFs.isValid(); }
 QRhi *SceneRenderer::rhi() const { return d->rhi; }
 QRhiTexture *SceneRenderer::colourTexture() const { return d->target.colour; }
 QRhiTexture *SceneRenderer::outputTexture() const { return d->target.v4 ? d->target.output : d->target.colour; }
@@ -1166,10 +1234,27 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         d->whiteUploaded = false;
     }
 
-    // The render target (kept while size, format, sampling and the id pass stay).
+    // Advanced render modes (XB§4.2): a V4 frame drawing an item with an ADV_* equation needs the
+    // segmented layout (Target::adv); without textures it can resume, they draw as BLEND.
+    bool advFrame = false;
+    if (v4 && scene.graphics)
+        for (const DrawItem &item : scene.items)
+            if (rendermode::shaderBlended(item.renderMode) && !item.maskSource) {
+                advFrame = true;
+                break;
+            }
+    if (advFrame && (!rhi->isTextureFormatSupported(QRhiTexture::D24S8) || (samples > 1 && !rhi->isFeatureSupported(QRhi::MultisampleTexture)))) {
+        static bool warned = false;
+        if (!warned)
+            qWarning("obcrender: advanced Expert render modes need depth textures (and multisample textures): drawn as BLEND");
+        warned = true;
+        advFrame = false;
+    }
+
+    // The render target (kept while size, format, sampling, the id pass and the layout stay).
     Private::Target &tg = d->target;
     if (!tg.rt || tg.size != size || tg.format != format || tg.samples != samples || tg.v4 != v4 || (options.idPass && !tg.ids)
-        || tg.triangle != triangle) {
+        || tg.triangle != triangle || tg.adv != advFrame) {
         tg.release();
         tg.size = size;
         tg.format = format;
@@ -1177,6 +1262,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         tg.v4 = v4;
         tg.ids = options.idPass;
         tg.triangle = triangle;
+        tg.adv = advFrame;
         auto own = [&tg](auto *r) {
             tg.owned.append(r);
             return r;
@@ -1189,7 +1275,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         }
         QRhiRenderBuffer *msaa = nullptr;
         QRhiTexture *msTex = nullptr;
-        if (samples > 1 && triangle) {
+        if (samples > 1 && (triangle || advFrame)) {
             msTex = own(rhi->newTexture(format, size, samples, QRhiTexture::RenderTarget));
             if (!msTex->create()) {
                 tg.release();
@@ -1202,13 +1288,22 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 return fail(QStringLiteral("cannot create the multisample buffer"));
             }
         }
-        QRhiRenderBuffer *depth = own(rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, size, samples));
-        depth->create();
         QRhiColorAttachment attachment = msTex ? QRhiColorAttachment(msTex) : msaa ? QRhiColorAttachment(msaa) : QRhiColorAttachment(tg.colour);
-        if (msaa)
-            attachment.setResolveTexture(tg.colour);
+        if (msaa || (msTex && advFrame))
+            attachment.setResolveTexture(tg.colour); // the TRIANGLE resolve, if any, overwrites it at the end
         QRhiTextureRenderTargetDescription desc(attachment);
-        desc.setDepthStencilBuffer(depth);
+        if (advFrame) {
+            QRhiTexture *depthTex = own(rhi->newTexture(QRhiTexture::D24S8, size, samples, QRhiTexture::RenderTarget));
+            if (!depthTex->create()) {
+                tg.release();
+                return fail(QStringLiteral("cannot create the depth texture"));
+            }
+            desc.setDepthTexture(depthTex);
+        } else {
+            QRhiRenderBuffer *depth = own(rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, size, samples));
+            depth->create();
+            desc.setDepthStencilBuffer(depth);
+        }
         tg.rt = own(rhi->newTextureRenderTarget(desc));
         tg.rp = own(tg.rt->newCompatibleRenderPassDescriptor());
         tg.rt->setRenderPassDescriptor(tg.rp);
@@ -1216,7 +1311,34 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             tg.release();
             return fail(QStringLiteral("cannot create the render target"));
         }
-        if (msTex) {
+        if (advFrame) {
+            // The resumed main target, and the fill target of the same layout (Target::adv).
+            auto keep = [&](const QRhiTextureRenderTargetDescription &dsc, QRhiTextureRenderTarget **rt, QRhiRenderPassDescriptor **rp, bool preserve) {
+                *rt = own(rhi->newTextureRenderTarget(
+                    dsc, preserve ? QRhiTextureRenderTarget::PreserveColorContents | QRhiTextureRenderTarget::PreserveDepthStencilContents
+                                  : QRhiTextureRenderTarget::Flags()));
+                *rp = own((*rt)->newCompatibleRenderPassDescriptor());
+                (*rt)->setRenderPassDescriptor(*rp);
+                return (*rt)->create();
+            };
+            tg.fillRes = own(rhi->newTexture(format, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+            tg.advDest = own(rhi->newTexture(format, size, 1));
+            QRhiTexture *fillMs = samples > 1 ? own(rhi->newTexture(format, size, samples, QRhiTexture::RenderTarget)) : nullptr;
+            QRhiTexture *fillDepth = own(rhi->newTexture(QRhiTexture::D24S8, size, samples, QRhiTexture::RenderTarget));
+            bool ok = tg.fillRes->create() && tg.advDest->create() && (!fillMs || fillMs->create()) && fillDepth->create();
+            QRhiColorAttachment fillAttachment = fillMs ? QRhiColorAttachment(fillMs) : QRhiColorAttachment(tg.fillRes);
+            if (fillMs)
+                fillAttachment.setResolveTexture(tg.fillRes);
+            QRhiTextureRenderTargetDescription fillDesc(fillAttachment);
+            fillDesc.setDepthTexture(fillDepth);
+            ok = ok && keep(desc, &tg.rtKeep, &tg.rpKeep, true) && keep(fillDesc, &tg.fillRt, &tg.fillRp, false)
+              && keep(fillDesc, &tg.fillRtKeep, &tg.fillRpKeep, true);
+            if (!ok) {
+                tg.release();
+                return fail(QStringLiteral("cannot create the targets of the advanced render modes"));
+            }
+        }
+        if (msTex && triangle) {
             // The TRIANGLE resolve: msTex → colour (resolve.frag).
             tg.resolveRt = own(rhi->newTextureRenderTarget(QRhiTextureRenderTargetDescription(QRhiColorAttachment(tg.colour))));
             tg.resolveRp = own(tg.resolveRt->newCompatibleRenderPassDescriptor());
@@ -1813,6 +1935,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         quint32 stageOffset = 0; // in the stage ring (0: no stage)
         int stage = 0;           // the stage class's variant (0: none)
         bool ext = false;        // the OBC_EXTENDED variant (Texture Slot layers, shadow frame)
+        bool mt = false;         // the OBC_MULTITEXTURE variant (a classic texture-unit chain, MTX§4, §5)
         quint32 indexCount = 0;
         bool lines = false;
         bool flipped = false;    // the winding of the item's front is mirrored (the faces uniform)
@@ -1823,6 +1946,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         // glyph triangles) are null when no pass of the frame needs them.
         QRhiBuffer *sharpVbuf = nullptr;
         quint32 sharpIndexCount = 0;
+        int renderMode = rendermode::Blend; // the Expert render mode drawn (DrawItem::renderMode, XB)
     };
     QList<Prepared> prepared;
     bool anyAoLayerT = false; // an item is drawn into the semi-transparent SSAO layer
@@ -2123,6 +2247,14 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
 
     for (qsizetype n = 0; n < scene.items.size(); ++n) {
         const DrawItem &item = scene.items[n];
+        // A fully transparent item (container, ancestor or material alpha 0) draws nothing:
+        // no colour, no key and no depth. Transparent items write depth (RG§2.2 r2), so an
+        // alpha-0 one would otherwise cut holes into later coplanar items (a faded-out
+        // subtitle over the next one's background) [I: RG-Q alpha0]. Other render modes
+        // (ADD …) may still add colour at alpha 0 and are kept; picking keeps every item.
+        if (item.alpha <= 1e-6 && !item.maskSource && !options.idPass && item.renderMode == rendermode::Blend
+            && item.material.kind != MaterialInfo::Invisible)
+            continue;
         Prepared p;
         p.item = &item;
         const Mesh &mesh = *item.mesh;
@@ -2232,7 +2364,12 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                     if (m < n && !scene.items[m].textShadowBehind)
                         depthOrder = std::min(depthOrder, double(m));
         }
-        put4(u.extra, faces, DepthStep * depthOrder, p.aoLayer, item.receiverAlpha);
+        // The scene's depth function (RG§2.2): LEQUAL — at equal depth the later item wins, each
+        // item a step nearer than the one before; LESS — the earlier one wins, each a step
+        // farther. The compare op stays LessOrEqual so that an item's own passes (its depth
+        // first, then its colour) still meet; ZBUFFER_READ 1 still disables the test.
+        const double stepSign = scene.v4.laterWinsAtEqualDepth(v4) ? 1.0 : -1.0;
+        put4(u.extra, faces, stepSign * DepthStep * depthOrder, p.aoLayer, item.receiverAlpha);
         // The light mask's two 16-bit halves (R4H§8) and the Masking weights (RK§7: the amounts applied).
         put4(u.idColor, double(item.lightMask & 0xFFFF), double(item.lightMask >> 16), item.maskTonemap, item.maskGamma);
         const MaterialInfo &m = item.material;
@@ -2310,17 +2447,21 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             }
         }
         const TextureInfo *tex = item.texture ? &*item.texture : nullptr;
-        int env = 0;
-        if (tex) {
-            switch (tex->environment) {
-            case TextureInfo::Decal: env = 1; break;
-            case TextureInfo::Blend: env = 2; break;
-            case TextureInfo::Add: env = 3; break;
-            case TextureInfo::AddSigned: env = 4; break;
-            case TextureInfo::Replace: env = 5; break;
-            default: env = 0; break;
+        // Environment codes of scene.frag: 0 modulate, 1 decal, 2 blend, 3 add, 4 add signed,
+        // 5 replace (and INTERPOLATE outside a unit chain: its factor is 0), 6 INTERPOLATE (MTX§5).
+        const bool chain = item.chainMaterialAlpha >= 0 && tex && !v4;
+        auto envCode = [chain](const TextureInfo &t) {
+            switch (t.environment) {
+            case TextureInfo::Decal: return 1;
+            case TextureInfo::Blend: return 2;
+            case TextureInfo::Add: return 3;
+            case TextureInfo::AddSigned: return 4;
+            case TextureInfo::Replace: return 5;
+            case TextureInfo::Interpolate: return chain ? 6 : 5;
+            default: return 0;
             }
-        }
+        };
+        const int env = tex ? envCode(*tex) : 0;
         // .w: 0 the vertex coordinates, 1 LINEAR, 3 … 6 a generated classic mapping (RT§2.6).
         put4(u.flags, v4 ? 1 : 0, tex ? 1 : 0, env, !tex ? 0 : tex->generated ? tex->generated : tex->linearMapping ? 1 : 0);
         if (tex) {
@@ -2334,6 +2475,53 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             put4(u.texRow0, 1, 0, 0, 0);
             put4(u.texRow1, 0, 1, 0, 0);
         }
+        // Classic multitexturing (MTX§3 – §5): the chain's texels are 0 the lowest unit (`tex`),
+        // 1 … 3 the further units (bindings 5 … 7, the V4 slots a classic item does not use).
+        std::array<QRhiTexture *, 3> unitTex{nullptr, nullptr, nullptr};
+        std::array<QRhiSampler *, 3> unitSamplers{nullptr, nullptr, nullptr};
+        put4(u.mtxUnit, -1, -1, -1, -1);
+        put4(u.mtx, 0, -1, 0, -1);
+        // The material alpha (template v4 accessors of shader stages) in mtxFormat.w, and in
+        // mtxRow0[0].w the part of it the item alpha applies after the stage.
+        const double matAlpha = m.kind == MaterialInfo::Classic ? m.alpha : 1;
+        const bool matAlphaInItem = !chain && !(tex && env == 5 && m.kind == MaterialInfo::Classic);
+        put4(u.mtxFormat, 0, 0, 0, matAlpha);
+        u.mtxRow0[0][3] = float(matAlphaInItem ? matAlpha : 1);
+        if (tex && !v4 && !tex->stream) {
+            const int further = chain ? std::min<int>(3, int(item.textureUnits.size())) : 0;
+            const std::array<const TextureInfo *, 4> texel{tex, further > 0 ? &item.textureUnits[0] : nullptr, further > 1 ? &item.textureUnits[1] : nullptr,
+                                                           further > 2 ? &item.textureUnits[2] : nullptr};
+            std::array<double, 4> unitAt{-1, -1, -1, -1}; // unit − 1 → texel index
+            for (int i = 0; i <= further; ++i)
+                unitAt[size_t(std::clamp(texel[size_t(i)]->unit, 0, 3))] = i;
+            put4(u.mtxUnit, unitAt[0], unitAt[1], unitAt[2], unitAt[3]);
+            // INTERPOLATE's other operand: −1 the previous result (ALL), a texel index, 4 white
+            // (a unit without a texture in this stack).
+            auto operand = [&](const TextureInfo &t) -> double {
+                if (t.sourceUnit < 0)
+                    return -1;
+                return unitAt[size_t(t.sourceUnit)] >= 0 ? unitAt[size_t(t.sourceUnit)] : 4;
+            };
+            put4(u.mtx, further, chain ? item.chainMaterialAlpha : -1, tex->blendFactor, operand(*tex));
+            double formats[3] = {0, 0, 0};
+            for (int i = 0; i < further; ++i) {
+                const TextureInfo &t = *texel[size_t(i + 1)];
+                put4(u.mtxRow0[i], t.affine[0], t.affine[1], t.affine[2], u.mtxRow0[i][3]);
+                put4(u.mtxRow1[i], t.affine[3], t.affine[4], t.affine[5], 0);
+                put4(u.mtxParams[i], envCode(t), t.generated ? t.generated : t.linearMapping ? 1 : 0, t.blendFactor, operand(t));
+                formats[i] = t.format;
+                if (t.live > 0 || !t.image.isNull()) {
+                    unitTex[size_t(i)] = textureOf(t);
+                    unitSamplers[size_t(i)] = d->sampler(t.filter == TextureInfo::Nearest ? QRhiSampler::Nearest : QRhiSampler::Linear, t.mipmaps, t.clampU, t.clampV);
+                }
+            }
+            put4(u.mtxFormat, formats[0], formats[1], formats[2], matAlpha);
+        }
+        for (size_t i = 0; i < unitTex.size(); ++i)
+            if (unitTex[i]) {
+                slotTex[i] = unitTex[i];
+                slotSamplers[i] = unitSamplers[i];
+            }
         const int lights = std::min<int>(int(scene.lights.size()), MaxLights);
         // A mask source draws only coverage (.w = 2): scene.frag shades it as the item it is and
         // discards the fragments whose final alpha is below the threshold of RK§1.3; both of
@@ -2408,6 +2596,21 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             }
             put4(u.b4f, planes, rectOn, item.glowSplat ? 1 : 0, projection);
         }
+        // Expert render modes (render/expert-blending.md XB§4): V4 outputs the straight colour for
+        // the states that take it (glowOffset.z 1), or blends an advanced equation in the shader
+        // (2, the mode in w) over the destination `advDest` (binding 2, Target::adv) at its pixel
+        // (stageInfo.yz the frame). Without the segmented layout an advanced mode draws as BLEND.
+        p.renderMode = item.glowSplat ? rendermode::Blend : item.renderMode;
+        if (v4 && rendermode::shaderBlended(p.renderMode) && !(tg.adv && !item.maskSource))
+            p.renderMode = rendermode::Blend;
+        if (v4 && rendermode::shaderBlended(p.renderMode)) {
+            put4(u.glowOffset, 0, 0, 2, p.renderMode);
+            put4(u.stageInfo, 0, size.width(), size.height(), rhi->isYUpInFramebuffer() ? 1 : 0);
+            maskTex = tg.advDest;
+            maskSampler = plainSampler;
+        } else if (v4 && rendermode::straightColour(p.renderMode)) {
+            put4(u.glowOffset, 0, 0, 1, 0);
+        }
         // The item's uniforms into the ring (one upload per frame); the
         // bindings are shared by every item with the same textures.
         p.offset = quint32(prepared.size()) * stride;
@@ -2427,6 +2630,9 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         // The extended variant for layers and shadow frames (not for shader-plugin
         // stages: their composed shader is the plain one, notes R2h part 2).
         p.ext = v4 && !p.stage && (shadowPlan.active() || layerTex[0] != d->white) && extLayout();
+        // The texture-unit chain variant (MTX§4, §5: several units, INTERPOLATE with a factor); a
+        // drawing with one unit keeps the plain one. Stages carry the chain in their template.
+        p.mt = !v4 && !p.stage && tex && !tex->stream && item.chainMaterialAlpha >= 0 && d->fsMt.isValid();
         if (sharpItem && !sharpLayout(p.ext)) { // cannot be: the layouts are made from loaded shaders
             p.sharpVbuf = nullptr;
             p.sharpIndexCount = 0;
@@ -2474,23 +2680,38 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // The drawn item's Expert depth options (DrawItem::depthWrite / depthTest): bit 0 no depth
     // write, bit 1 no depth test; not for the Id pass (picking sees the item as drawn in place).
     int itemDepth = 0;
+    // The drawn item's Expert render mode (Prepared::renderMode, XB§4): the colour state of its
+    // colour passes and, in V4, its key's; and whether the pass draws into the fill target
+    // (Target::adv): the colours as on the output, the alpha F = α·α + F·(1 − α) for every mode
+    // (XB§4.3, XB-Q3), no key.
+    int itemMode = rendermode::Blend;
+    bool intoFill = false;
+    bool itemMt = false; // the item's Prepared::mt
     // `sharp`: the OBC_SHARP variants and the vertex layout of a Sharp text's quads (TV§7.1).
     auto pipeline = [&](Pass pass, bool lines, bool depthWrite, int stage = 0, quint8 maskTarget = 0, bool ext = false,
                         bool additive = false, QRhiGraphicsPipeline::CullMode rasterCull = QRhiGraphicsPipeline::None,
                         int keyed = 0, bool sharp = false) -> QRhiGraphicsPipeline * {
         const int depth = pass == Id ? 0 : itemDepth;
-        const quint64 key = quint64(quint32(rasterCull)) << 32 | quint64(int(pass)) << 40 | quint64(keyed) << 48 | quint64(depth) << 56
-                          | quint64(sharp ? 1 : 0) << 60
+        const int mode = pass == Id || pass == DepthOnly || additive ? rendermode::Blend : itemMode;
+        const bool fill = intoFill && pass != Id;
+        const bool mt = itemMt && !sharp && !ext && !stage;
+        if (fill && (pass == Key || additive))
+            return nullptr; // the fill target has no key; the Glow splats are V3 only
+        if (v4 && pass == Key && rendermode::advanced(mode))
+            return nullptr; // V4 ADV_* modes write no key (XB§4.3)
+        const quint64 modeKey = mode == rendermode::Blend ? 0 : mode == rendermode::Invalid ? 1 : quint64(mode + 2); // 0 … 32
+        const quint64 key = quint64(quint32(rasterCull)) << 32 | modeKey << 34 | quint64(int(pass)) << 40 | quint64(keyed) << 48
+                          | quint64(depth) << 56 | quint64(sharp ? 1 : 0) << 60 | quint64(fill ? 1 : 0) << 61 | quint64(mt ? 1 : 0) << 62
                           | quint32(((lines ? 2 : 0) + (depthWrite ? 1 : 0)) + 16 * stage + (int(maskTarget) << 22) + (ext ? 1 << 30 : 0)
                                     + (additive ? 1 << 21 : 0));
         if (QRhiGraphicsPipeline *ps = tg.pipelines.value(key))
             return ps;
-        const QShader &fs = sharp ? (ext ? d->fsSharpExt : d->fsSharp) : stage ? d->stageShader(stage) : ext ? d->fsExt : d->fs;
+        const QShader &fs = sharp ? (ext ? d->fsSharpExt : d->fsSharp) : stage ? d->stageShader(stage) : ext ? d->fsExt : mt ? d->fsMt : d->fs;
         QRhiShaderResourceBindings *srbLayout = sharp ? sharpLayout(ext) : ext ? d->layoutSrbExt : d->layoutSrb;
         if (!fs.isValid() || !srbLayout)
             return nullptr;
         QRhiGraphicsPipeline *ps = rhi->newGraphicsPipeline();
-        ps->setShaderStages({{QRhiShaderStage::Vertex, sharp ? d->vsSharp : d->vs}, {QRhiShaderStage::Fragment, fs}});
+        ps->setShaderStages({{QRhiShaderStage::Vertex, sharp ? d->vsSharp : mt || stage ? d->vsMt : d->vs}, {QRhiShaderStage::Fragment, fs}});
         QRhiVertexInputLayout layout;
         if (sharp) {
             layout.setBindings({{quint32(sizeof(SharpVertex))}});
@@ -2511,7 +2732,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         }
         ps->setVertexInputLayout(layout);
         ps->setShaderResourceBindings(srbLayout);
-        ps->setRenderPassDescriptor(pass == Id ? tg.idRp : tg.rp);
+        ps->setRenderPassDescriptor(pass == Id ? tg.idRp : fill ? tg.fillRp : tg.rp);
         ps->setSampleCount(pass == Id ? 1 : tg.samples);
         ps->setTopology(lines ? QRhiGraphicsPipeline::Lines : QRhiGraphicsPipeline::Triangles);
         ps->setCullMode(rasterCull);
@@ -2554,6 +2775,16 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         } else if (pass == DepthOnly) {
             blend.colorWrite = {};
         }
+        if ((pass == Colour || pass == TransparentColour) && !additive && mode != rendermode::Blend)
+            applyRenderMode(blend, mode, v4);
+        if (v4 && pass == Key && mode == rendermode::Invalid)
+            blend.dstAlpha = QRhiGraphicsPipeline::Zero; // an invalid mode replaces the key: K' = α (XB§4.3)
+        if (fill && (pass == Colour || pass == TransparentColour)) {
+            blend.colorWrite = QRhiGraphicsPipeline::R | QRhiGraphicsPipeline::G | QRhiGraphicsPipeline::B | QRhiGraphicsPipeline::A;
+            blend.srcAlpha = QRhiGraphicsPipeline::SrcAlpha;
+            blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+            blend.opAlpha = QRhiGraphicsPipeline::Add;
+        }
         ps->setTargetBlends({blend});
         if (!ps->create()) {
             delete ps;
@@ -2569,15 +2800,18 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     // is the item's own (with its shader-plugin stage), so that fragments below the alpha
     // threshold are discarded. The stencil is per sample of a multisampled target, V3 and
     // V4 alike (RK§1.7): the edge of the hole is the complement of the geometry's edge.
-    auto maskPipeline = [&](bool lines, quint8 layers, bool set, bool ext, int stage) -> QRhiGraphicsPipeline * {
-        const qint64 key = -1 - qint64((lines ? 1 : 0) | (set ? 2 : 0) | (int(layers) << 2) | (ext ? 1 << 12 : 0)) - (qint64(stage) << 16);
+    auto maskPipeline = [&](bool lines, quint8 layers, bool set, bool ext, int stage, bool mt) -> QRhiGraphicsPipeline * {
+        mt = mt && !ext && !stage;
+        const qint64 key = -1 - qint64((lines ? 1 : 0) | (set ? 2 : 0) | (int(layers) << 2) | (ext ? 1 << 12 : 0) | (intoFill ? 1 << 13 : 0)
+                                       | (mt ? 1 << 14 : 0))
+                         - (qint64(stage) << 16);
         if (QRhiGraphicsPipeline *ps = tg.pipelines.value(quint64(key)))
             return ps;
-        const QShader &fs = stage ? d->stageShader(stage) : ext ? d->fsExt : d->fs;
+        const QShader &fs = stage ? d->stageShader(stage) : ext ? d->fsExt : mt ? d->fsMt : d->fs;
         if (!fs.isValid())
             return nullptr;
         QRhiGraphicsPipeline *ps = rhi->newGraphicsPipeline();
-        ps->setShaderStages({{QRhiShaderStage::Vertex, d->vs}, {QRhiShaderStage::Fragment, fs}});
+        ps->setShaderStages({{QRhiShaderStage::Vertex, mt || stage ? d->vsMt : d->vs}, {QRhiShaderStage::Fragment, fs}});
         QRhiVertexInputLayout layout;
         layout.setBindings({{VertexStride}});
         layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
@@ -2587,7 +2821,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                               {0, 4, QRhiVertexInputAttribute::Float3, 12 * sizeof(float)}});
         ps->setVertexInputLayout(layout);
         ps->setShaderResourceBindings(ext ? d->layoutSrbExt : d->layoutSrb);
-        ps->setRenderPassDescriptor(tg.rp);
+        ps->setRenderPassDescriptor(intoFill ? tg.fillRp : tg.rp);
         ps->setSampleCount(tg.samples);
         ps->setTopology(lines ? QRhiGraphicsPipeline::Lines : QRhiGraphicsPipeline::Triangles);
         ps->setCullMode(QRhiGraphicsPipeline::None);
@@ -2650,7 +2884,12 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         }
     }
 
-    auto drawItems = [&](Pass base) {
+    // `from` … `to` (−1: the end) of the prepared items; `fill`: into the fill target (Target::adv);
+    // `withMasks`: the mask layers first (once per target and frame).
+    auto drawItems = [&](Pass base, qsizetype from = 0, qsizetype to = -1, bool fill = false, bool withMasks = true) {
+        if (to < 0)
+            to = prepared.size();
+        intoFill = fill;
         QRhiGraphicsPipeline *current = nullptr;
         auto bindPipeline = [&](QRhiGraphicsPipeline *ps, quint32 stencilRef) {
             if (ps != current) {
@@ -2661,7 +2900,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                     cb->setStencilRef(stencilRef);
             }
         };
-        if (masks && base == Colour) {
+        if (masks && base == Colour && withMasks) {
             // The mask layers first (RK§1): every source, whatever its place in the tree.
             for (const Prepared &p : prepared) {
                 const quint8 l = p.item->maskSource;
@@ -2671,7 +2910,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 const QRhiCommandBuffer::DynamicOffset offsets[2] = {{0, p.offset}, {3, p.stageOffset}};
                 for (const bool set : {true, false}) {
                     const quint8 bits = set ? quint8(l & ~scene.maskInvert) : quint8(l & scene.maskInvert);
-                    QRhiGraphicsPipeline *ps = bits ? maskPipeline(p.lines, bits, set, p.ext, p.stage) : nullptr;
+                    QRhiGraphicsPipeline *ps = bits ? maskPipeline(p.lines, bits, set, p.ext, p.stage, p.mt) : nullptr;
                     if (!ps)
                         continue;
                     bindPipeline(ps, set ? 0xFF : 0);
@@ -2681,13 +2920,15 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                 }
             }
         }
-        for (qsizetype i = 0; i < prepared.size(); ++i) {
+        for (qsizetype i = from; i < to; ++i) {
             const Prepared &p = prepared[i];
             if (p.item->maskSource)
                 continue; // never drawn on the output (RK§1)
             if (!p.ibuf && !p.sharpVbuf)
                 continue;
             itemDepth = (p.item->depthWrite ? 0 : 1) | (p.item->depthTest ? 0 : 2);
+            itemMode = base == Id ? rendermode::Blend : p.renderMode;
+            itemMt = p.mt;
             const bool transparent = p.item->transparent;
             const quint8 target = masks ? p.item->maskTarget : 0;
             const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);
@@ -2830,6 +3071,9 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             draw(pipeline(TransparentColour, p.lines, false, p.stage, target, p.ext), p.srb);
         }
         itemDepth = 0;
+        itemMode = rendermode::Blend;
+        intoFill = false;
+        itemMt = false;
     };
 
     const QColor clear(0, 0, 0, 0); // transparent black (RM§7)
@@ -3026,16 +3270,47 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         sceneClear = QColor::fromRgbF(ch(scene.background[0]), ch(scene.background[1]), ch(scene.background[2]),
                                       float(std::clamp(double(scene.background[3]), 0.0, 1.0)));
     }
-    cb->beginPass(tg.rt, sceneClear, {1.0f, masks ? quint32(scene.maskInvert) : 0u}, updates);
+    const QRhiDepthStencilClearValue depthClear{1.0f, masks ? quint32(scene.maskInvert) : 0u};
+    cb->beginPass(tg.rt, sceneClear, depthClear, updates);
     // FOREGROUND_GRAPHICS_TARGET other than DVE: the graphics are out of the composite (GMA§2.5 [I]).
-    if (envBackground) {
+    auto drawEnvBackground = [&] {
         cb->setGraphicsPipeline(tg.envBgPipeline);
         cb->setViewport({0, 0, float(size.width()), float(size.height())});
         cb->setShaderResources(d->envBgSrb);
         cb->draw(3);
-    }
-    if (scene.graphics)
+    };
+    if (envBackground)
+        drawEnvBackground();
+    if (scene.graphics && tg.adv) {
+        // Advanced render modes (Target::adv, XB§4.2): before each item blended in the shader,
+        // the fill target catches up with the items before it and its image becomes the item's
+        // destination; the output pass then resumes. The fill target holds the same colours
+        // (its pipelines differ in the alpha only), so Cd is the output's and Ad the fill alpha.
+        qsizetype drawn = 0, filled = 0;
+        bool fillStarted = false, mainMasked = false, fillMasked = false;
+        for (qsizetype i = 0; i < prepared.size(); ++i) {
+            if (!rendermode::shaderBlended(prepared[i].renderMode) || prepared[i].item->maskSource)
+                continue;
+            drawItems(Colour, drawn, i, false, drawn == 0 && !mainMasked);
+            mainMasked = true;
+            cb->endPass();
+            cb->beginPass(fillStarted ? tg.fillRtKeep : tg.fillRt, sceneClear, depthClear);
+            if (!fillStarted && envBackground)
+                drawEnvBackground();
+            fillStarted = true;
+            drawItems(Colour, filled, i, true, filled == 0 && !fillMasked);
+            fillMasked = true;
+            QRhiResourceUpdateBatch *copy = rhi->nextResourceUpdateBatch();
+            cb->endPass();
+            copy->copyTexture(tg.advDest, tg.fillRes);
+            cb->beginPass(tg.rtKeep, sceneClear, depthClear, copy);
+            drawn = i;
+            filled = i; // the item itself is drawn into the fill target with the next segment
+        }
+        drawItems(Colour, drawn, -1, false, !mainMasked);
+    } else if (scene.graphics) {
         drawItems(Colour);
+    }
     QRhiResourceUpdateBatch *readback = nullptr;
     if (colourRead) {
         readback = rhi->nextResourceUpdateBatch();

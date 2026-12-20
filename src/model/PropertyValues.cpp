@@ -63,7 +63,9 @@ QString displayNumber(double v, bool isFloat)
     if (std::abs(v) >= 1e12) {
         s = QString::number(v, 'g', 9);
     } else {
-        s = QString::number(v, 'f', 6);
+        // The renderer keeps single-precision floats: 7 significant digits first, so that
+        // 60 read back as 60.000004 shows as 60.0.
+        s = QString::number(QString::number(v, 'g', 7).toDouble(), 'f', 6);
         while (s.endsWith(u'0'))
             s.chop(1);
         if (s.endsWith(u'.'))

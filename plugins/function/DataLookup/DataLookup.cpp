@@ -34,7 +34,7 @@ public:
 
     void apply(obc::Context &ctx, std::string_view)
     {
-        ctx.approximate("DataLookup: DataPool object types (.dp) are not defined in OBC; the lookup does nothing (PB4I-Q8)");
+        ctx.approximate("DataLookup: DataPool object types (.dp) are not defined in OBC; the lookup does nothing");
     }
 };
 

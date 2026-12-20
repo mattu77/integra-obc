@@ -55,6 +55,36 @@ QComboBox *opCombo()
     return c;
 }
 
+// A director combo box: "(the whole stage)", then the directors of `list` (tooltip: handle,
+// stops and tags); `current` selected, or typed when it is not in the list.
+void fillDirectorCombo(QComboBox *combo, const DirectorList &list, const QString &current)
+{
+    combo->clear();
+    combo->addItem(kWholeStage, QString());
+    for (const DirectorInfo &d : list.directors) {
+        combo->addItem(theme::icon(QStringLiteral("stage")), d.name, d.name);
+        combo->setItemData(combo->count() - 1,
+                           QStringLiteral("%1 (%2)%3").arg(d.name, d.handle,
+                                                           d.stops.isEmpty() && d.tags.isEmpty() ? QString()
+                                                               : QStringLiteral("\nstops: %1\ntags: %2").arg(d.stops.join(QStringLiteral(", ")), d.tags.join(QStringLiteral(", ")))),
+                           Qt::ToolTipRole);
+    }
+    const int i = current.isEmpty() ? 0 : combo->findData(current);
+    if (i >= 0)
+        combo->setCurrentIndex(i);
+    else
+        combo->setEditText(current);
+    if (current.isEmpty())
+        combo->setEditText(QString()); // the placeholder says "(the whole stage)"
+}
+
+// The text of a director combo box as stored: empty for the whole stage.
+QString directorText(const QComboBox *combo)
+{
+    const QString dir = combo->currentText().trimmed();
+    return dir == kWholeStage ? QString() : dir;
+}
+
 QLabel *statusLabel()
 {
     auto *l = new QLabel;
@@ -213,8 +243,8 @@ void ActionForm::build()
         m_rows = new QSpinBox;
         m_cols->setRange(1, 64);
         m_rows->setRange(1, 64);
-        m_cols->setSuffix(QStringLiteral(" columns"));
-        m_rows->setSuffix(QStringLiteral(" rows"));
+        setCountSuffix(m_cols, QStringLiteral(" column"), QStringLiteral(" columns"));
+        setCountSuffix(m_rows, QStringLiteral(" row"), QStringLiteral(" rows"));
         m_cols->setToolTip(QStringLiteral("The block's width in grid cells"));
         m_rows->setToolTip(QStringLiteral("The block's height in grid cells (a group holds its actions below its own row)"));
         sh->addWidget(m_cols);
@@ -481,7 +511,7 @@ void ActionForm::build()
         m_text = new QPlainTextEdit;
         m_text->setTabChangesFocus(true);
         m_text->setFixedHeight(m_text->fontMetrics().lineSpacing() * 4 + 12);
-        m_text->setToolTip(QStringLiteral("Sent verbatim; a V4 or a classic text is detected by the renderer's answer"));
+        m_text->setToolTip(QStringLiteral("Sent verbatim; whether the container has a Modern or a Legacy text is asked from the renderer first"));
         f->addRow(QStringLiteral("Text"), m_text);
         m_image = new ScenePathEdit;
         m_image->setAssetType(gh::ObjectType::Image);
@@ -536,10 +566,24 @@ void ActionForm::build()
         m_loadScene = new QCheckBox(QStringLiteral("Load the scene on Execute"));
         m_loadScene->setToolTip(QStringLiteral("Execute puts the scene on the layer before filling the fields"));
         f->addRow(QString(), m_loadScene);
-        m_tDirector = new QLineEdit;
-        m_tDirector->setPlaceholderText(kWholeStage);
-        m_tDirector->setToolTip(QStringLiteral("The director the operations below run on; empty: the whole stage"));
-        f->addRow(QStringLiteral("Director"), m_tDirector);
+        // The same picker as the Director action's: a list read by Refresh, or a typed name.
+        auto *dirRow = new QWidget;
+        auto *dh = new QHBoxLayout(dirRow);
+        dh->setContentsMargins(0, 0, 0, 0);
+        dh->setSpacing(2);
+        m_tDirector = new QComboBox;
+        m_tDirector->setEditable(true);
+        m_tDirector->setInsertPolicy(QComboBox::NoInsert);
+        m_tDirector->lineEdit()->setPlaceholderText(kWholeStage);
+        m_tDirector->setToolTip(QStringLiteral("The director the operations below run on (Refresh lists the template's), typed, "
+                                               "or the whole stage"));
+        m_tDirector->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        dh->addWidget(m_tDirector, 1);
+        m_tRefresh = new QPushButton(theme::icon(QStringLiteral("refresh")), QStringLiteral("Refresh"));
+        m_tRefresh->setObjectName(QStringLiteral("templateDirectorsRefresh"));
+        m_tRefresh->setToolTip(QStringLiteral("Read the template scene's directors from the Preview renderer (else Program)"));
+        dh->addWidget(m_tRefresh);
+        f->addRow(QStringLiteral("Director"), dirRow);
         m_execOp = opCombo();
         f->addRow(QStringLiteral("On Execute"), m_execOp);
         m_contOp = opCombo();
@@ -677,12 +721,22 @@ void ActionForm::build()
     connect(m_camTile, &QCheckBox::toggled, this, changed);
     if (m_titleSize)
         connect(m_titleSize, &QComboBox::currentIndexChanged, this, changed);
-    connect(m_tScene, &ScenePathEdit::edited, this, changed);
-    connect(m_tLayer, &QComboBox::currentIndexChanged, this, changed);
+    connect(m_tScene, &ScenePathEdit::edited, this, [this] {
+        commit();
+        fillTemplateDirectors();
+    });
+    connect(m_tLayer, &QComboBox::currentIndexChanged, this, [this] {
+        commit();
+        fillTemplateDirectors();
+    });
     connect(m_coPath, &ContainerPathEdit::edited, this, changed);
     connect(m_coPath, &ContainerPathEdit::pickRequested, this, &ActionForm::pickContainer);
     connect(m_loadScene, &QCheckBox::toggled, this, changed);
-    connect(m_tDirector, &QLineEdit::textEdited, this, changed);
+    connect(m_tDirector, &QComboBox::currentTextChanged, this, [this] {
+        if (!m_loading)
+            commit();
+    });
+    connect(m_tRefresh, &QPushButton::clicked, this, &ActionForm::refreshTemplateDirectors);
     connect(m_execOp, &QComboBox::currentIndexChanged, this, changed);
     connect(m_contOp, &QComboBox::currentIndexChanged, this, changed);
     connect(m_type, &QComboBox::currentIndexChanged, this, [this] {
@@ -867,7 +921,7 @@ void ActionForm::load()
         setComboData(m_tLayer, a.str("layer", QStringLiteral("MAIN_LAYER")));
         m_coPath->setNames(containerNames(a, "controlObject"));
         m_loadScene->setChecked(a.flag("loadScene", true));
-        m_tDirector->setText(a.str("director"));
+        fillTemplateDirectors();
         setComboData(m_execOp, a.str("execOp", QStringLiteral("START")));
         setComboData(m_contOp, a.str("contOp", QStringLiteral("CONTINUE")));
         m_tStatus->hide();
@@ -1070,7 +1124,7 @@ void ActionForm::commit()
         a.setStr("layer", m_tLayer->currentData().toString());
         setContainerNames(a, m_coPath->names(), "controlObject");
         a.setFlag("loadScene", m_loadScene->isChecked());
-        a.setStr("director", m_tDirector->text().trimmed());
+        a.setStr("director", directorText(m_tDirector));
         a.setStr("execOp", m_execOp->currentData().toString());
         a.setStr("contOp", m_contOp->currentData().toString());
         break;
@@ -1210,28 +1264,60 @@ void ActionForm::fillDirectors()
 {
     const bool wasLoading = m_loading;
     m_loading = true;
-    const QString key = directorKey();
-    const DirectorList list = directorCache().value(key);
-    const QString current = m_has ? m_action.str("director") : QString();
-    m_director->clear();
-    m_director->addItem(kWholeStage, QString());
-    for (const DirectorInfo &d : list.directors) {
-        m_director->addItem(theme::icon(QStringLiteral("stage")), d.name, d.name);
-        m_director->setItemData(m_director->count() - 1,
-                                QStringLiteral("%1 (%2)%3").arg(d.name, d.handle,
-                                                                d.stops.isEmpty() && d.tags.isEmpty() ? QString()
-                                                                    : QStringLiteral("\nstops: %1\ntags: %2").arg(d.stops.join(QStringLiteral(", ")), d.tags.join(QStringLiteral(", ")))),
-                                Qt::ToolTipRole);
-    }
-    const int i = current.isEmpty() ? 0 : m_director->findData(current);
-    if (i >= 0)
-        m_director->setCurrentIndex(i);
-    else
-        m_director->setEditText(current);
-    if (current.isEmpty())
-        m_director->setEditText(QString()); // the placeholder says "(the whole stage)"
+    fillDirectorCombo(m_director, directorCache().value(directorKey()), m_has ? m_action.str("director") : QString());
     m_loading = wasLoading;
     fillStops();
+}
+
+QString ActionForm::templateDirectorKey() const
+{
+    const QString scene = scenePath(m_tScene->text());
+    return scene.isEmpty() ? QStringLiteral("layer:") + m_tLayer->currentData().toString() : scene;
+}
+
+void ActionForm::fillTemplateDirectors()
+{
+    const bool wasLoading = m_loading;
+    m_loading = true;
+    fillDirectorCombo(m_tDirector, directorCache().value(templateDirectorKey()), m_has ? m_action.str("director") : QString());
+    m_loading = wasLoading;
+}
+
+void ActionForm::refreshTemplateDirectors()
+{
+    if (m_action.kind() != ActionType::Template)
+        return;
+    const int gen = ++m_tDirGeneration;
+    const QString key = templateDirectorKey();
+    const QString scene = m_tScene->text().trimmed();
+    const QString layer = m_tLayer->currentData().toString();
+    m_tStatus->setText(QStringLiteral("Reading the directors…"));
+    m_tStatus->show();
+    m_tRefresh->setEnabled(false);
+    const QString id = m_action.id;
+    QPointer<ActionForm> self(this);
+    readDirectors(m_pool, scene, layer, this, [self, gen, key, scene, layer, id](const DirectorList &list) {
+        if (!self || gen != self->m_tDirGeneration)
+            return;
+        self->m_tRefresh->setEnabled(true);
+        if (list.ok)
+            directorCache().insert(key, list);
+        if (!self->m_has || self->m_action.id != id)
+            return;
+        QString text;
+        if (!list.ok) {
+            if (scene.isEmpty() && list.error.contains(QLatin1String("at location")))
+                text = QStringLiteral("Nothing is on the %1 layer of %2.").arg(layer.section(u'_', 0, 0).toLower(), list.engine);
+            else
+                text = QStringLiteral("Cannot read the directors%1: %2").arg(list.engine.isEmpty() ? QString() : QStringLiteral(" from ") + list.engine, list.error);
+        } else if (list.directors.isEmpty()) {
+            text = QStringLiteral("The scene has no directors (%1).").arg(list.engine);
+        } else {
+            text = QStringLiteral("%1 director%2 read from %3.").arg(list.directors.size()).arg(list.directors.size() == 1 ? "" : "s").arg(list.engine);
+        }
+        self->m_tStatus->setText(text);
+        self->fillTemplateDirectors();
+    });
 }
 
 void ActionForm::fillStops()

@@ -87,7 +87,7 @@ public:
             const auto [w0, w1] = progressWindow(upper, int(p.i(P_Selection)), p.f(P_Start), p.f(P_Stop));
             band(m, clipX(lower, w0, w1), clipX(upper, w0, w1));
             if (p.i(P_Type) != 0 || p.f(P_Depth) > 0)
-                m.note = "AreaChart: a stacked area is drawn linear and flat (PB4N§2 [I])";
+                m.note = "AreaChart: a stacked area is drawn linear and flat";
             m.finish();
             return OBC_OK;
         }
@@ -107,7 +107,7 @@ public:
                 line = st;
             } else if (type == 1 || type == 3) {
                 line = spline(line, std::max(1, int(p.i(P_TesselationWidth)) / int(line.size() - 1)));
-                m.note = "AreaChart: spline tesselation approximate (PB4M§6)";
+                m.note = "AreaChart: spline tesselation approximate";
             }
             const auto [w0, w1] = progressWindow(line, int(p.i(P_Selection)), p.f(P_Start), p.f(P_Stop));
             line = clipX(line, w0, w1);

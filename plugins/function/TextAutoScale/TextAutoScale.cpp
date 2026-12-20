@@ -45,7 +45,7 @@ public:
         sc.y = s.y;
         ctx.setScaling(self, sc);
         if (p.b(P_Enabled) && h * dy > TextBox && h * dy >= w * dx)
-            ctx.approximate("TextAutoScale: height-limited fit (the original fits 491 … 499 of 500, PB4D-Q5)");
+            ctx.approximate("TextAutoScale: height-limited fit (the original fits 491 … 499 of 500)");
         return OBC_OK;
     }
 };

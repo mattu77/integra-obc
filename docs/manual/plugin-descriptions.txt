@@ -1,0 +1,3095 @@
+# The hand-written part of the plugin reference (docs/manual/plugin-reference.md), read by
+# tools/manual/plugin-reference.py. One block per plugin class:
+#
+#   == <class name>                (as in the plugin's manifest, e.g. Noggi)
+#   One or two plain sentences: what the plugin does. A blank line starts a paragraph.
+#   ! <how complete it is in OBC>  (only when it is an approximation or stored only)
+#   - <label or name>: <meaning>   (a parameter's meaning; by its label as the editor shows
+#                                   it, or its stored name; overrides the common meanings)
+#
+# Lines starting with # are comments. Public text: no client names, no private references.
+
+# ---------------------------------------------------------------------------------------
+# Geometry plugins
+# ---------------------------------------------------------------------------------------
+
+== 2DLine
+A flat band of a given width along a list of points typed in as numbers, with mitred
+corners; optionally only its outline.
+- Enable Outline: Draw only the outline of the band.
+- Width: The width of the band.
+- Point Values: The points, as x y pairs.
+- New Line: Starts a new line in the point list.
+- Clear All: Removes every point.
+
+== 2DPatch
+A flat patch stretched between four editable boundary curves (west, east, south, north),
+filled with a smooth (Coons) surface. Useful for maps and organic shapes.
+- X Size: The width of the patch.
+- Y Size: The height of the patch.
+- X Number of Intervals: The subdivisions across.
+- Y Number of Intervals: The subdivisions down.
+- Reset XY: Puts the boundary points back on a rectangle.
+- Geo: Kept for scene compatibility; has no effect.
+- _1D_mode: Use a single interval across, whatever X Number of Intervals is.
+- ProgressMode: Kept for scene compatibility; has no effect.
+- interDirect: How the inside is filled from the edges. U only: between the left and right edges; V only: between the bottom and top edges; Both: from all four edges.
+- resetUV: Puts the texture coordinates of the boundary points back on an even grid; the points themselves stay where they are.
+- MX: The subdivisions across each interval.
+- MY: The subdivisions down each interval.
+- interactive: Kept for scene compatibility; has no effect.
+- EditingRange: Kept for scene compatibility; has no effect.
+- EditingMode: Kept for scene compatibility; has no effect.
+- drawControlPoints: Kept for scene compatibility; has no effect.
+- controlPointSize: Kept for scene compatibility; has no effect.
+- showControlPointsValues: Kept for scene compatibility; has no effect.
+- new_edit_mode: Kept for scene compatibility; has no effect.
+
+== 2DRibbon
+A band along a smooth curve through control points, drawn as a filled ribbon, an outline
+or a filled area, with optional caps, texture mapping along the curve and progressive
+drawing (the ribbon grows along its path). The 2D Follow and CFX 2D Follow plugins place
+containers on it.
+- Number of Control Points: How many control points the curve has.
+- Resolution: Subdivisions between two control points.
+- Closed Curve: Join the last point to the first.
+- Constant Width: Keep the same width along the whole ribbon.
+- Outline Width: The width of the outline (outline mode).
+- Interactive Mode: Show the control points so that they can be moved in the Scene Editor.
+- Use Progressive Visualization: Draw the ribbon only up to Path Position.
+- Path Position: How much of the ribbon is drawn, in percent.
+- Reset: Puts the control points back on a straight line.
+- Geo: Draw the ribbon (off: only the control points).
+- Z Offset: Moves the ribbon in depth.
+- Working Mode: Ribbon, a filled area inside the curve, or a double outline.
+- Add Caps: Close the ends of the ribbon.
+- Begin Caps: Round the start.
+- End Caps: Round the end.
+- Preserve Constant Width While Possible: Keep the width in sharp bends where it can.
+- Editing Range %: How much of the ribbon around a moved point follows it.
+- Editing Mode: How the neighbouring points follow: constant, linear or exponential.
+- Show Control Points: Show the control points.
+- Control Points Align: Where the control point markers sit on the ribbon.
+- Control Point Size: The size of the markers.
+- Control Points Color: Light or dark markers.
+- Reset Options: Show the settings of Reset.
+- Reset Ribbon Length: The length of the ribbon after Reset.
+- Reset Ribbon Width: The width of the ribbon after Reset.
+- Texture Options: Show the texture settings.
+- Texture Direction: The direction of the texture along the ribbon.
+- Texture Head Location: Where the texture starts.
+- Texture Length: The length of one repeat of the texture.
+- Use Texture Factor: Scale the texture by Texture Factor.
+- Texture Factor %: The scale of the texture.
+- Rotation Around X Axis: Stand the ribbon up (turned around the x axis).
+- Show Spline: Draw the curve through the control points.
+- Progress Mode: Path Position counts along the length or by control points.
+- Render Bumps: Draw a bump (a bulge) moving along the ribbon.
+- Bump Geometry: The look of the bump.
+- Bump Head Offset: Where the bump is along the ribbon.
+- Bump Spread: The length of the bump.
+- Bump Scale: The size of the bump.
+- Bump Width: The width of the bump.
+- Bump Height: The height of the bump.
+- Bump Resolution: The subdivisions of the bump.
+- Bump Horizontal Flip: Mirror the bump.
+- Avoid Internal Outline: No outline inside sharp bends.
+- Slave Mode: Take the control points from another ribbon.
+- Show Control Points Values: Show the coordinates of every control point below.
+
+== AreaChart
+A filled area chart from a list of values (typed in, or read from shared memory), with
+scaling, limits and animation of the values.
+- DataX: The x values (with Specify X Values).
+- DataY: The y values.
+- Specify X Values: Give x values too; without them the points are evenly spaced.
+- DataYOriginOffset: Kept for scene compatibility; has no effect.
+- Type: The shape of the top edge. Linear: straight lines between the values; Spline and Constrained Spline: a smooth curve; Staircase: a flat step per value.
+- StairWidth: Total: Width is the width of the whole chart; Gap/Stair: Width is the distance between two values.
+- TesselationWidth: How many pieces the smooth curve is made of (Spline types).
+- Start: Where the drawn part of the chart begins, in percent, x units or value number, as set by Selection.
+- Stop: Where the drawn part of the chart ends, in percent, x units or value number, as set by Selection.
+- BevelBottom: Kept for scene compatibility; has no effect.
+- BevelSize: Kept for scene compatibility; has no effect.
+- RelativeMapping: Kept for scene compatibility; has no effect.
+- ContainerOffsetZ: The depth given to the child containers placed on the values (Pos. Container).
+- KeyDataPointers: Kept for scene compatibility; has no effect.
+- Pointer: Kept for scene compatibility; has no effect.
+- PointerContainer: Kept for scene compatibility; has no effect.
+- PointerPosition: Kept for scene compatibility; has no effect.
+- PointerNormalOffset: Kept for scene compatibility; has no effect.
+- PointerRotate: Kept for scene compatibility; has no effect.
+- MinPointer: Kept for scene compatibility; has no effect.
+- MinPointerContainer: Kept for scene compatibility; has no effect.
+- MaxPointer: Kept for scene compatibility; has no effect.
+- MaxPointerContainer: Kept for scene compatibility; has no effect.
+- StartPointer: Kept for scene compatibility; has no effect.
+- StartPointerContainer: Kept for scene compatibility; has no effect.
+- StopPointer: Kept for scene compatibility; has no effect.
+- StopPointerContainer: Kept for scene compatibility; has no effect.
+
+== Arrow
+A flat arrow from point 1 to point 2, with a shaft width and a head at either end.
+- Point 1 x: Start point, x.
+- Point 1 y: Start point, y.
+- Point 1 z: Start point, z.
+- Point 2 x: End point, x.
+- Point 2 y: End point, y.
+- Point 2 z: End point, z.
+- Width: The width of the shaft.
+- Style1: The head at the start.
+- Style2: The head at the end.
+- Arrow Width: The width of the heads.
+- Arrow Length: The length of the heads.
+- Percent: How much of the arrow is drawn, from the start.
+
+== BarChart
+A bar chart from a list of values (typed in, or read from shared memory), with scaling,
+limits, bevelled bars and animation of the values.
+- DataOriginOffset: Kept for scene compatibility; has no effect.
+- BarWidth: The width of one bar (Chart Width Single Bar) or of all the bars together (Total).
+- BarMaxWidth: The largest width a bar may get, however few values there are.
+- BarDepth: Kept for scene compatibility; has no effect.
+- BarGapRatio: The gap between two bars, in percent of the bar width.
+- DrawZero: Kept for scene compatibility; has no effect.
+- TesselationLength: Kept for scene compatibility; has no effect.
+- ProgressMode: How Start and Stop reveal the chart. Bars: the bars grow one after another; Chart X: the chart is uncovered from left to right; Chart Y: all bars grow together.
+- Start: Where the revealed part of the chart begins, in percent.
+- TotalLength: Where the revealed part of the chart ends, in percent (at most 100).
+- BevelTop: Kept for scene compatibility; has no effect.
+- BevelBottom: Kept for scene compatibility; has no effect.
+- ContainerOffsetX: Moves the child containers placed on the bars sideways.
+- ContainerOffsetY: Moves the child containers placed on the bars up or down.
+- ContainerOffsetZ: Moves the child containers placed on the bars in depth.
+- ContainerSizeCompensation: Lifts each child container by half its height so that it sits on top of its bar (Width, Height); None places its centre on the bar.
+- OriginPointer: Kept for scene compatibility; has no effect.
+- OriginPointerContainer: Kept for scene compatibility; has no effect.
+- OriginSpread: Moves positive bars up and negative bars down by this distance, leaving a gap around zero.
+- Map: How the bars are coloured. +/-: bars above zero get the Positive colour and bars below zero the Negative colour; the other choices leave the bars in the material's colour.
+- ColorID: Kept for scene compatibility; has no effect.
+- ColorOverride: Kept for scene compatibility; has no effect.
+- ColorPositive: The colour of the bars above zero (Map +/-).
+- ColorNegative: The colour of the bars below zero (Map +/-).
+
+== Circle
+A flat disc or ring segment of a given radius.
+- Radius: The radius.
+- Corners: Number of segments of the edge.
+
+== Cogwheel
+A gear wheel: a prism with teeth around it, a hole and bevelled edges.
+! Approximation: the tooth profile is close to the original, not identical.
+- Tooth height: The height of the teeth.
+- Diameter: The outer diameter.
+- ibevel: Kept for scene compatibility; has no effect.
+- ShowTop: Draw the top face.
+- ShowBottom: Draw the bottom face.
+
+== Cone
+A cone with an optional bottom and a rounded tip.
+- Rounded Tip: Round the tip.
+- Rounded Tip Height: The height of the rounded part.
+- Smooth: Smooth shading of the side.
+
+== Connector
+A line drawn between two other containers, from a connection point on each (left, centre,
+right … of their bounding boxes); it follows them when they move.
+- Container 1: The container the line starts at.
+- Container 2: The container the line ends at.
+- Line Width: The width of the line.
+- Line Color: The colour of the line.
+- Border Thickness: The width of the border around the line.
+- Border Color: The colour of the border.
+- connectionPoint1X: Where the line starts on container 1 across x. Min: its left edge; Center and CenterBB: the middle of its bounding box; Max: its right edge; Origin: its origin.
+- connectionPoint1Y: Where the line starts on container 1 along y. Min: its bottom edge; Center and CenterBB: the middle of its bounding box; Max: its top edge; Origin: its origin.
+- connectionPoint1Z: Where the line starts on container 1 in depth. Min: its back; Center and CenterBB: the middle of its bounding box; Max: its front; Origin: its origin.
+- connectionPoint2X: Where the line ends on container 2 across x. Min: its left edge; Center and CenterBB: the middle of its bounding box; Max: its right edge; Origin: its origin.
+- connectionPoint2Y: Where the line ends on container 2 along y. Min: its bottom edge; Center and CenterBB: the middle of its bounding box; Max: its top edge; Origin: its origin.
+- connectionPoint2Z: Where the line ends on container 2 in depth. Min: its back; Center and CenterBB: the middle of its bounding box; Max: its front; Origin: its origin.
+- drawingMode: How the line is built. Line: one flat band; the other two choices: a flat band made of several pieces, which looks the same.
+- linePlane: The plane the flat line lies in (XY faces the camera; XZ lies flat; YZ stands sideways).
+
+== Cube
+A box with optional rounded or bevelled edges; each face can be switched off.
+- Size X: The width.
+- Size Y: The height.
+- Size Z: The depth.
+- Adaptive Tesselation: Fewer subdivisions on flat faces.
+- Rounded Bevel: Round the bevel instead of cutting it flat.
+- Center Y: Where the cube's origin is vertically.
+- Show Front: Draw the front face.
+- Show Back: Draw the back face.
+- Show Left: Draw the left face.
+- Show Right: Draw the right face.
+- Show Size 0: Draw the cube even when a size is 0.
+
+== Cyc
+A virtual-studio cyclorama: a back wall with rounded corners into the floor and the side
+walls, with a test pattern texture option.
+- Type: The layout. Back Wall: one backdrop curving into the floor; One Corner: two walls meeting at an angle; Two Corner: a back wall with an angled wall at each end; TestPattern: a flat test grid.
+- CoCycHeight: How much higher the outer extension is than the inner backdrop.
+- ExtAngleAdd: Kept for scene compatibility; has no effect.
+- ExtDistAdd: How far the outer extension reaches beyond the ends of the inner walls.
+- ExtDepthDist: How much deeper the outer extension is than the inner backdrop (Back Wall).
+- R: Kept for scene compatibility; has no effect.
+- Overlap: The smallest distance by which the outer extension goes past the inner backdrop (Back Wall); with Two Corner, how far its back wall sits behind the inner one.
+- cycWidth: The width of the backdrop (Back Wall).
+- cycDepth: The depth of the floor in front of the backdrop (Back Wall).
+- cycSideOne: The length of the first wall (One Corner), or of the left corner wall (Two Corner).
+- cycSideTwo: The length of the second wall (One Corner), or of the right corner wall (Two Corner).
+- openingAngle: The angle between the two walls (One Corner).
+- Ground: How the floor meets the walls (One Corner). Straight: a plain corner; Round: a rounded joint along the wall feet; Quad: a simple flat floor piece.
+- openingAngleLeft: The angle of the left corner wall to the back wall (Two Corner).
+- openingAngleRight: The angle of the right corner wall to the back wall (Two Corner).
+- backWidth: The width of the back wall (Two Corner).
+- extraLeft: The length of an extra wall piece added to the left of the outer extension (Two Corner).
+- extraDepth: Makes the outer extension deeper by this amount (Two Corner).
+- extraRight: The length of an extra wall piece added to the right of the outer extension (Two Corner).
+- wallLeft: The length of the straight wall piece at the left end of the back wall (Two Corner).
+- wallRight: The length of the straight wall piece at the right end of the back wall (Two Corner).
+- extraFloor: Draw the floor under the walls (Two Corner).
+- sideLock: Kept for scene compatibility; has no effect.
+- DrawCyc: Draw the inner backdrop.
+- DrawCoCyc: Draw the outer extension around the backdrop.
+- GenerateNow: Kept for scene compatibility; has no effect.
+
+== Cycloid
+The outline of an epicycloid or hypocycloid (a flower-like curve), optionally with a hole.
+- Petals: The number of petals.
+- factor: The shape of the outer curve's petals: 0 gives sharp tips, higher values round them off.
+- ifactor: The shape of the petals of the inner edge around the hole, like Factor Outer.
+- slice: How much of the curve is drawn: 0 and 360 or more draw all of it, 180 draws nothing, with part of the curve in between.
+
+== Cylinder
+A cylinder or tube: open on a part of its circumference (Angle), with a hole, bevels and
+optional top and bottom.
+- Angle: How much of the circumference is drawn, in degrees.
+- Rotation: Where the drawn part starts, in degrees.
+- Hole: The diameter of the hole, in percent.
+- Show Size 0: Draw the shape even when its height is 0.
+
+== Cylinder3
+A cylinder like Cylinder, with more control over the opening and the inner bevel.
+- Angle: How much of the circumference is drawn, in degrees.
+- Rotation: Where the drawn part starts, in degrees.
+- Opening Mode: How the open part is closed.
+- Show Size 0: Draw the shape even when its height is 0.
+- Show inner bevel: Draw the bevel of the inner edge.
+- Show outer bevel: Draw the bevel of the outer edge.
+- Show caps: Close the open part of the circumference.
+- Static texture: Keep the texture in place when Angle changes.
+- Texture anchor: The side the texture is fixed to (with Static texture).
+
+== Dexter
+A ticker: text items built from a script and moved across an area, with loop copies.
+! Approximation: the items are laid out, but the ticker does not move, and scripts and
+! markup files are not loaded.
+- text: The ticker text; <NEWLINE> splits it into separate items.
+- screenw: The width of the ticker area; the loop copies are added until they fill one and a half times this width.
+- screenh: The height of the ticker area (drawn with Show area).
+- time: Kept for scene compatibility; has no effect.
+- file: Kept for scene compatibility; has no effect.
+- durmode: Kept for scene compatibility; has no effect.
+- showarea: Draw the outline of the ticker area.
+- doautosplit: Split the text into more items at the spaces between words.
+- autosplitcorr: Kept for scene compatibility; has no effect.
+- autosplitmin: With Autosplit Text, the fewest characters an item gets before it is split at a space.
+- timeline: Kept for scene compatibility; has no effect.
+- reverse: Kept for scene compatibility; has no effect.
+- roll: Lay the items out as lines one below another (a roll) instead of one row.
+- deffont: The font of the text items.
+- col1: Kept for scene compatibility; has no effect.
+- col2: Kept for scene compatibility; has no effect.
+- col3: Kept for scene compatibility; has no effect.
+- loopkern: The gap between the end of the text and its next loop copy.
+- groupkern: The gap between two text items.
+- stopperactive: Kept for scene compatibility; has no effect.
+- stoppermark: Kept for scene compatibility; has no effect.
+- stopperpos: Kept for scene compatibility; has no effect.
+- stoppereaseout: Kept for scene compatibility; has no effect.
+- stopperwaitmode: Kept for scene compatibility; has no effect.
+- stopperfieldcount: Kept for scene compatibility; has no effect.
+- stoppereasein: Kept for scene compatibility; has no effect.
+- stopperglobal: Kept for scene compatibility; has no effect.
+- spacesaretext: Kept for scene compatibility; has no effect.
+- status: Shows whether the ticker is started (on after Start, off after Stop or Reset animation).
+- toklist: The markup commands the text may contain; filled in automatically.
+- parlist: The layout settings a script may change; filled in automatically.
+- messagetext: A report of the last build: how many groups and items were made.
+- start: Starts the ticker (sets Status on).
+- reset: Resets the ticker (sets Status off).
+- load: Kept for scene compatibility; has no effect.
+- build: Builds the text items and their loop copies as child containers.
+- clear: Removes the built text items.
+- update: Kept for scene compatibility; has no effect.
+
+== DisplacementMap
+A grid whose height comes from the brightness of an image (a height field).
+- Image: The image that gives the heights.
+- Height: The height of white.
+- Detail: The number of grid cells.
+- xsize: The width of the grid.
+- ysize: The height of the grid.
+- txtxoffset: Where across the image the grid starts reading heights, in percent of the image width.
+- txtyoffset: Where down the image the grid starts reading heights, in percent of the image height.
+- txtxwidth: How much of the image width the grid reads, in percent.
+- txtywidth: How much of the image height the grid reads, in percent.
+- patchmode: How the grid is built. Triangle Strip: one strip per column; Optimized Quads: separate triangles, merged into one quad when the grid is flat.
+- inverse: Normal: bright parts are high; Inverse: dark parts are high.
+- clamp: What happens past the edge of the image. Repeat: the image repeats; Clamp: the edge pixels are used.
+- subtexel: Texel: each point takes one pixel; Subtexel: blends between neighbouring pixels for smoother heights.
+- texelsize: Averages this many pixels in each direction for each point, smoothing the heights.
+- texcoord: The texture coordinates of the grid. None: none; Full: the texture covers the whole grid; Part: the texture follows the part of the image that is read.
+
+== Eclipse
+An elliptic ring or ring sector whose hole can be moved off centre.
+- InnerRadius1: The horizontal radius of the hole.
+- InnerRadius2: The vertical radius of the hole.
+- OuterRadius1: The horizontal radius of the outer edge.
+- OuterRadius2: The vertical radius of the outer edge.
+- HoleOffX: Moves the hole sideways (a positive value moves it to the left).
+- HoleOffY: Moves the hole up or down (a positive value moves it down).
+- HoleOffZ: Moves the hole in depth, so the ring becomes a funnel.
+- UniformNormals: Make every normal face straight forward, even when the hole is moved in depth.
+
+== Fade_Rectangle
+A rectangle whose borders fade to transparent; the fade width can be set per direction.
+- Blend Range: The width of the fading border.
+- Blend Range X: The width of the fading border left and right.
+- Blend Range Y: The width of the fading border top and bottom.
+- Lock Blend: Use Blend Range for both directions.
+- Blend Factor: How fast the border fades.
+- Color: The colour the rectangle fades with.
+
+== Filecard
+A card with a tab, like an index card.
+- Tab Position X: Where the tab is along the edge.
+- percheight: Where the tab starts on the side: the height of the lower part of the card, in percent of the card height.
+- angle: The slope of the step between the lower part and the tab.
+
+== Globe
+A sphere made for maps: a texture of the world wraps around it, and a region of it can be
+drawn (west, east, south, north).
+! Approximation: the subdivision is close to the original's, not identical.
+- Tessellation: The number of segments around the globe; there are half as many from south to north.
+- SubTessellation: Divides each segment this many times again for a smoother surface.
+
+== Graph
+A line through up to 50 points (x, y), optionally extruded to a 3D band; Start and End
+draw only a part of it (for animation).
+- Start: Where the drawn part begins, in percent.
+- End: Where the drawn part ends, in percent.
+- Line width: The width of the line.
+- 3D: Extrude the line.
+- Extrusion Depth: The depth of the extrusion.
+- StartEndInterpol: Kept for scene compatibility; has no effect.
+- backside: Kept for scene compatibility; has no effect.
+- use_vertexcolor: Kept for scene compatibility; has no effect.
+- color: Kept for scene compatibility; has no effect.
+
+== Graph2d
+A graph of values read from a data file, as lines or bars.
+! Stored only: OBC has no data source for it, so it draws nothing.
+- channel: The number of the data channel the values come from (Use Channel).
+- use: Where the values come from: a numbered data channel, or a remote source.
+- max: How much of the graph is drawn, in percent.
+- 3D: Give the graph depth.
+- bShowBack: Draw the back of the 3D graph too.
+- graphType: How the values are drawn. Graph: a filled graph; Line: a line; Bars: one bar per value.
+- constWidth: Keep the line equally thick everywhere (Line).
+- lineWidth: The width of the line, in percent (Line).
+- constLineWidth: The width of the line with Constant Width, in percent.
+- barWidth: The width of a bar, in percent of the space for one value (Bars).
+- barType: The shape of the bars: boxes or cylinders.
+- barAnimType: How the bars grow: one after another, or all together.
+- reduction: Leaves out this percentage of the points to make the graph simpler.
+- minNumPoints: The fewest points kept when points are left out.
+- bUseColors: Colour the graph by its values.
+- bColorKey: How the colours are chosen: by the value (Positive and Negative), or as a gradient.
+- fValueOffset: The value that separates the Positive colour from the Negative colour.
+- colPositive: The colour of values above Value Offset.
+- colNegative: The colour of values below Value Offset.
+- showFrame: Draw a frame around the graph.
+- fAspectRatio: The ratio of the graph's width to its height.
+- refresh: Reads the data file again.
+
+== Icosahedron
+A subdivided icosahedron, flat-faceted or rounded to a sphere.
+- Depth: How often the faces are subdivided.
+- Smooth: Smooth (sphere-like) shading.
+
+== LineChart
+A line chart from a list of values (typed in, or read from shared memory), with scaling,
+limits and animation of the values.
+- SpecifyXValues: Give x values too (DataX); without them the points are evenly spaced.
+- LineType: The shape of the line. Linear: straight lines between the values; Spline and Constrained Spline: a smooth curve.
+- LengthMode: Total: Width is the width of the whole chart; Single Line: Width is the distance between two values.
+- TesselationLength: How many pieces the smooth curve is made of (Spline types).
+- Width: The thickness of the line.
+- TesselationWidth: Kept for scene compatibility; has no effect.
+- TesselationDepth: Kept for scene compatibility; has no effect.
+- ConstWidth: Keep the line equally thick at the corners (unless Miter is on).
+- Miter: With Const. Thickness, use the plain corner joins instead of the constant-thickness ones.
+- Start: Where the drawn part of the line begins, in percent, x units or value number, as set by Selection.
+- Stop: Where the drawn part of the line ends, in percent, x units or value number, as set by Selection.
+- BevelStart: Kept for scene compatibility; has no effect.
+- BevelStop: Kept for scene compatibility; has no effect.
+- RelativeMapping: Kept for scene compatibility; has no effect.
+- ValueDependentPos: Place the child containers of values below the average under the line instead of above it (Container Offset turned the other way).
+- ContainerOffsetZ: The depth given to the child containers placed on the values (Pos. Container).
+- KeyDataPointers: Kept for scene compatibility; has no effect.
+- Pointer: Kept for scene compatibility; has no effect.
+- PointerContainer: Kept for scene compatibility; has no effect.
+- PointerPosition: Kept for scene compatibility; has no effect.
+- PointerNormalOffset: Kept for scene compatibility; has no effect.
+- PointerRotate: Kept for scene compatibility; has no effect.
+- MinPointer: Kept for scene compatibility; has no effect.
+- MinPointerContainer: Kept for scene compatibility; has no effect.
+- MaxPointer: Kept for scene compatibility; has no effect.
+- MaxPointerContainer: Kept for scene compatibility; has no effect.
+- StartPointer: Kept for scene compatibility; has no effect.
+- StartPointerContainer: Kept for scene compatibility; has no effect.
+- StopPointer: Kept for scene compatibility; has no effect.
+- StopPointerContainer: Kept for scene compatibility; has no effect.
+
+== MultiPanel
+A video-wall panel that can be bent around a vertical axis; the texture can be cropped
+per side.
+- Angle: How much the panel bends.
+- Segments: The subdivisions across.
+- bottomUV: The texture coordinate at the bottom edge of the panel.
+- topUV: The texture coordinate at the top edge of the panel.
+- leftUV: The texture coordinate at the left edge of the panel.
+- rightUV: The texture coordinate at the right edge of the panel.
+- uvRotation: Turns the texture on the panel by this angle, around the middle of the shown part.
+
+== Noggi
+A rectangle with separately bevelled or rounded corners, which can be sheared, cropped and
+drawn as an area or an outline. One of the most used geometries for boxes and panels.
+- Width: The width.
+- Height: The height.
+- Bevel (top/right): The rounding of the top-right corner.
+- Bevel (top/left): The rounding of the top-left corner.
+- Bevel (bottom/left): The rounding of the bottom-left corner.
+- Bevel (bottom/right): The rounding of the bottom-right corner.
+- Stretch: Shears the rectangle sideways (a parallelogram).
+- Geometry Type: Area (filled) or outline.
+- Inner Outline: Where an outline goes: centred, inside clockwise or counterclockwise.
+- Outline Width: The width of the outline.
+- Edge Points: Points per rounded corner.
+- Crop: Cut the shape at the four crop faces.
+- Left Crop Face: The left cutting line.
+- Right Crop Face: The right cutting line.
+- Bottom Crop Face: The bottom cutting line.
+- Top Crop Face: The top cutting line.
+
+== Nquad
+A tessellated trapezoid: different top and bottom widths, shear, depth, cropping and an
+optional border.
+- Top/Left Width: The width of the top (or left) edge.
+- Bottom/Right Width: The width of the bottom (or right) edge.
+- Shearing: Moves the top edge sideways.
+- Border Geometry: Draw a border instead of the area.
+- II: The subdivisions across.
+- JJ: The subdivisions down.
+- orientation: Top-Bottom: the two widths are the top and bottom edges; Left-Right: they are the left and right edges.
+- height: The height of the shape (its width with Left-Right).
+- texCoord: Stretch: the image covers the shape once; Tile: the image repeats at a fixed size.
+- cropH: Cuts this percentage off the top (or left) of the shape.
+- cropL: Cuts this percentage off the bottom (or right) of the shape.
+- borderH: The width of the border along the top edge (Border Geometry); the sides get the average of both border widths.
+- borderL: The width of the border along the bottom edge (Border Geometry); the sides get the average of both border widths.
+
+== POLYGON
+A polygon geometry kept for compatibility with scenes that have one.
+! A new instance draws nothing.
+
+== PieChart
+A pie chart from a list of values (typed in, or read from shared memory), with slice
+offsets, depth and animation of the values.
+- TotalSegment: The angle the whole pie covers, in degrees (360: a full circle).
+- InnerCutoff: The diameter of a hole in the middle, which turns the pie into a ring.
+- KeepProportions: Kept for scene compatibility; has no effect.
+- ConstOffset: Kept for scene compatibility; has no effect.
+- CenterOffset: Moves every piece outward from the centre by this distance.
+- PieceScaling: How Piece Size shrinks the pie. All: the pie is cut off at that share of its angle; Single: only the first piece shrinks; Fit: every piece shrinks and they close up one after another.
+- PieceSize: How much of the pieces is drawn, in percent (see Piece Scaling).
+- BevelTop: Kept for scene compatibility; has no effect.
+- BevelBottom: Kept for scene compatibility; has no effect.
+- MovePiece: The number of the piece (from 0) that is pulled out further; -1 pulls out none.
+- PieceOffset: How far the piece chosen in Move Piece is pulled out.
+- PieceHeightOffset: Kept for scene compatibility; has no effect.
+- EffectDistribution: Kept for scene compatibility; has no effect.
+- PosX: Set the x position of the child containers placed on the pieces (Pos. Container).
+- PosY: Set the y position of the child containers placed on the pieces (Pos. Container).
+- PosZ: Set the depth of the child containers placed on the pieces (Pos. Container).
+- ContainerPosZ: The depth of the child containers placed on the pieces, in percent of the pie's height.
+- Map: Kept for scene compatibility; has no effect.
+- ColorID: Kept for scene compatibility; has no effect.
+
+== Pointer
+A flat line from point 1 to point 2 with a cap at each end (an arrow head or a circle),
+like a callout pointer.
+- Cap Style Begin: The cap at the start.
+- Cap Style End: The cap at the end.
+- Circle Radius: The radius of a circle cap.
+- Point 1 x: The start, x.
+- Point 1 y: The start, y.
+- Point 2 x: The end, x.
+- Point 2 y: The end, y.
+- Arrow Length: The length of an arrow cap.
+- Arrow Width: The width of an arrow cap.
+- Circle Segments: The segments of a circle cap.
+- Joint Style: Round or mitred corners.
+
+== Rectangle
+A rectangle with optional rounded corners and a colour per corner (vertex colours).
+- Use Vertexcolors: Colour each corner with its own colour.
+- UpperLeft: The colour of the upper-left corner.
+- LowerLeft: The colour of the lower-left corner.
+- UpperRight: The colour of the upper-right corner.
+- LowerRight: The colour of the lower-right corner.
+
+== Ring
+A flat ring or ring sector (an arc band).
+- Inner Radius: The radius of the hole.
+- Outer Radius: The outer radius.
+- Angle: How much of the ring is drawn, in degrees.
+- Rotation: Where the drawn part starts, in degrees.
+
+== Roll
+A sheet that rolls up (or is wiped away) along a direction, driven by Time.
+- Time: How far the sheet is rolled; animate it.
+- Diameter: The diameter of the roll.
+- sizex: The width of the sheet.
+- sizey: The height of the sheet.
+- spiral: How much the roll tightens with each turn, so that it winds as a spiral (Cigar roll); 0 keeps the same diameter.
+- mode: How the sheet is subdivided. Segments: one band per step across the roll direction; Mesh: the bands are also split along the roll.
+- style: Cigar roll: the sheet rolls up into a tube; Wipe: the sheet turns over once and lies flat again on top of itself.
+- outline: Kept for scene compatibility; has no effect.
+
+== ScatterChart
+A scatter chart: copies of a template container placed at the data points.
+! Approximation: without a template container the points are not drawn.
+- SpecifyXValues: Take the x positions from DataX; off, the points are evenly spaced over Width.
+- DataZPosition: Place the copies in depth by the DataZ values.
+- Container: The template container that is copied to each data point.
+- UseChildContainer: Kept for scene compatibility; has no effect.
+- DataZSizeX: Scale the copies across by their DataZ value, relative to the largest one.
+- DataZSizeY: Scale the copies in height by their DataZ value, relative to the largest one.
+- DataZSizeZ: Scale the copies in depth by their DataZ value, relative to the largest one.
+- FitWidth: Squeeze the x positions into the middle part of Width.
+- AnimatePosition: Kept for scene compatibility; has no effect.
+- AnimateScaling: How Total Length reveals the copies. None: not at all; XYZ: they grow one after another; Y: they grow in height only.
+- TotalLength: How much of the chart is revealed, in percent (with Animate Scaling).
+
+== Scroller
+A ticker area in which elements scroll or flip.
+! Approximation: the area's outline is drawn; scrolling elements need a ticker feed, which
+! OBC does not have.
+- source: Kept for scene compatibility; has no effect.
+- layer: Kept for scene compatibility; has no effect.
+- width: The width of the scroll region (its outline is drawn with the bounds shown).
+- height: The height of the scroll region (its outline is drawn with the bounds shown).
+- speed: Kept for scene compatibility; has no effect.
+- minSpacing: Kept for scene compatibility; has no effect.
+- padding: Kept for scene compatibility; has no effect.
+- startPosition: Kept for scene compatibility; has no effect.
+- flipInterval: Kept for scene compatibility; has no effect.
+- playedOut: Kept for scene compatibility; has no effect.
+- playedOutElement: Kept for scene compatibility; has no effect.
+- playedOutHorizontal: Kept for scene compatibility; has no effect.
+- playedOutVertical: Kept for scene compatibility; has no effect.
+- preload_cache: Kept for scene compatibility; has no effect.
+- trigger_director: Kept for scene compatibility; has no effect.
+- startWithPadding: Kept for scene compatibility; has no effect.
+- no_padding_on_empty: Kept for scene compatibility; has no effect.
+- softInit: Kept for scene compatibility; has no effect.
+- trigger: Kept for scene compatibility; has no effect.
+
+== Sphere
+A sphere, optionally open (a part of it).
+- Open Angle: How much of the sphere is left open, in degrees.
+- Rotation: Turns the sphere around its axis, in degrees.
+- Texture: How the texture is mapped.
+
+== SplinePath
+A tube or flat band along a path of editable nodes, with an optional arrow head.
+- Node: The node the X, Y, Z fields edit.
+- Add: Adds a node.
+- Move: Moves the node to X, Y, Z.
+- Remove: Removes the node.
+- Clear: Removes every node.
+- Arrow: Put an arrow head at the end of the path.
+- ArrowLength: The length of the arrow head.
+- ArrowWidth: The width of the arrow head.
+- TextureStretchingMode: How the texture runs along the path. Width+Length: stretched once over the drawn length; Width: repeated every Width units; -: not spread along the path.
+
+== SplineStrip
+A shape swept along stored nodes, with markers at the nodes.
+- Add Node: Adds a node at X, Y, Z.
+- Move Node: Moves the selected node.
+- Remove Node: Removes the selected node.
+- PathNodeIndex: The number of the node Move Node changes, counted from 0; it reads back as the number of nodes.
+- TC: The time code stored with a node that is added or moved.
+- InteractiveMode: Kept for scene compatibility; has no effect.
+- InteractiveOrientation: Kept for scene compatibility; has no effect.
+- NodeSize: Kept for scene compatibility; has no effect.
+- Storage: The list of nodes as text: x y z and a time code per node, each ending with #.
+- ClearStorage: Removes every node.
+- UseTimecode: Kept for scene compatibility; has no effect.
+- TCCurrent: Kept for scene compatibility; has no effect.
+- TCStart: Kept for scene compatibility; has no effect.
+- TCReference: Kept for scene compatibility; has no effect.
+- PathSteps: The number of steps the drawn part of the path is divided into.
+- UseThreshold: Kept for scene compatibility; has no effect.
+- PathStart: Where along the path the strip begins, as a distance from the first node.
+- PathLength: How long the drawn part of the path is; 0 draws to the end.
+- PathAlignment: Kept for scene compatibility; has no effect.
+- SurfaceOffset: Kept for scene compatibility; has no effect.
+- UseSurfaceNormal: Kept for scene compatibility; has no effect.
+- ShowPath: Kept for scene compatibility; has no effect.
+- ShapeType: Static: the shape keeps its size; Organic: its size swells and shrinks in waves along the path.
+- ShapeWidth: The width of the shape swept along the path.
+- ShapeHeight: The height of the shape swept along the path (tube and box shapes).
+- ShapeTessellation: The number of sides of the round shape (0: eight).
+- ShapeRotation: Turns the shape around the path, in degrees.
+- ShapeOrientation: Which way is up for the shape: Free takes it from the path; XZ, YZ and YX keep it fixed to one axis.
+- TranslateVerticesToTerrain: Kept for scene compatibility; has no effect.
+- FlipNormals: Turn the normals the other way round (the inside lit instead of the outside).
+- BackfaceCulling: Kept for scene compatibility; has no effect.
+- OrganicAmplitude: How much the size changes in the Organic waves, in percent.
+- OrganicSpeed: Shifts the Organic waves along the path; animate it to make them travel.
+- OrganicPeriodsLength: The length of one Organic wave along the path.
+- Termination: Close the strip with a cap at the beginning, the end or both.
+- Arrow: Put an arrow head at the beginning, the end or both.
+- ObjectWidth: The width of the caps and arrow heads (at least 5).
+- ObjectHeight: Kept for scene compatibility; has no effect.
+- ObjectLength: The length of the caps and arrow heads; it always reads back as -0.001, so they lie flat at the ends.
+- ObjectTessellation: The number of sides of the caps and arrow heads (0: eight).
+- GenerateTextureCoordinates: Kept for scene compatibility; has no effect.
+- StretchTexture: Stretch the texture once over the drawn length; off, it repeats every Shape Width.
+- RegularSampling: Kept for scene compatibility; has no effect.
+- DrawMode: Kept for scene compatibility; has no effect.
+- BufferGeometry: Kept for scene compatibility; has no effect.
+- ChildDistance: Kept for scene compatibility; has no effect.
+- RotateChild: Kept for scene compatibility; has no effect.
+- Tolerance: Kept for scene compatibility; has no effect.
+
+== Spring
+A helical tube (a spring) with caps.
+- Turns: The number of turns.
+- Gradient: The rise per turn.
+- DiameterTorus: The diameter of the coil.
+- DiameterCross: The thickness of the tube.
+
+== Star
+A star with a number of tips, optionally with a star-shaped hole.
+- Corners/Tips: The number of tips.
+- Star Radius: The outer radius.
+- Star Inner Radius Factor: The inner radius, as a factor of the outer one.
+- HoleRadius: The outer radius of the star-shaped hole (with Hole).
+- HoleInnerFactor: The inner radius of the hole, as a factor of its outer radius: the hole's radius divided by this value.
+
+== StockChart
+A stock (candlestick) chart from open, close, high and low values.
+- KeyOpen: Kept for scene compatibility; has no effect.
+- KeyClose: Kept for scene compatibility; has no effect.
+- KeyHigh: Kept for scene compatibility; has no effect.
+- KeyLow: Kept for scene compatibility; has no effect.
+- KeyChangeType: Kept for scene compatibility; has no effect.
+- DataOpen: The opening values, one per candle, separated by Data Delim.
+- DataClose: The closing values, one per candle, separated by Data Delim.
+- DataHigh: The highest values, one per candle, separated by Data Delim.
+- DataLow: The lowest values, one per candle, separated by Data Delim.
+- DataChangeType: Kept for scene compatibility; has no effect.
+- DataOpenFit: Change the opening values by their Scale and Offset (or fit them with Data Auto Scale).
+- DataOpenScale: Multiplies the opening values (with Data Open Fit).
+- DataOpenOffset: Added to the opening values (with Data Open Fit).
+- DataCloseFit: Change the closing values by their Scale and Offset (or fit them with Data Auto Scale).
+- DataCloseScale: Multiplies the closing values (with Data Close Fit).
+- DataCloseOffset: Added to the closing values (with Data Close Fit).
+- DataHighFit: Change the highest values by their Scale and Offset (or fit them with Data Auto Scale).
+- DataHighScale: Multiplies the highest values (with Data High Fit).
+- DataHighOffset: Added to the highest values (with Data High Fit).
+- DataLowFit: Change the lowest values by their Scale and Offset (or fit them with Data Auto Scale).
+- DataLowScale: Multiplies the lowest values (with Data Low Fit).
+- DataLowOffset: Added to the lowest values (with Data Low Fit).
+- DrawOpen: Draw the opening value; off, the body runs from the closing value to the high and the lower wick up to the opening value.
+- DrawClose: Draw the closing value; off, the body runs from the low to the opening value and the upper wick from the closing value.
+- DrawHigh: Draw the upper wick (up to the high).
+- DrawLow: Draw the lower wick (down to the low).
+- UseChangeType: Kept for scene compatibility; has no effect.
+- ChangeTypeValue: Kept for scene compatibility; has no effect.
+- CandleCorners: Kept for scene compatibility; has no effect.
+- WickCorners: Kept for scene compatibility; has no effect.
+- WidthScaling: Single Candle: Candle Width is the width of one candle; Fit: it is the width of all candles together.
+- CandleWidth: The width of one candle, or of all candles together with Fit.
+- CandleGapRatio: The gap between two candles, in percent of the candle width.
+- CandleWickRatio: The width of the wicks, in percent of the candle width.
+- BevelCandle: Kept for scene compatibility; has no effect.
+- BevelCandleTop: Kept for scene compatibility; has no effect.
+- BevelCandleBottom: Kept for scene compatibility; has no effect.
+- BevelCandleSize: Kept for scene compatibility; has no effect.
+- BevelCandleSteps: Kept for scene compatibility; has no effect.
+- BevelWick: Kept for scene compatibility; has no effect.
+- BevelWickTop: Kept for scene compatibility; has no effect.
+- BevelWickBottom: Kept for scene compatibility; has no effect.
+- BevelWickSize: Kept for scene compatibility; has no effect.
+- BevelWickSteps: Kept for scene compatibility; has no effect.
+- TotalLength: Kept for scene compatibility; has no effect.
+- UseVertexColors: Colour the candles and wicks with the colours below.
+- BullCandleColor: The colour of candles that close higher than they open.
+- BearCandleColor: The colour of candles that do not close higher than they open.
+- WickColorStyle: High/Low: the upper and lower wicks have their own colours; Bull/Bear: the wicks take the bull or bear wick colour of their candle.
+- HighWickColor: The colour of the upper wicks (High/Low style).
+- LowWickColor: The colour of the lower wicks (High/Low style).
+- BullWickColor: The colour of the wicks of rising candles (Bull/Bear style).
+- BearWickColor: The colour of the wicks of falling candles (Bull/Bear style).
+- OpenPointers: Kept for scene compatibility; has no effect.
+- OpenMinPointer: Kept for scene compatibility; has no effect.
+- OpenMinPointerContainer: Kept for scene compatibility; has no effect.
+- OpenMaxPointer: Kept for scene compatibility; has no effect.
+- OpenMaxPointerContainer: Kept for scene compatibility; has no effect.
+- ClosePointers: Kept for scene compatibility; has no effect.
+- CloseMinPointer: Kept for scene compatibility; has no effect.
+- CloseMinPointerContainer: Kept for scene compatibility; has no effect.
+- CloseMaxPointer: Kept for scene compatibility; has no effect.
+- CloseMaxPointerContainer: Kept for scene compatibility; has no effect.
+- HighPointers: Kept for scene compatibility; has no effect.
+- HighMinPointer: Kept for scene compatibility; has no effect.
+- HighMinPointerContainer: Kept for scene compatibility; has no effect.
+- HighMaxPointer: Kept for scene compatibility; has no effect.
+- HighMaxPointerContainer: Kept for scene compatibility; has no effect.
+- LowPointers: Kept for scene compatibility; has no effect.
+- LowMinPointer: Kept for scene compatibility; has no effect.
+- LowMinPointerContainer: Kept for scene compatibility; has no effect.
+- LowMaxPointer: Kept for scene compatibility; has no effect.
+- LowMaxPointerContainer: Kept for scene compatibility; has no effect.
+
+== Torus
+A torus (a ring-shaped tube).
+- Radius cross section: The radius of the tube.
+
+== Triangle
+A triangle given by its three corners, with an optional colour per corner.
+- X1 = X2: Keep corner 1 and 2 on the same x.
+- Use Vertexcolors: Colour each corner with its own colour.
+
+== TrioScroll
+A credits scroll area: its elements are laid out one after the other in a scroll region.
+! Approximation: the layout and the region's outline are drawn; the scroll itself (start,
+! stop, continue) does not run.
+- width: The width of the scroll area; a crawl enters at its edge.
+- height: The height of the scroll area; a roll enters at its edge.
+- speed: Kept for scene compatibility; has no effect.
+- targetTime: Kept for scene compatibility; has no effect.
+- totalTime: Kept for scene compatibility; has no effect.
+- spacing: Extra space added after every element.
+- autostart: Kept for scene compatibility; has no effect.
+- progress: Kept for scene compatibility; has no effect.
+- animateProgress: Kept for scene compatibility; has no effect.
+- startPos: Moves the elements along the scroll direction before the scroll begins.
+- alignment: How the elements line up across the scroll direction. None: centred as they are; Left/Bottom: by their left (or bottom) edge; Center: centred; Right/Top: by their right (or top) edge.
+- endDirector: Kept for scene compatibility; has no effect.
+- showAdvanced: Kept for scene compatibility; has no effect.
+- elementData: Kept for scene compatibility; has no effect.
+- currentPos: The current scroll position; it shows the Start Position.
+- command: Kept for scene compatibility; has no effect.
+- commandResult: Kept for scene compatibility; has no effect.
+- reload: Kept for scene compatibility; has no effect.
+- start: Kept for scene compatibility; has no effect.
+- execCommand: Kept for scene compatibility; has no effect.
+
+== Wall
+A vertical strip along an elliptic arc, like a curved wall.
+- front: Bend the wall toward the front instead of the back.
+
+== Wave
+A grid moved by a wave, or by an envelope like a flag in the wind.
+- amplitude: The height of the wave.
+- length: The length of one wave.
+- offset: Moves the wave along; animate it.
+- sizex: The width of the grid.
+- sizey: The height of the grid.
+- tessel: How finely the grid is subdivided; more gives a smoother wave.
+- geom: Circular: the wave spreads in rings around the reference point; Linear: it runs in straight fronts out from a line through the reference point.
+- strx: Stretches the wave across, in percent.
+- stry: Stretches the wave up and down, in percent.
+- centx: The x position of the point the wave starts from.
+- centy: The y position of the point the wave starts from.
+- angle: The direction of the straight wave fronts, in degrees (Linear).
+- damp: How the wave dies away with the distance from the reference point. Off: not at all; Linear: evenly; Log1: quickly at first; Log2: slowly at first.
+- dampv: The distance at which the damped wave has died away completely.
+- inv: Turn the wave upside down.
+- dis: Send one wave packet shaped by the envelopes out from the reference point as time runs; off, an endless wave.
+- veg: Kept for scene compatibility; has no effect.
+- eg1: The upper envelope of the wave packet: x y pairs, x the distance behind the front and y the height in percent of the amplitude.
+- eg2: The lower envelope of the wave packet: x y pairs, x the distance behind the front and y the depth in percent of the amplitude.
+- res: A table of the wave packet's shape, worked out from the envelopes; for reading only.
+- time: The time of the wave; animate it to make the wave travel.
+- init: Kept for scene compatibility; has no effect.
+- debug: Kept for scene compatibility; has no effect.
+
+# ---------------------------------------------------------------------------------------
+# Container plugins
+# ---------------------------------------------------------------------------------------
+
+== 2DFollow
+Places its container on a 2D Ribbon at a position along the ribbon's path, optionally
+turned with the path.
+- Path Position: Where on the path the container is, in percent.
+- 2DRibbon Container: The container with the 2D Ribbon.
+- Keep Orientation: Do not turn with the path.
+- Progress Mode: Path Position counts along the length or by control points.
+- Position Wrap: Beyond the ends: interpolate, stop at the end or repeat.
+- Set Remote Container: Follow the ribbon of 2DRibbon Container (off: the parent's).
+- Translation Offset: Moves the container off the path.
+- Orientation Offset: An extra rotation, in degrees.
+
+== Advanced_Counter
+Shows a number as the text of its container, formatted with a mask (decimals, leading
+blanks, sign, separators). Animate the value to count up or down.
+- Use Integers: Count in whole numbers (Value (Int.)) instead of decimals (Value (Dec.)).
+- Value (Dec.): The number, with decimals.
+- Value (Int.): The number, whole.
+- Leading blanks: Fill the number with spaces to the width of the mask.
+- Force prefix: Always show the sign.
+- Decimal separator: The character between the whole and the decimal part.
+- Format mask: The number format, e.g. 0000.00.
+- Delete unneccessary commas: Leave out trailing zeros and the separator they leave.
+
+== AlignTextByCharacter
+Lines up the lines of a Modern text on a character (for example the decimal point).
+- Token: The character the lines are aligned on.
+! Modern text only.
+
+== AnalogWatch
+Turns its container like a hand of a clock (hours, minutes or seconds) following the
+local time.
+- Smooth: Turn continuously instead of in steps.
+- Offset (degree): An extra rotation.
+
+== AreaStackMgr
+Stacks the Area Chart geometries of its children on top of each other and shares their
+scaling.
+- Type: The shape of the top edge of every stacked chart. Linear: straight lines between the values; Spline and Constrained Spline: a smooth curve; Staircase: a flat step per value.
+- StairWidth: Total: Width is the width of the whole chart; Gap/Stair: Width is the distance between two values. Set on every stacked chart.
+- TesselationWidth: How many pieces the smooth curve of every stacked chart is made of (Spline types).
+- Start: Where the drawn part of every stacked chart begins, in percent, x units or value number, as set by Selection.
+- Stop: Where the drawn part of every stacked chart ends, in percent, x units or value number, as set by Selection.
+
+== AutoRotate
+Turns its container continuously around an axis, with ease in and out, or back and forth
+(ping-pong).
+- Velocity: The speed, in degrees per frame.
+- Ease in: Starts the rotation.
+- Ease out: Stops the rotation.
+! Approximation: modelled from the plugin's documentation.
+- Axis: The axis of the rotation.
+- Ease In (frames): How long the start takes.
+- Ease Out (frames): How long the stop takes.
+- Starting Angle: The angle at the start.
+- Ping Pong Mode: Turn back and forth between two angles.
+- Ping Pong Angle 1: The first angle.
+- Ping Pong Angle 2: The second angle.
+- Continue: Continues after Halt.
+- Halt: Stops at once.
+
+== Autofollow
+Places its container next to a reference container (the previous one by default), at a
+distance, in a direction: lists of items that follow each other when their size changes.
+- Reference container: The container to follow: the previous one in the tree, the first one, or Other container.
+- Other container: The container to follow (with Reference container Other).
+- Default distance (Min. rel.): The gap between the two.
+- Direction: The axis along which the container follows.
+- Ignore hidden containers: Skip hidden references.
+- X previous center: The point of the reference container followed on x.
+- Y previous center: The point of the reference container followed on y.
+- Z previous center: The point of the reference container followed on z.
+- Progress (%): How far the container has moved to its place; animate it.
+- Maximum distance (abs.): The largest gap allowed (0: no limit).
+- Follow negative: Follow in the negative direction.
+- Ignore default distance on hide: No gap when the reference is hidden.
+- X local center: The point of this container that is placed, on x.
+- Y local center: The point of this container that is placed, on y.
+- Z local center: The point of this container that is placed, on z.
+
+== BackGroundClip
+A scene plugin that plays an image sequence behind the scene.
+! Stored only: OBC has no image-sequence loader; nothing is loaded or played.
+- playMode: How the sequence plays. Once: to the end and stops; Loop: over and over; Swing: forwards and backwards.
+- playSpeed: The play speed, in percent of normal.
+- m_iAdvance: Show the advanced parameters.
+- standAlone: Treat the file as one image, not as part of a sequence.
+- m_iFirstImage: The number of the first image loaded.
+- m_iNofImagesToLoad: How many images are loaded (0: all).
+- m_iCropImage: Cut the images down to Left, Right, Bottom and Top.
+- m_fCropLeft: The left edge of the part kept, in percent of the image width.
+- m_fCropRight: The right edge of the part kept, in percent of the image width.
+- m_fCropBottom: The bottom edge of the part kept, in percent of the image height.
+- m_fCropTop: The top edge of the part kept, in percent of the image height.
+- m_iScaleFactorImage: Scale the images by Scale (%) when they are loaded.
+- m_fScaleFactor: How much the images are scaled when loaded, in percent.
+- m_iKeepUnder: Scale the images down so they are no larger than this many pixels (No: keep their size).
+- m_chBaseClipPath: The folder the image sequence is loaded from.
+- m_iExternalRemote: Take the images from an external weather source.
+
+== BackgroundImage
+A scene plugin that draws an image behind the whole scene.
+- Image: The image.
+- Key: Include the image in the key signal.
+
+== Bar
+Presenter: maps a value onto its container's position, rotation, scale or a parameter, as
+one bar of a chart.
+- Value: The value shown.
+- Bar Min: The value of the smallest bar.
+- Bar Max: The value of the largest bar.
+- standalone: Use the plugin's own Value instead of the one given by a Bar Values or Bar Value plugin above it; without either nothing is shown.
+- ObjMin: What the container gets for the Bar Min value (the low end of the output range).
+- ObjMax: What the container gets for the Bar Max value (the high end of the output range).
+- ParamType: What the value drives. Param: a geometry parameter named in Param Name; Position, Rotation, Scale: that transformation of the container; Text: the container's text; Alpha: nothing yet.
+- ParamName: The name of the geometry parameter set by the value (Param Type Param).
+- PosParam: The axis of the position set by the value (Param Type Position).
+- TextParam: How the value is written as text (Param Type Text). Integer: rounded to a whole number; Float: two decimals; Formatted: not written.
+
+== BarStackMgr
+Stacks the Bar Chart geometries of its children on top of each other and shares their
+scaling.
+- BarWidth: The width of one bar (Chart Width Single Bar) or of all the bars together (Total), set on every stacked chart.
+- BarMaxWidth: The largest width a bar may get, however few values there are; set on every stacked chart.
+- BarDepth: Kept for scene compatibility; has no effect.
+- BarGapRatio: The gap between two bars, in percent of the bar width; set on every stacked chart.
+- DrawZero: Kept for scene compatibility; has no effect.
+- TesselationLength: Kept for scene compatibility; has no effect.
+- ProgressMode: How Start and Stop reveal the stacked charts. Bars: the bars grow one after another; Chart X: the chart is uncovered from left to right; Chart Y: all bars grow together.
+- Start: Where the revealed part of every stacked chart begins, in percent.
+- TotalLength: Where the revealed part of every stacked chart ends, in percent (at most 100).
+
+== BarValue
+Presenter: one value that the Bar plugins below it show, with a threshold that can run a
+command.
+! Approximation: the threshold commands are not run.
+- BarMin: Kept for scene compatibility; has no effect.
+- BarMax: The value of the largest bar, given to every Bar plugin below.
+- value: The value given to every Bar plugin below.
+- effectCounters: Kept for scene compatibility; has no effect.
+- TriggerType0: Kept for scene compatibility; has no effect.
+- command0: Kept for scene compatibility; has no effect.
+- TriggerType1: Kept for scene compatibility; has no effect.
+- command1: Kept for scene compatibility; has no effect.
+- TriggerType2: Kept for scene compatibility; has no effect.
+- command2: Kept for scene compatibility; has no effect.
+- TriggerType3: Kept for scene compatibility; has no effect.
+- command3: Kept for scene compatibility; has no effect.
+- TriggerType4: Kept for scene compatibility; has no effect.
+- command4: Kept for scene compatibility; has no effect.
+
+== BarValues
+Presenter: the values of up to 25 bars, for the Bar plugins of the children.
+- Num Bars: How many bars.
+- Auto Max: Take the largest value as the maximum.
+- BarMax: The value of the largest bar, given to every bar (Auto Max Manual).
+- BarMin: The value of the smallest bar, given to every bar.
+- Bar_Anim: Grows the bars one after another; each whole step fully raises one more bar (0: none, Num Bars: all).
+
+== BoundingActions
+Runs commands with the size of its container's bounding box, scaled and offset (for
+example to size a background).
+- (text box): The commands; the placeholders are replaced by the box's size and centre.
+- Scale X: Multiplies the width.
+- Scale Y: Multiplies the height.
+- Scale Z: Multiplies the depth.
+- Offset X: Added to the width.
+- Offset Y: Added to the height.
+- Offset Z: Added to the depth.
+- commands: The commands run when the box changes, one per line or separated by semicolons; %dx, %dy and %dz are replaced by the scaled width, height and depth, %xbool, %ybool and %zbool by 1 when that size is above zero.
+
+== BoundingBox
+Gives its container a bounding box of its own (for Autofollow, Justifier, …).
+- Set to Standard: Takes the current bounding box.
+! Approximation: the box is stored; the renderer still uses the container's own box.
+- X_Left_Bottom_Back: The left edge of the box.
+- Y_Left_Bottom_Back: The bottom edge of the box.
+- Z_Left_Bottom_Back: The back edge of the box.
+- X_Right_Top_Front: The right edge of the box.
+- Y_Right_Top_Front: The top edge of the box.
+- Z_Right_Top_Front: The front edge of the box.
+
+== Browser
+Shows a web page as the container's texture.
+! Stored only: OBC has no web engine; no page is loaded.
+- url: The address of the web page to show.
+- tex_width: The width of the page texture, in pixels.
+- tex_height: The height of the page texture, in pixels.
+- allow_popups: Let the page open pop-up windows.
+- disable_javascript: Turn off scripts on the page.
+- generate_mipmaps: Build mipmaps for the page texture, for smoother results when it is shown small.
+- snapfile: Where the snapshot of the page is saved.
+- snap: Saves a picture of the page to the Snapshot Filename.
+- goback: Goes back to the previous page.
+- goforward: Goes forward to the next page.
+- reload: Loads the page again.
+- zoomin: Zooms into the page.
+- zoomout: Zooms out of the page.
+- zoomreset: Sets the page zoom back to normal.
+- zoom: The zoom level of the page.
+- scrollbyx: How far ScrollBy scrolls the page sideways, in pixels.
+- scrollbyy: How far ScrollBy scrolls the page up or down, in pixels.
+- scrollby: Scrolls the page by ScrollBy X and ScrollBy Y.
+- javascript: The script that Execute runs in the page.
+- javascriptfunction: The name of the script function the page calls to send values back to the scene.
+- disable_native_mouse: Ignore mouse input on the output window; only the buttons below act on the page.
+- disable_touch: Ignore touch input.
+- u: The horizontal position of the mouse actions below, from 0 (left) to 1 (right).
+- v: The vertical position of the mouse actions below, from 0 (top) to 1 (bottom).
+- leftclick: Clicks the left button at the mouse position.
+- leftdown: Presses the left button at the mouse position.
+- leftup: Releases the left button at the mouse position.
+- rightdown: Presses the right button at the mouse position.
+- rightup: Releases the right button at the mouse position.
+- mousemove: Moves the mouse to the mouse position.
+- wheelup: Scrolls the mouse wheel up.
+- wheeldown: Scrolls the mouse wheel down.
+- wheelleft: Scrolls the mouse wheel to the left.
+- wheelright: Scrolls the mouse wheel to the right.
+- proxyuser: The user name for the proxy server.
+- proxypass: The password for the proxy server.
+- EnableEventsFromShmem: Take input events for the page from shared memory.
+- ShmemVarName: The shared memory key the input events are read from.
+- multitouch: Pass several touch points to the page at once.
+
+== CFx2DFollow
+Container effect: places the children along a 2D Ribbon, one after the other.
+- m_fKerningScale: Extra space between two children along the path (Relative positioning).
+- m_nMirror: Run the path backwards, so the children are placed from the start against its direction.
+- m_fTranslationOffset: Moves the children sideways off the path, along its normal.
+
+== CFxAlpha
+Container effect: fades the children in or out one after the other as Progress runs.
+- Alpha Begin %: The alpha before the effect.
+- Alpha End %: The alpha after the effect.
+! Approximation: the Wave and Random orders are close to the original's, not identical.
+
+== CFxArrange
+Container effect: places the children on a circle, a line or a wave.
+! Approximation: some spacing and wave settings are modelled from the documentation.
+- offset: Moves the children along the circle or the wave, in percent of a full turn of the circle.
+- scale: The spacing of the children along the circle or the wave, in percent of their distance in the container (Relative positioning).
+- shift: Kept for scene compatibility; has no effect.
+- damping: Kept for scene compatibility; has no effect.
+- orientation: Kept for scene compatibility; has no effect.
+- justify: Kept for scene compatibility; has no effect.
+- bbos_offset: The part of a child's width counted when it is turned to the circle (Align) and when Absolute positioning spreads the children.
+
+== CFxColor
+Container effect: changes the colour of the children one after the other.
+! Approximation: the Random order is OBC's own.
+- ColorBegin: The colour of the children before the effect.
+
+== CFxExplode
+Container effect: throws the children apart.
+! Approximation: the directions and spin come from OBC's own random generator.
+- duration: How far the explosion has run when the effect is complete; longer means the children fly further.
+- opening_angle: The angle of the cone the children fly out in, in degrees (360: in every direction).
+- rotate_x: Tilts the direction of the explosion about the x axis, in degrees.
+- rotate_y: Turns the direction of the explosion in the picture plane, in degrees.
+- force: The speed the children fly out with.
+- force_spread: How much the speed varies from child to child, in percent (0: all equally fast).
+- gravity: Pulls the flying children down (negative values push them up).
+- rotation_force: How fast the children spin as they fly (Use Rotation).
+- show_force: Kept for scene compatibility; has no effect.
+- random_seed: The start value of the random directions and speeds; another seed gives another explosion.
+
+== CFxJitterAlpha
+Container effect: random alpha per child.
+! Approximation: OBC's own random generator.
+- alpha_min: The lowest alpha a child can get, in percent.
+- alpha_max: The highest alpha a child can get, in percent.
+
+== CFxJitterColor
+Container effect: random colour per child.
+! Approximation: OBC's own random generator.
+- ColorBegin: The colour the random mix starts from.
+
+== CFxJitterPos
+Container effect: random offset per child.
+! Approximation: OBC's own random generator.
+- range: How far the children may move, on every axis used (Lock Axis on).
+- range_x: How far the children may move on x (Lock Axis off).
+- range_y: How far the children may move on y (Lock Axis off).
+- range_z: How far the children may move on z (Lock Axis off).
+
+== CFxJitterScale
+Container effect: random scale per child.
+! Approximation: OBC's own random generator.
+- min: The smallest scale a child can get, on every axis used (Lock Axis on).
+- max: The largest scale a child can get, on every axis used (Lock Axis on).
+- min_x: The smallest scale on x (Lock Axis off).
+- max_x: The largest scale on x (Lock Axis off).
+- min_y: The smallest scale on y (Lock Axis off).
+- max_y: The largest scale on y (Lock Axis off).
+- min_z: The smallest scale on z (Lock Axis off).
+- max_z: The largest scale on z (Lock Axis off).
+
+== CFxPlusPlus
+Container effect: moves, scales and turns the children along curves as Progress runs.
+! Approximation: without a Pathfinder on the container the default curve is used.
+- iSchemeType: Where the children sit on the path. In -> In and In -> Out: they start at Path Position and spread forward; Out -> In and Out -> Out: they spread backwards and end at Path Position.
+- alpha_curve: The curve of the alpha over the path, as pairs of path position (0 to 1) and alpha (0 to 1).
+- position_x_rotate: Kept for scene compatibility; has no effect.
+- position_y_rotate: Kept for scene compatibility; has no effect.
+- position_z_rotate: Kept for scene compatibility; has no effect.
+- position_spread: How much of the path the children are spread over, in percent, from the first child to the last.
+- position_autoalign: Above 0, turns every child to the direction of the path.
+- scale_max_x: The x scale a child gets where the x scale curve is 1.
+- scale_max_y: The y scale a child gets where the y scale curve is 1.
+- scale_max_z: The z scale a child gets where the z scale curve is 1.
+- rotation_max_x: The rotation about x, in degrees, a child gets where its rotation curve is 1.
+- rotation_max_y: The rotation about y, in degrees, a child gets where its rotation curve is 1.
+- rotation_max_z: The rotation about z, in degrees, a child gets where its rotation curve is 1.
+- EnablePosition: Off: the children keep their own positions; Spline and Global: they are placed on the path.
+- EnableScale: Off: the children keep their own scale; Spline and Global: they are scaled by the scale curves.
+- EnableRotation: Off: the children keep their own rotation; Spline and Global: they are turned by the rotation curves.
+- EnableColor: Off: the children keep their own colour; Spline and Global: children without a material take the colour curve.
+- EnableAlpha: Off: the children keep their own alpha; Spline and Global: they take the alpha curve.
+- return_value: Kept for scene compatibility; has no effect.
+- scale_x_spline: Kept for scene compatibility; has no effect.
+- scale_y_spline: Kept for scene compatibility; has no effect.
+- scale_z_spline: Kept for scene compatibility; has no effect.
+- rotation_x_spline: Kept for scene compatibility; has no effect.
+- rotation_y_spline: Kept for scene compatibility; has no effect.
+- rotation_z_spline: Kept for scene compatibility; has no effect.
+- alpha_spline: Kept for scene compatibility; has no effect.
+- reset_rotation_x: Kept for scene compatibility; has no effect.
+- reset_rotation_y: Kept for scene compatibility; has no effect.
+- reset_rotation_z: Kept for scene compatibility; has no effect.
+- reset_scale_x: Kept for scene compatibility; has no effect.
+- reset_scale_y: Kept for scene compatibility; has no effect.
+- reset_scale_z: Kept for scene compatibility; has no effect.
+- reset_alpha: Kept for scene compatibility; has no effect.
+
+== CFxRotate
+Container effect: turns the children one after the other.
+! Approximation: the Random order is OBC's own.
+
+== CFxScale
+Container effect: scales the children one after the other.
+! Approximation: the Random order is OBC's own.
+
+== CircleArrange
+Places the children on rings (a circle or an arc), optionally turned towards the centre.
+- Number of Rows: The number of rings.
+- Inner Radius: The radius of the innermost ring.
+- Outer Radius: The radius of the outermost ring.
+- Orientate: Turn each child towards the centre.
+- Rebuild Containerlist: Reads the children again.
+! Approximation: with more than two rings.
+- Number of Elements: How many children are placed.
+- Distribution: Equal distance between children, or children spread over the arc.
+- Start Angle: Where the arc starts, in degrees.
+- End Angle: Where the arc ends, in degrees.
+
+== ClockRotation
+Turns its container by the time: seconds, minutes or hours on one axis.
+- clockUnit: Which hand of the clock the container is: Seconds, Minutes or Hours of the local time.
+- rotationAxis: The axis the container turns about.
+- motionType: How the seconds hand moves. Digital: it jumps once a second; Chrono: it sweeps smoothly.
+
+== Cloner
+Draws copies of the first child in a grid, on an ellipse or on a sphere.
+- Clones Count: The number of copies.
+! Approximation: some layouts on the XZ and YZ planes; the Bounding Box step mode works
+! as Step.
+- NumRows: The number of rows of copies (Matrix), of rings (Ellipse) or of pitch steps (Sphere).
+- NumCols: The number of copies in a row (Matrix), around a ring (Ellipse) or of azimuth steps (Sphere).
+- Plane: The plane the copies are laid out in.
+- dx: The step between two columns (Matrix); on an ellipse, how much R1 grows per row.
+- dy: The step between two rows (Matrix); on an ellipse, how much R2 grows per row.
+- dz: The depth step between two columns (Matrix).
+- stepMode: Step: the deltas are the distance between two copies; Bounding Box is laid out as Step in OBC.
+- R1: The first radius of the ellipse.
+- R2: The second radius of the ellipse.
+- minAngle: The angle of the first copy on the ellipse, in degrees.
+- maxAngle: The angle of the last copy on the ellipse, in degrees.
+- offAngle: An extra turn of every copy on the ellipse, in degrees.
+- minAz: The azimuth of the first column on the sphere, in degrees.
+- maxAz: The azimuth of the last column on the sphere, in degrees.
+- minPi: The pitch of the first row on the sphere, in degrees.
+- maxPi: The pitch of the last row on the sphere, in degrees.
+- RecursiveRename: Rename the containers inside each copy too, not only the copy itself.
+- RemoveExcess: Delete the copies beyond Clones Count instead of hiding them.
+- RemoveAll: Deletes every copy, keeping only the first child.
+- RemoveOnlyExcess: Deletes the hidden copies beyond Clones Count.
+
+== Cobra
+Renames containers by search and replace, with an optional index.
+- Replace: Runs the renaming.
+- search: The text to look for in the container names.
+- posi: Where the search text must be in a name. Begin: at the start; End: at the end; Any: anywhere (the first time it occurs).
+- replace: The text that replaces the search text; with Add Index, # marks where the index goes.
+- level: Which containers are renamed. Same: the ones after this container on its level; Down: its direct children; Tree: this container and everything below it.
+- index: Add a running number to every renamed container, in place of the # signs in Replace with or after it.
+- reverse: Count the index down instead of up.
+
+== Coco
+Makes copies of its container.
+- Number of Copies: How many copies.
+- Execute: Makes the copies.
+! Approximation: OBC cannot add the copies to the scene tree.
+- level: Where the copies go. same: right after this container, on its level; down: as its first children.
+- clear: Give the copies no position, rotation or scaling of their own.
+- name: The name of the copies; a running number is added, or fills the # signs.
+
+== Colin
+Lines a container up between two other containers (for example a label between two
+points).
+- container1: The first container; the line starts at its position.
+- container2: The second container; the line ends at its position.
+- hoffs: Moves the container along the line, in percent: 0 is the middle, 100 the first container, -100 the second.
+- voffs: Moves the container away from the line, at a right angle to it.
+- zoffs: Moves the container in depth.
+- rotalign: Turns the container along the line. Off: no turn; 2D: in the picture plane only; 3D: also towards the line's depth.
+- autoorient: Keep a turned container readable: never upside down, whatever the direction of the line.
+- autoscale: Stretch the container's width to the length of the line.
+- scaleval: The width given by Autoscale object, in percent of the length of the line.
+
+== Colorize
+Colours groups of the children with up to ten colours.
+! Approximation: OBC cannot write the children's materials.
+- colorize: How many children show their B colour instead of their A colour; animate it to colour the children one after another.
+- anim_type: Which children change first. Left: from the first child; Right: from the last; Center: from the middle out; Left+Right: from both ends.
+- default: The B colour of the children beyond the B groups.
+- rebuild: Kept for scene compatibility; has no effect.
+
+== ControlAction
+Template field: a value from the template runs an action (commands).
+- on_value_change: Run the action only when the input differs from the previous one.
+
+== ControlActionTable
+Template field: runs the action of the row whose value matches the input.
+- on_value_change: Run the actions only when the input differs from the previous one.
+- default_action: The action run when no row's value matches the input.
+
+== ControlBars
+Template fields for the values of the bars below.
+- start_field: The number of the first bar field; the fields are numbered from here (00, 01, …).
+- end_field: The number of the last bar field.
+- expose_bars_max: Also offer the maximum (total) value of the bars as a template field.
+
+== ControlChart
+Template field: a table of values for a chart.
+- custom_axes: Kept for scene compatibility; has no effect.
+- axes_identifiers: Kept for scene compatibility; has no effect.
+- custom_exposed_count: Show the number of rows set below instead of the chart's current number of values.
+- exposed_count: The number of rows the template shows (filled in from the chart unless set by hand).
+- mutable_count: Let the template add and remove rows.
+- custom_min_count: Use the minimum number of rows set below instead of 0.
+- min_count: The fewest rows the template allows.
+- custom_max_count: Use the maximum number of rows set below instead of the chart's own limit.
+- max_count: The most rows the template allows.
+
+== ControlClock
+Template field: controls a clock (start, stop, limit, direction).
+- expose_limit: Kept for scene compatibility; has no effect.
+- expose_direction: Kept for scene compatibility; has no effect.
+
+== ControlCondition
+Template field: runs commands when the input meets a condition (otherwise, optionally,
+others).
+- condition: How the input is compared with Arguments as numbers (with the Text format only equality counts).
+- arguments: The value the input is compared with.
+- use_else_action: Run the else action when the condition does not hold.
+- else_action: The commands run when the condition does not hold, separated by semicolons.
+
+== ControlContainer
+Template fields for its container: visibility, object, position, rotation, scale.
+- active: Let the template switch the container on and off.
+- geom: Let the template change the container's object (geometry).
+- position_x: Let the template change the X position.
+- position_x_min: The smallest X position the template allows.
+- position_x_max: The largest X position the template allows.
+- position_y: Let the template change the Y position.
+- position_y_min: The smallest Y position the template allows.
+- position_y_max: The largest Y position the template allows.
+- position_z: Let the template change the Z position.
+- position_z_min: The smallest Z position the template allows.
+- position_z_max: The largest Z position the template allows.
+- position_kframe: The name of a stop key frame; the template then changes the position stored in that key instead of the container's own.
+- rotation_x: Let the template change the X rotation.
+- rotation_x_min: The smallest X rotation the template allows.
+- rotation_x_max: The largest X rotation the template allows.
+- rotation_y: Let the template change the Y rotation.
+- rotation_y_min: The smallest Y rotation the template allows.
+- rotation_y_max: The largest Y rotation the template allows.
+- rotation_z: Let the template change the Z rotation.
+- rotation_z_min: The smallest Z rotation the template allows.
+- rotation_z_max: The largest Z rotation the template allows.
+- rotation_kframe: The name of a stop key frame; the template then changes the rotation stored in that key instead of the container's own.
+- scaling_x: Let the template change the X scaling.
+- scaling_x_min: The smallest X scaling the template allows.
+- scaling_x_max: The largest X scaling the template allows.
+- scaling_y: Let the template change the Y scaling.
+- scaling_y_min: The smallest Y scaling the template allows.
+- scaling_y_max: The largest Y scaling the template allows.
+- scaling_z: Let the template change the Z scaling.
+- scaling_z_min: The smallest Z scaling the template allows.
+- scaling_z_max: The largest Z scaling the template allows.
+- scaling_kframe: The name of a stop key frame; the template then changes the scaling stored in that key instead of the container's own.
+
+== ControlDPObject
+Template field for a DataPool object, with its structure.
+- type: Kept for scene compatibility; has no effect.
+- directValues: Kept for scene compatibility; has no effect.
+- isTable: Kept for scene compatibility; has no effect.
+- tableName: Kept for scene compatibility; has no effect.
+
+== ControlDataAction
+Template field: binds the container's Data Action to another field (prefix and suffix).
+- postfix: Text put after the input to make the field name the container's Data Action listens to.
+
+== ControlDatapool
+Template field whose value is written to a DataPool field.
+- dp_variable: The DataPool field the template's value is written to (Variable).
+- scope: Global: write the value to the DataPool field; Local: the value is not visible in the DataPool.
+- control: Variable: the value is written to the DataPool variable; Field Name: the value becomes the field name of the container's Data Structure.
+- copy: Kept for scene compatibility; has no effect.
+- DPNodeType: Kept for scene compatibility; has no effect.
+- action: The kind of value the template edits: text, a number, an image, an object or a material.
+- number_min: The smallest number the template allows (Number).
+- number_max: The largest number the template allows (Number).
+
+== ControlGeom
+Template field: loads a geometry asset into the container.
+- geom_prefix: Text put before the input to make the location of the object loaded, such as a folder.
+
+== ControlHideInRange
+Template field: shows or hides its container when the input is inside a range.
+- input_min: The lowest input that counts as in the range.
+- input_max: The highest input that counts as in the range.
+- expose_range: Also offer the two range bounds as template fields.
+- visibility: Show: the container is visible while the input is in the range; Hide: it is hidden then.
+
+== ControlHideOnEmpty
+Template field: hides its container when the input is empty (or zero).
+- treat_input_as_numerical: Also hide the container when the input is 0.
+
+== ControlImage
+Template field: the container's texture image, with its position and scale.
+- Expose Image Position: Let the template move the image.
+- Expose Image Scaling: Let the template scale the image.
+- Set MaterialDefinition BaseColor: In Modern scenes, put the image in the base colour.
+- Set MaterialDefinition Emissive: In Modern scenes, put the image in the emissive colour.
+- Set TextureSlot properties: Put the image in a texture slot.
+- Expose as text: Show the field as a text (the image's path).
+- Image location prefix: The folder the images are chosen from.
+- Input Texture Postion: The position the template writes.
+- Input Texture Scaling: The scaling the template writes.
+- Default Image: The image when the field is empty.
+- Slot Container: The container of the texture slot.
+- Slot Name: The name of the texture slot.
+- enable_shm_placeholders: Kept for scene compatibility; has no effect.
+
+== ControlKeyframe
+Template field: the value of a named key frame (for example the length of a bar).
+- Keyframe: The key frame the value goes to.
+- Expose time: Let the template change the key frame's time too.
+- Control parent: Use the parent container's director.
+- Keyframe time: The time the template writes.
+
+== ControlList
+Template field: a table of rows for the sub-containers.
+- custom_exposed_count: Show only the number of rows set below; the other rows are hidden.
+- exposed_count: The number of rows shown (filled in with the number of rows unless set by hand).
+- mutable_count: Let the template add and remove rows; off: the template always has Number of exposed Rows rows.
+- custom_min_count: Use the minimum number of rows set below instead of 0.
+- min_count: The fewest rows the template allows.
+- custom_max_count: Use the maximum number of rows set below instead of the number of rows in the scene.
+- max_count: The most rows the template allows.
+
+== ControlMaterial
+Template field: the container's material.
+- material: The material given to the container: a material of the database (in Modern scenes a material definition).
+
+== ControlMultiHop
+Template field: the XML of a hops manager.
+- XML: Kept for scene compatibility; has no effect.
+
+== ControlNum
+Template field: a number, formatted (separators, sign, decimals) into a text.
+- verbatim: Write the input exactly as given, without formatting it as a number.
+- thousand_separator: The text between the thousands (1,000,000).
+- plus_prefix: The text put before positive numbers.
+- minus_prefix: The text put before negative numbers.
+- decimal_point: The text between the whole number and the decimals.
+- leading_zero: Write the 0 before the decimal point of numbers below 1 (0.5 instead of .5).
+- zero_replacement: The text written instead of a zero value (empty: the number).
+- under_replacement: The text written when the input is below Minimum input (empty: the minimum is written).
+- over_replacement: The text written when the input is above Maximum input (empty: the maximum is written).
+
+== ControlObject
+The root of a template: holds the list of the scene's template fields and answers the
+commands that fill them. OBC Control reads the fields from it.
+- Description: The name of the template.
+- Use All Directors: Play every director on take, not only the default one.
+- Transition Logic: Use the scene as a layer of a transition logic set.
+- Layer identifier: The layer of the transition logic.
+- State identifier: The state of the transition logic.
+- Background scene: The background scene of the transition logic.
+- Filter Continues: Skip continue points that only a filter would use.
+- Viz Layer: The layer the scene plays in: front, middle or back.
+- Enable GFX subscene: Take fields from a subscene too.
+- Subscene field definition: How the subscene's fields appear: merged or as subfields.
+- Subscene field id/prefix: The prefix of the subscene's fields.
+- Use custom duration: Give the template a fixed duration.
+- Duration: The duration, in seconds.
+- Namespace prefix: A prefix for the field ids.
+- Channel: The channel name of the template.
+- Remap fields: Map field ids to other names.
+- Input command/request: The command interface: a request to the template.
+- Result: The answer to the request.
+- Error: The error of the request.
+- Store Stop Points: Remembers the stop points of the directors.
+- Restore Stop Points: Restores the remembered stop points.
+- bind_with_unreal: Kept for scene compatibility; has no effect.
+- refresh_unreal_control_objects: Kept for scene compatibility; has no effect.
+- script: Kept for scene compatibility; has no effect.
+- entries: Extra template fields written by hand, one per line as key:location:type:min:max:maxchar:description; lines starting with # are comments.
+- map: Kept for scene compatibility; has no effect.
+- pending_result_chunks: Kept for scene compatibility; has no effect.
+- data_model_document: Kept for scene compatibility; has no effect.
+
+== ControlOmo
+Template field: which child an Omo plugin shows.
+
+== ControlParameter
+Template field: any property of the container (position, a plugin parameter, …), with
+scaling of the input.
+- Parameter: The property the value goes to.
+- Data Type: The kind of value: text, integer, number, image, object or material.
+- Normalize: Map the input from the input range to the value range.
+- Control parent: Write to the parent container instead.
+- Control scene: Write to the scene instead.
+- enable_shm_placeholders: Kept for scene compatibility; has no effect.
+
+== ControlPayload
+Template field: one value split over the fields below.
+- input: The payload the template sends: values for several fields of the containers below, as <payload><field name="id"><value>…</value></field>…</payload>.
+
+== ControlPie
+Template fields for the values of the pie slices below.
+- start_field: The number of the first slice field; the fields are numbered from here (00, 01, …).
+- end_field: The number of the last slice field.
+- expose_pie_max: Also offer the maximum (total) value of the pie as a template field.
+
+== ControlScaling
+Template field: the container's scaling from a normalised input.
+- scale_min: The scaling written for Minimum input.
+- scale_max: The scaling written for Maximum input.
+- control_x: Set the X scaling.
+- control_y: Set the Y scaling.
+- control_z: Set the Z scaling.
+- stop_kframe: The name of a stop key frame of the scaling; the template then changes the value stored in that key instead of the container's own scaling.
+
+== ControlSignContainer
+Template field: shows one of the children by the sign of the input (positive, zero,
+negative).
+
+== ControlSoftclip
+Template field: the clip of a SoftClip plugin.
+
+== ControlStoppoint
+Template field: the time of a stop point of a director.
+- stoppoint: The name of the stop point to move.
+- director: The name of the director that has the stop point.
+- time: The time the stop point is moved to, in seconds; this is the value the template sets.
+
+== ControlText
+Template field: the container's text, with limits and letter and line spacing.
+- Maximal characters: The longest text allowed (0: no limit).
+- Upper Case: Turn the text into capitals.
+- Expose letter spacing: Let the template change the letter spacing.
+- Expose line spacing: Let the template change the line spacing.
+- All values: Allow any value.
+- Minimum percentage: The smallest spacing, in percent.
+- Maximum percentage: The largest spacing, in percent.
+- Minimum relative: The smallest relative spacing.
+- Maximum relative: The largest relative spacing.
+- Minimum absolute: The smallest absolute spacing.
+- Maximum absolute: The largest absolute spacing.
+- Expose Font: Let the template change the font.
+- Expose alignment: Let the template change the alignment.
+- Single line: The text has one line.
+- Use formatted text: The text carries formatting (fonts, colours, …).
+- Escape formatted text: Escape the formatting characters.
+- Include default property values: Write the default formatting too.
+- Input value(UTF8): The text the template writes.
+- Use shared memory placeholders: Replace placeholders with values from shared memory.
+- Simulate classic commands: Accept the commands of the older text fields.
+
+== ConvertCase
+Writes its text into the container's text in capitals or small letters.
+- Text Case: Capitals or small letters.
+- text: The text written into the container, in capitals or small letters as set by Text Case.
+
+== Cora
+Sorts the children of its container (by name, position, … or at random).
+- Execute: Sorts.
+- Criteria: Sort by name, position, visibility, alpha, key or at random.
+- Random Weight: How random the order is.
+- Mode: Ascending or descending.
+
+== Corena
+Renames the children of its container with a name and an index.
+- Execute: Renames.
+- name: The new name of the children; # signs are filled with the index, padded with zeros.
+- index: Add a running number to every name (after it, unless the name has # signs).
+- reverse: Count the index down instead of up.
+
+== Counter
+Shows its number as the container's text.
+- Number: The number.
+- Initialize: Takes the current number as the start.
+
+== Data3DObject
+Data: a data field chooses a geometry asset to load into the container.
+! Approximation: the asset is not loaded.
+- StartAnimation: Start the animation of the loaded object once it is in the container.
+- isFolder: Treat Prefix as a folder, so a slash is put between it and the value.
+- DefaultObject: The object loaded when the one named by the field is not found.
+
+== DataAction
+Data: runs an action (commands) every time a data field is assigned.
+- Action: The commands.
+- ignore: Mute the plugin, so the action does not run.
+
+== DataActionTable
+Data: runs the action of the row whose value matches the data field.
+- isNumeric: Compare as numbers (5, 5.0 and 05 match the same row) instead of as exact text.
+- DefaultAction: The action run when no row matches the value.
+
+== DataAlpha
+Data: a data field sets the container's alpha.
+
+== DataArray
+Data: makes child objects of a DataPool array type.
+! Approximation: structure types and the children are not created.
+- Type: The DataPool structure type whose objects are made as children.
+- Fields: The fields of the chosen type, for reading only.
+
+== DataArrow
+Data: a data field sets the points of an Arrow geometry.
+
+== DataCamera
+Data: a data field sets a camera of the scene.
+- SetCurrent: Also make the camera the current camera.
+- Function: Kept for scene compatibility; has no effect.
+
+== DataCenter
+Data: a data field sets the container's centre.
+- centerMin: The centre written for Data Min.
+- centerMax: The centre written for Data Max.
+
+== DataClock
+Scene plugin: the host's clock as data fields (hours, minutes, seconds, …).
+- LeadingZeroAll: Write HOURS, MINS and SECS with two digits (07).
+- LeadingZeroMinsSecs: Write MINS and SECS with two digits (07).
+
+== DataCondition
+Data: runs an action when a data field meets a condition.
+- Condition: How the value is compared with Arguments. Between: from the first number up to (not including) the second; True and If: always holds; False: never holds.
+- Arguments: The value to compare with; two numbers separated by a space for Between, $(F) reads field F.
+- CompareVectors: Kept for scene compatibility; has no effect.
+- Precision: How close two numbers must be to count as equal (=).
+- doOnce: Act only when the result of the condition changes, not on every value.
+- ElseEnable: Run the else action when the condition does not hold.
+- ElseActionType: What the else action does. Command: runs Else Action; Show: shows the container; Hide: hides it.
+- ElseAction: The commands run when the condition does not hold (Command type).
+
+== DataCountdown
+Data: the time left to a target date and time as data fields, with an action when it is
+reached.
+- VarPrefix: The start of the names of the fields written (PREFIX_DAYS, PREFIX_HOURS, PREFIX_MINS, PREFIX_SECS, …).
+- VarScope: Kept for scene compatibility; has no effect.
+- TargetDay: The day of the month of the target, in local time.
+- TargetMonth: The month of the target.
+- TargetYear: The year of the target.
+- TargetHour: The hour of the target, in local time.
+- TargetMinute: The minute of the target.
+- TargetSecond: The second of the target.
+- LeadingZero: Write hours, minutes and seconds with two digits (07).
+- LeadingZeroMinsSecs: Write minutes and seconds with two digits (07).
+- actionOnTime: The action run once when the target is reached.
+- actionOnTimeDiff: The action run once when the time left reaches Offset (Seconds).
+- timeDiff: The time left, in seconds, at which Action On T-offset runs.
+- stopOnTime: Stay at zero once the target has passed instead of counting up.
+- now: Sets the target to the current time plus Target Offset.
+- offsetUnits: The unit of Target Offset.
+- targetOffset: The time added to now by Set Target (Now + Offset).
+
+== DataCounter
+Data: counts the assignments of a data field into another field.
+- from: The first count; the count starts again here after passing To.
+- to: The highest count.
+- step: How much the count goes up on every assignment of the field (0: stays at From).
+- outfield: The DataPool field the count is written to.
+- outScope: Global: write the count to the DataPool field; Local: the count is not visible in the DataPool.
+
+== DataDirector
+Data: a data field starts, stops or moves a director.
+- UseContainer: Control the director that animates the container; off: the director named in the scene's stored settings (Default when none).
+
+== DataDispatcher
+Data: distributes the members of a data structure to parameters.
+! Approximation: the members are not distributed.
+
+== DataDrawMask
+Data: a data field into the draw mask.
+! Approximation: the target is not known; nothing changes.
+
+== DataFeedback
+Data: sends a data field to a network destination.
+! Approximation: no connection is opened.
+- DstHost: The computer the value is sent to.
+- DstPort: The network port the value is sent to.
+- type: Send over UDP or over a TCP connection.
+- Connect: Opens the TCP connection.
+- Message: A fixed text sent instead of the field's value.
+- addEOL: End each TCP message with a carriage return and a line feed.
+- addDelimiter: End each TCP message with the character set below.
+- charOfDelimiter: The character code (ASCII) of the delimiter.
+- readAnswers: Read the replies of the TCP destination and throw them away.
+
+== DataFit
+Maps lists of numbers in shared memory to other keys, scaled and offset.
+- DataDelimSrc: The character between the values of the source keys.
+- DataDelimDest: The character put between the values written to the destination keys.
+- KeyDataSrc1: The shared-memory key the numbers of slot 1 are read from.
+- KeyDataDest1: The shared-memory key the mapped numbers of slot 1 are written to.
+- Autoscale1: Stretch the numbers of slot 1 so that the smallest becomes Start and the largest Stop (Scale and Offset are then not used).
+- Start1: The value the smallest number of slot 1 becomes (with Autoscale).
+- KeyDataSrc2: The shared-memory key the numbers of slot 2 are read from.
+- KeyDataDest2: The shared-memory key the mapped numbers of slot 2 are written to.
+- Autoscale2: Stretch the numbers of slot 2 so that the smallest becomes Start and the largest Stop (Scale and Offset are then not used).
+- Start2: The value the smallest number of slot 2 becomes (with Autoscale).
+- KeyDataSrc3: The shared-memory key the numbers of slot 3 are read from.
+- KeyDataDest3: The shared-memory key the mapped numbers of slot 3 are written to.
+- Autoscale3: Stretch the numbers of slot 3 so that the smallest becomes Start and the largest Stop (Scale and Offset are then not used).
+- Start3: The value the smallest number of slot 3 becomes (with Autoscale).
+- KeyDataSrc4: The shared-memory key the numbers of slot 4 are read from.
+- KeyDataDest4: The shared-memory key the mapped numbers of slot 4 are written to.
+- Autoscale4: Stretch the numbers of slot 4 so that the smallest becomes Start and the largest Stop (Scale and Offset are then not used).
+- Start4: The value the smallest number of slot 4 becomes (with Autoscale).
+- KeyDataSrc5: Kept for scene compatibility; has no effect.
+- KeyDataDest5: Kept for scene compatibility; has no effect.
+- Autoscale5: Kept for scene compatibility; has no effect.
+- Start5: Kept for scene compatibility; has no effect.
+- ResendData: Maps and writes all the slots again now.
+
+== DataGeom
+Data: a data field chooses a geometry for the container.
+- GroupParent: The container whose children hold the geometries to choose from; the value picks the child by its index (0 is the first).
+- offset: Added to the value before it picks the child.
+- copyContainer: Copy the whole chosen child container under this one (replacing a previous copy) instead of only its geometry.
+- StartAnimation: Kept for scene compatibility; has no effect.
+
+== DataGraph
+Data: a data field sets the points of a Graph geometry.
+- normalize: Use the smallest and largest Y values of the data as Data Min and Data Max.
+
+== DataGraphPoint
+Data: a data field sets one point of a Graph geometry.
+- use_datapool_cont: Take the Graph container from the DataPool field set in Container Field instead of Graph Container.
+- graph_cont: The container with the Graph geometry (empty: this container).
+- datapool_cont: The DataPool field that names the Graph container (with Use DataPool Container).
+- point_id: The number of the point to set (1 is the first; 0 or less sets nothing).
+- point_offset: Added to Graph Point Id to choose the point.
+
+== DataImage
+Data: a data field chooses the container's texture image.
+- Prefix is Folder (=Append /): The prefix is a folder of the database.
+- Set MaterialDefinition BaseColor: In Modern scenes, put the image in the base colour.
+- Set MaterialDefinition Emissive: In Modern scenes, put the image in the emissive colour.
+- Default Image: The image when the field is empty.
+- Hide on Empty: Hide the container when the field is empty.
+- Hide on Default: Hide the container when the default image is used.
+- Check for Image Existence: Check that the image exists before using it.
+
+== DataImport
+Imports values from a spreadsheet or database file into shared memory.
+! Stored only: the files are not read.
+- File: The spreadsheet or database file to read.
+- Sheet: The name of the sheet or table to read.
+- Column: The names of the columns to read, separated by commas.
+- AreaInput: The name of a named area of the spreadsheet, to read only that area.
+- ColumnInput: The column to read.
+- RowInput: The row to read.
+- ColumnDelim: The text put between the columns of a row.
+- Key: The shared-memory key the result is written to.
+- GetIt: Reads the file, writes the result to the key and shows it below.
+- Result: The text read, for viewing.
+
+== DataInRange
+Data: writes the text of the range a value falls in into another field.
+- result: The DataPool field the text of the matching range is written to.
+- resScope: Global: write the result to the DataPool field; Local: the result is not visible in the DataPool.
+- dummy2: A heading for the range list below; it has no setting of its own.
+- ranges: The ranges and their texts, each as [a,b]=text; ([ ] includes the end, ( ) leaves it out); lines starting with # are comments.
+
+== DataInterpolate
+Data: writes a value scaled between ranges into another field.
+- result: The DataPool field the result is written to.
+- resScope: Global: write the result to the DataPool field; Local: the result is not visible in the DataPool.
+- dummy2: A heading for the range list below; it has no setting of its own.
+- type: Two: the result is the value times 2; Ten: the value times 10.
+- ranges: Kept for scene compatibility; has no effect.
+
+== DataKey
+Data: keyboard input into a data field.
+
+== DataKeyFrame
+Data: a data field sets the value (and time) of a named key frame.
+- Reset Keyframe: The key frame to reset.
+- Time Data Min: The data value for the earliest time.
+- Time Data Max: The data value for the latest time.
+- Time Value Min: The earliest time.
+- Time Value Max: The latest time.
+- Time Clamp: Keep the time between the two.
+- Value Format: Which components of the key frame the value sets.
+- Update All Keyframes: Update every key frame of that name.
+
+== DataKeyFrame2
+Data: a data field sets the value (and time) of a named key frame (second version).
+- Reset Keyframe: The key frame to reset.
+- Time Data Min: The data value for the earliest time.
+- Time Data Max: The data value for the latest time.
+- Time Value Min: The earliest time.
+- Time Value Max: The latest time.
+- Time Clamp: Keep the time between the two.
+- Value Format: Which components of the key frame the value sets.
+- Update All Keyframes: Update every key frame of that name.
+
+== DataKeyText
+Data: keyboard text input into a text, with actions on focus, change and Enter.
+- ClickToActivate: Kept for scene compatibility; has no effect.
+- onFocusMode: Kept for scene compatibility; has no effect.
+- onDefocusMode: Kept for scene compatibility; has no effect.
+- onEnterMode: Kept for scene compatibility; has no effect.
+- onEnterDefocus: Kept for scene compatibility; has no effect.
+- onDataChangeMode: Kept for scene compatibility; has no effect.
+
+== DataKeyTime
+Data: a data field moves a key frame in time.
+- KeyType: The kind of key. Key Frame: its time is set; Stop/Pause: its time is set in whole frames, never below 0; Action and Pause Length: nothing is changed.
+- Director: Kept for scene compatibility; has no effect.
+- Channel: Kept for scene compatibility; has no effect.
+- dataTimeMin: The data value that maps to Time Value Min.
+- dataTimeMax: The data value that maps to Time Value Max.
+- valTimeMin: The key time written for Time Data Min, in the unit of Time Format.
+- valTimeMax: The key time written for Time Data Max, in the unit of Time Format.
+
+== DataLUImage
+Data: a data field looks up an image in a table of values and images.
+
+== DataLabel
+Data values as the texts and positions of labels (for charts).
+- LabelType: Numeric: the values are written as numbers with prefix, decimals and unit; Alphabetic: each item is written as it is.
+- NiceNubers: Round each value to a nice number (1, 2 or 5 times a power of ten).
+- RemoveMultiples: Leave out values that appear more than once (the first is kept).
+- Sort: Off: the values in the order given; Ascending: smallest first; Descending: largest first.
+- DrawZero: Write zero values too; off: a zero value gives an empty label.
+- Decimals: The number of decimals of the labels.
+- CustomDecimalSymbol: Use the Decimal Symbol instead of a dot in the labels.
+- PosXType: How the labels are placed on X. Off: not moved; Range: spread evenly over DistanceX from OffsetX; Data: at OffsetX plus the value.
+- OffsetX: Where the labels start on X.
+- DistanceX: The distance on X from the first to the last label (Range).
+- PosYType: How the labels are placed on Y. Off: not moved; Range: spread evenly over DistanceY from OffsetY; Data: at OffsetY plus the value.
+- OffsetY: Where the labels start on Y.
+- DistanceY: The distance on Y from the first to the last label (Range).
+- PosZType: How the labels are placed on Z. Off: not moved; Range: spread evenly over DistanceZ from OffsetZ; Data: at OffsetZ plus the value.
+- OffsetZ: Where the labels start on Z.
+- DistanceZ: The distance on Z from the first to the last label (Range).
+- CopyContainer: Make the missing labels as copies of the first child when there are more values than children.
+- UseAlpha: Set the alpha of the labels to Alpha max. (faded in with Animate Values).
+- UseScaling: Set the scaling of the labels to Scaling max. (grown with Animate Values).
+- AnimateValues: Count the labels up one after the other as Total Length runs from 0 to 100.
+- TotalLength: How far the label animation has run, in percent (animate it).
+- Alphamax: The alpha of a fully shown label (Use Alpha).
+- Scalingmax: The scaling of a fully shown label (Use Scaling).
+
+== DataLookup
+Data: looks up a value in DataPool objects.
+! Approximation: DataPool object types are not defined in OBC; nothing is found.
+- source: The DataPool objects searched for the value.
+- attribute: The field of the objects compared with the value.
+- target: The DataPool field the result of the lookup is written to.
+- findUntil: Search on until the nearest match instead of only an exact one.
+- returnKey: Return the key of the object found instead of its data.
+
+== DataManipulate
+Data: dragging or turning a container with the mouse writes data fields.
+! Approximation: the interactive manipulation is not implemented.
+- onlyVirtual: Write the manipulation only to the data fields below; the container itself does not move.
+- virtualPositionFieldName: The DataPool field the position is written to (Virtual Manipulation).
+- virtualRotationFieldName: The DataPool field the rotation is written to (Virtual Manipulation).
+- virtualScaleFieldName: The DataPool field the scaling is written to (Virtual Manipulation).
+- singleButton: Use one mouse button for the manipulation chosen in Single Button Mode.
+- singleButtonMode: What the single button does: move, rotate or scale.
+- navigationModel: How dragging moves the container. Cartesian: along the axes; Polar: around a centre.
+- otherContainerIsHotArea: Start the manipulation by clicking another container (Hot Area Container).
+- hotArea: The container clicked to manipulate this one.
+- isMoveable: Let the container be moved with the mouse.
+- movement: 3D: the container moves on all axes; 2D: only in the screen plane.
+- limitMoveX: Keep the X position between Move Min X and Move Max X.
+- moveMinX: The smallest X position.
+- moveMaxX: The largest X position.
+- limitMoveY: Keep the Y position between Move Min Y and Move Max Y.
+- moveMinY: The smallest Y position.
+- moveMaxY: The largest Y position.
+- limitMoveZ: Keep the Z position between Move Min Z and Move Max Z.
+- moveMinZ: The smallest Z position.
+- moveMaxZ: The largest Z position.
+- isRotationable: Let the container be turned with the mouse.
+- limitRotateX: Keep the X rotation between Rotate Min X and Rotate Max X.
+- rotMinX: The smallest X rotation, in degrees.
+- rotMaxX: The largest X rotation, in degrees.
+- limitRotateY: Keep the Y rotation between Rotate Min Y and Rotate Max Y.
+- rotMinY: The smallest Y rotation, in degrees.
+- rotMaxY: The largest Y rotation, in degrees.
+- limitRotateZ: Keep the Z rotation between Rotate Min Z and Rotate Max Z.
+- rotMinZ: The smallest Z rotation, in degrees.
+- rotMaxZ: The largest Z rotation, in degrees.
+- rotationSensitivity: How far the container turns for a mouse movement.
+- isScaleable: Let the container be scaled with the mouse.
+- limitScale: Keep the scaling between Min Scale and Max Scale.
+- minScale: The smallest scaling.
+- maxScale: The largest scaling.
+- scaleSensitivity: How much the container scales for a mouse movement.
+- writeable: Write the result of the manipulation to the data fields.
+- showBBox: Draw the bounding box of the container while it is manipulated.
+
+== DataMaterial
+Data: a data field sets the container's material colours.
+- Advanced: The value holds only the colour (or alpha, or material) for the property chosen below, written in the Color Format, instead of keywords such as DIFFUSE r g b.
+- PropertyMode: The material property the value sets (Advanced Color Control); COLOR sets the diffuse colour, ALPHA the alpha, MATERIAL a whole material.
+- ColorFormat: How the colour in the value is written: three or four numbers from 0 to 255 (int) or 0 to 1 (float), or one hexadecimal number.
+
+== DataMaterialGradient
+Data: a data field picks a colour between two colours (or from an image).
+- source: Plugin: the colour runs from Min Color to Max Color; Palette: the colour is taken from the palette image.
+- sColor: The colour for Data Min (Plugin).
+- tColor: The colour for Data Max (Plugin).
+- imgMin: Where in the palette image, in percent of its width, the colour for Data Min is taken.
+- imgMax: Where in the palette image, in percent of its width, the colour for Data Max is taken.
+
+== DataMaterialIndex
+Data: a data field chooses a row of the scene's Data Material Table.
+- offset: Added to the value to choose the row of the scene's material table.
+
+== DataMaterialTable
+Scene plugin: the material rows that Data Material Index chooses from.
+- save: Kept for scene compatibility; has no effect.
+- load: Kept for scene compatibility; has no effect.
+- filename: Kept for scene compatibility; has no effect.
+- AutoLoad: Kept for scene compatibility; has no effect.
+- LocalTable: Give this scene its own table; off: one table is shared by all scenes.
+- index: The row shown and edited by the settings below (0 … 255).
+- enlighted: Whether the material of the row is lit.
+- ambient: The ambient colour of the row.
+- diffuse: The diffuse colour of the row.
+- specular: The specular colour of the row.
+- emission: The emission colour of the row.
+- shininess: The shininess of the row (0 … 1).
+- container: Copies the material of this container into the current row.
+
+== DataMath
+Data: arithmetic on two data fields into a third.
+- Argument 1: The first data field.
+- Argument 2: The second data field.
+- Result: The data field the result is written to.
+- Operation: The operation.
+- Decimal Places: The decimals of the result.
+
+== DataMathObject
+Data: an operation (arithmetic, logic, text, statistics) on data fields.
+- arg2: The DataPool field that holds the second argument.
+- arg2Scope: Global: read the second argument from the DataPool field; Local: the second argument is 0.
+- result: The DataPool field the result is written to.
+- resScope: Global: write the result to the DataPool field; Local: the result is not visible in the DataPool.
+- OperType: The kind of operation: on decimal numbers, whole numbers, true/false values, a mathematical, statistical or other function, or on text.
+- FltOper: The operation on decimal numbers: add, subtract, multiply, divide (by 0 gives 0) or raise to a power.
+- IntOper: The operation on whole numbers. DIV: whole-number division; MOD: the remainder; ++: the first argument plus 1; --: minus 1.
+- BoolOper: The logic operation; 0 is false, any other number true; NOT uses the first argument only.
+- MathFunc: The function of the first argument. COS and SIN: in radians; RND: a random number from 0 up to the argument plus 1; ABS: the value without its sign.
+- StatFunc: The smallest, the largest or the average of the two arguments.
+- MiscOper: Time: no usable result; TC: the first argument divided by 25 plus the second; Length: the number of characters of the first argument plus the second.
+- TextOper: Trim: leading spaces are removed and the options below cut the text.
+- Empty: An empty text when the delimiter is not found.
+- RemoveUntil: Remove everything up to the Sub String.
+- Until: The text to look for.
+- RemoveFrom: Remove everything from the Sub String on.
+- From: The text to look for.
+- ChooseEntry: Take one entry of a list.
+- Delimiter: The character between the entries.
+- Number: Which entry (negative: from the end).
+- ChooseBytes: Take some characters only.
+- Range: Which characters, e.g. 1-5.
+- ChooseLines: Take some lines only.
+- LinesRange: Which lines, e.g. 2-3.
+- operOrder: Res = 1 Op 2: the field value comes first; Res = 2 Op 1: the second argument comes first.
+
+== DataMinMax
+Data: the smallest and the largest value of a data array.
+- minDstField: The DataPool field the smallest element of the array field is written to.
+- maxDstField: The DataPool field the largest element of the array field is written to.
+
+== DataMultiParam
+Data: one data field split into several parameters.
+- Format: The parameters set, one line per item of the value: GEOMETRY <geometry> <parameter> or FUNCTION <plugin> <parameter>.
+- Separator: The character between the items of the value.
+
+== DataNumber
+Data: a data field as a formatted number text.
+- negative: How negative numbers are written: with a minus sign, in brackets or without a sign.
+- positive: How positive numbers are written: without a sign or with a plus sign.
+- zero: How zero is written: 0 or +0.
+- decimal_sep: The character before the decimals: a point or a comma (System: a comma).
+- replace_zero: Write the text below instead of a value of exactly zero.
+- replace_zero_string: The text written for zero (Replace Zero).
+- force_fraction: Always write the decimals, also for whole numbers (5.00 instead of 5).
+- use_1000_separator: Group the digits in thousands (1,000,000).
+- separator_1000: The character between the thousands: a point or a comma (System: a comma).
+
+== DataObject
+Data: a data field of a DataPool object type.
+- Type: The DataPool object type of the field (OBC defines no object types).
+- Fields: The fields of the chosen type, for reading only.
+
+== DataObjectTracker
+Data: writes a property of a container (position, …) into a DataPool object field.
+- DestField: Kept for scene compatibility; has no effect.
+- useObjContainer: Kept for scene compatibility; has no effect.
+- objContainer: Kept for scene compatibility; has no effect.
+- type: Kept for scene compatibility; has no effect.
+- trackWhenHidden: Kept for scene compatibility; has no effect.
+- alwaysUpdate: Kept for scene compatibility; has no effect.
+- absolute: Kept for scene compatibility; has no effect.
+
+== DataParamTracker
+Data: writes the value of a parameter into a data field at every frame.
+- FieldName: The DataPool field the parameter's value is written to.
+- useObjContainer: Kept for scene compatibility; has no effect.
+- objContainer: Kept for scene compatibility; has no effect.
+- alwaysUpdate: Write the value in every frame; off: only when it changes.
+
+== DataParameter
+Data: a data field sets any parameter of a plugin or built-in property.
+
+== DataPool
+Scene plugin: the front end of the scene's data fields: requests, outputs, copies and
+links between fields.
+- Data: Assignments to data fields (name=value;); setting it writes the fields and notifies their readers.
+- DataRequest: The names of the fields to read, separated by semicolons; their values appear in DataOutput.
+- DataOutput: The values of the requested fields, one name=value; line per field.
+- DataCopy: Copies of fields, as target=source; items separated by semicolons.
+- DataLink: Links between fields, as source->target; items: the target takes the source's value.
+- DataClear: The names of the fields to empty, separated by semicolons.
+- Dump: Kept for scene compatibility; has no effect.
+- DumpSpec: Kept for scene compatibility; has no effect.
+- Copy: Runs the copies of DataCopy now.
+- Link: Runs the links of DataLink now.
+- ReloadConfig: Kept for scene compatibility; has no effect.
+- AutoCopy: Run the copies of DataCopy after every assignment through Data.
+- AutoLink: Run the links of DataLink after every assignment through Data, for the fields assigned.
+- UpdateOnLoad: Write the assignments of Data to the fields when the scene loads.
+- EnableUDP: Kept for scene compatibility; has no effect.
+- DebugUDP: Kept for scene compatibility; has no effect.
+- UDPPort: Kept for scene compatibility; has no effect.
+- EnableMC: Kept for scene compatibility; has no effect.
+- DebugMC: Kept for scene compatibility; has no effect.
+- MCPort: Kept for scene compatibility; has no effect.
+- MCAddress: Kept for scene compatibility; has no effect.
+- trackScene: Kept for scene compatibility; has no effect.
+- trackMachine: Kept for scene compatibility; has no effect.
+- trackGlobal: Kept for scene compatibility; has no effect.
+- ReloadConvTables: Kept for scene compatibility; has no effect.
+
+== DataPosition
+Data: a data field sets the container's position.
+- radius: The radius of the globe for the Sphere format, which turns latitude, longitude and an optional altitude into a position on it.
+- separate: Give each axis its own data and position range (the X, Y and Z settings below) instead of the common ones.
+- xMin: The data value that maps to X Position Min (Separate Parameters).
+- xMax: The data value that maps to X Position Max (Separate Parameters).
+- posXMin: The X position written for X Min (Separate Parameters).
+- posXMax: The X position written for X Max (Separate Parameters).
+- yMin: The data value that maps to Y Position Min (Separate Parameters).
+- yMax: The data value that maps to Y Position Max (Separate Parameters).
+- posYMin: The Y position written for Y Min (Separate Parameters).
+- posYMax: The Y position written for Y Max (Separate Parameters).
+- zMin: The data value that maps to Z Position Min (Separate Parameters).
+- zMax: The data value that maps to Z Position Max (Separate Parameters).
+- posZMin: The Z position written for Z Min (Separate Parameters).
+- posZMax: The Z position written for Z Max (Separate Parameters).
+
+== DataRotation
+Data: a data field sets the container's rotation.
+- rotMin: The rotation, in degrees, written for Data Min.
+- rotMax: The rotation, in degrees, written for Data Max.
+
+== DataScale
+Data: a data field sets the container's scaling.
+- matMin: The scaling written for Data Min.
+- matMax: The scaling written for Data Max (results below 0 become 0).
+
+== DataSelector
+Data: a data field chooses which child is visible.
+! Approximation: the dissolve between children is not animated.
+- firstElement: The value that shows the first child: 0 or 1.
+- useScale: Map the value from Data Min … Data Max onto the children first, instead of using it as the child number.
+- selectUntil: Show every child up to the chosen one, not only the chosen one.
+- enableDissolve: Fade between the children instead of switching at once.
+- dissolveTime: How long the fade takes, in frames.
+- turnOff: Switch a child off once it has faded out completely.
+- dissolveOnRewind: Fade also when the scene is reset to its start.
+
+== DataStorage
+Writes texts into shared memory under keys.
+- ResendData: Writes all the keys to shared memory again now.
+
+== DataStructure
+Data: registers a structure field of the DataPool.
+
+== DataSwitch
+Data: a data field switches the container on or off.
+- ValueRole: Default (1/0): 1 shows the container, anything else hides it; Show: shown only when the field equals Value; Hide: hidden when the field equals Value.
+- Value: The value compared with the field (Show and Hide).
+
+== DataTable
+Data: an array of DataPool objects.
+- TableName: Kept for scene compatibility; has no effect.
+- Type: The DataPool object type of the table's entries (OBC defines no object types).
+- Fields: The fields of the chosen type, for reading only.
+
+== DataTemo
+Data: a data field chooses the tile of a tiled texture (with Temo).
+- matrixWidth: The number of tiles across the texture.
+- matrixHeight: The number of tiles down the texture.
+
+== DataText
+Data: a data field sets the container's text.
+- Rebuild Now: Rebuild the text at once.
+- Trim Options: Show the options that cut the value.
+- No Delimiter -> Empty String: An empty text when the delimiter is not found.
+- Remove Prefix Until (including): Remove everything up to the Sub String.
+- Remove Suffix From (including): Remove everything from the Sub String on.
+- Sub String: The text to look for.
+- Choose an Entry: Take one entry of a list.
+- Delimiter: The character between the entries.
+- Number: Which entry (negative: from the end).
+- Choose Characters: Take some characters only.
+- Choose Lines: Take some lines only.
+- Range: Which characters or lines, e.g. 1-5.
+- Replace back slash n by EOL: Turn \n into line breaks.
+- Replace back slash Quotation by Quotation: Turn \" into ".
+- Convert Case: Change the case of the text.
+- Use Unicode for Conversion: Change the case of every alphabet, not only of ASCII.
+
+== DataTextKerning
+Data: a data field sets the text's kerning.
+
+== DataTexture
+Data: a data field of texture commands.
+
+== DataTime
+Data: a time value broken down into data fields (hours, minutes, day names, …).
+- VarPrefix: The start of the names of the fields written (PREFIX_DAY, PREFIX_HOUR, PREFIX_MIN, PREFIX_DAYNAME, …).
+- VarScope: Kept for scene compatibility; has no effect.
+- inputIsLocalTime: Use the computer's current local time instead of the field's value.
+- UpdateMode: On Input Field Change: the fields are written when the input field is assigned; On Time Change (Continuous): the computer's current time is written in every frame.
+- Res: How the input is given: a count of minutes, seconds or milliseconds since 1 January 1970 (UTC), or an ISO 8601 date and time text.
+- ISO_TZ: The time zone of the fields for ISO 8601 input. Original TZ: the zone written in the text; Machine TZ: the computer's zone; UTC.
+- TZ: The time zone of the fields for numeric input. As Is: UTC; UTC->Local: turned into the computer's local time; Local->UTC: the other way.
+- offsetField: The unit of Offset, which is added to the input time.
+- LeadingZero: Write day, month, hours, minutes and seconds with two digits (07).
+- DayNames: Own names of the days from Sunday on, separated by commas or spaces (empty: English names).
+- MonthNames: Own names of the months from January on, separated by commas or spaces (empty: English names).
+- HourNames: Own names of the hours from 0 on, separated by commas or spaces (empty: the hour number).
+- ReplaceYesterday: The relative day name for yesterday (empty: Yesterday).
+- ReplaceToday: The relative day name for today (empty: Today).
+- ReplaceTomorrow: The relative day name for tomorrow (empty: Tomorrow).
+- WeekDirector: Kept for scene compatibility; has no effect.
+
+== DataTimer
+Data: runs a DataPool action periodically.
+- enabled: Run the action repeatedly.
+- interval: The time between two runs of the action, in milliseconds.
+
+== DataWPosition
+Data: a data field into a world (map) position.
+! Approximation: map positions are not modelled.
+
+== FieldRenamer
+Renumbers the field ids of the Control plugins below.
+- from_begin: The lowest field id that is renumbered.
+- from_end: The highest field id that is renumbered.
+- follow: Kept for scene compatibility; has no effect.
+- padding: How many digits the new ids get, filled with leading zeros (0: no padding).
+- method: Set: the lowest id becomes Set lowest ID to and the others follow; Shift: every id is moved by Shift IDs by.
+- set_begin: The new id of Begin from ID (Method Set).
+- shift_by: How much every id is moved (Method Shift).
+
+== GlobalMagnifierController
+Drives a global magnifier effect.
+! Stored only: OBC has no global magnifier; nothing is drawn.
+- Ellipsis: How elliptic the magnifier is (0: round).
+
+== Grid
+Places the children in rows and columns.
+- Number of Rows: The number of rows.
+- Number of Columns: The number of columns.
+- Row Offset: The distance between rows.
+- Column Offset: The distance between columns.
+- Start In Corner: The corner of the first child.
+
+== HideOnEmpty
+Hides its container when a text (its own or another container's) is empty or zero; for
+backgrounds of texts that may be empty.
+- Text container: The container whose text is checked: this one, its first child or Other text container.
+- Treat as numerical: Hide on zero too.
+- Invert visibility: Show when empty, hide otherwise.
+- Other text container: The container whose text is checked (with Text container Other).
+- Update geometry: Checks the text now.
+
+== ImageLink
+Gives up to ten other containers the same texture image as this one.
+- Do it now: Copies the image now.
+- container_10: The tenth container that gets the same image.
+
+== ImageProportions
+Maps the texture so that the image keeps its proportions on the geometry.
+- Show Entire Image: Fit the whole image (with borders) instead of filling.
+- BorderColor: The colour around the image where it does not cover the geometry (Show Entire Image).
+- AllowStretch: How much the image may be stretched out of its proportions, in percent, so that less of it is cut off.
+- AutoConvertRGBA: Kept for scene compatibility; has no effect.
+
+== JacK
+Shows the time or the date as the container's text, in many formats; the text is drawn
+live, not stored with the scene.
+- Mode: Time, date, or both.
+- Hour format: Hours: off, on or with a leading zero.
+- Min format: Minutes: off, on or with a leading zero.
+- Sec format: Seconds: off, on or with a leading zero.
+- Year format: Year: off, two or four digits.
+- Month format: Month: off, on or with a leading zero.
+- Day format: Day: off, on or with a leading zero.
+- Hour/Min separator: The character between hours and minutes.
+- Blink mode: Blink the separators every second.
+- Min/Sec separator: The character between minutes and seconds.
+- am/pm or 24 hours: 12-hour clock with am/pm, or 24 hours.
+- Time/meridian separator: The character before am/pm.
+- am/pm format: Small or capital am/pm.
+- First separator: The first separator of the date.
+- Second separator: The second separator of the date.
+- Order: The order of year, month and day.
+- Hour correction: Hours added to the clock.
+- Min correction: Minutes added to the clock.
+- Sec correction: Seconds added to the clock.
+- Year correction: Years added to the date.
+- Month correction: Months added to the date.
+- Day correction: Days added to the date.
+- Roman numbers: Write the numbers in Roman numerals.
+
+== Justifier
+Aligns its container to anchors of another container's bounding box (left, centre, right,
+…) on each axis.
+- X Anchor: The anchor on the x axis.
+- X Shift (%): An extra shift, in percent of the size.
+! Approximation: on a rotated container without "Use rotated edges".
+- Align on X: How to align on x: left, right, centre or advanced (anchor and shift).
+- Align on Y: How to align on y.
+- Align on Z: How to align on z.
+- Y Anchor: The anchor on the y axis.
+- Y Shift (%): An extra shift on y, in percent of the size.
+- Z Anchor: The anchor on the z axis.
+- Z Shift (%): An extra shift on z, in percent of the size.
+- Use rotated edges: Use the edges of the rotated container.
+
+== LOD
+Level of detail: shows one of the children by the distance to the camera.
+- Range 0: The distance up to which the first child is shown; and so on.
+! Approximation: the camera distance is not read.
+- lock: Always show the child chosen by Lock On Index, whatever the distance to the camera.
+- lock_cont: The child shown when Lock is on, counted from 0 (-1: none).
+- scale: Multiplies the distance to the camera before it is compared with the ranges; above 1 the simpler levels come sooner.
+
+== LODManager
+Scene plugin: the reference zoom and scale for the LOD plugins.
+- ref_fovy: The camera zoom at which the distances of the LOD plugins apply as set; other zooms scale them.
+- ref_width: Kept for scene compatibility; has no effect.
+- ref_height: Kept for scene compatibility; has no effect.
+- scale: Scales the camera distance measured by every LOD plugin in the scene (above 1: the simpler levels come sooner).
+
+== LightBlur
+Makes a soft light-spot texture for the container.
+! Approximation: the texture is not generated.
+- savetoDB: Kept for scene compatibility; has no effect.
+- m_fPosX: The horizontal position of the light spot on the texture, in percent.
+- m_fPosY: The vertical position of the light spot on the texture, in percent (from the bottom).
+- m_fAlpha: How far the light spreads, in percent (100: the whole texture in the Start colour).
+- m_ColorLight: The colour at the centre of the light spot.
+
+== LineStackMgr
+Stacks the Line Chart geometries of its children and shares their scaling.
+- LineType: The shape of the line of every stacked chart. Linear: straight lines between the values; Spline and Constrained Spline: a smooth curve.
+- LengthMode: Total: Width is the width of the whole chart; Single Line: Width is the distance between two values. Set on every stacked chart.
+- TesselationLength: How many pieces the smooth curve of every stacked chart is made of (Spline types).
+- Width: The thickness of the line of every stacked chart.
+- TesselationWidth: Kept for scene compatibility; has no effect.
+- TesselationDepth: Kept for scene compatibility; has no effect.
+- ConstWidth: Keep the lines equally thick at the corners (unless Miter is on); set on every stacked chart.
+- Miter: With Const. Thickness, use the plain corner joins instead of the constant-thickness ones; set on every stacked chart.
+- Start: Where the drawn part of every stacked line begins, in percent, x units or value number, as set by Selection.
+- Stop: Where the drawn part of every stacked line ends, in percent, x units or value number, as set by Selection.
+
+== Magnify
+Draws the texture magnified around its centre.
+! Approximation: the effects and the alpha are not drawn.
+- effect_type: Kept for scene compatibility; has no effect.
+- effect_value: Kept for scene compatibility; has no effect.
+- rebuild: Kept for scene compatibility; has no effect.
+
+== MarkText
+Highlights the parts of a text that match a word or a regular expression.
+! Approximation: the highlight bar is not drawn.
+- m_textBox: The word or regular expression to look for in the text.
+- m_iMulti: Mark every match, not only the first.
+- m_iSpace: Let the highlight run across the spaces between marked characters.
+- m_iRegex: Read the search text as a regular expression instead of plain text.
+- m_iOnlyGroup: Mark only the parts of a match in brackets (the groups), not the whole match.
+- m_iCase: Kept for scene compatibility; has no effect.
+- m_iGrammar: The kind of regular expression: ECMA, Basic, Extended, Awk, Grep or Egrep.
+- m_iFgOrBg: Which layer of the marked characters gets the mark: the Front of the text, its Shadow, Both, or None.
+- m_fSize: Kept for scene compatibility; has no effect.
+- m_fPosition: Kept for scene compatibility; has no effect.
+- m_ulFgColor: Kept for scene compatibility; has no effect.
+- m_ulBgColor: Kept for scene compatibility; has no effect.
+
+== Match_It
+Places its container in front of the camera at a distance.
+! Approximation: the camera is not read.
+- z_distance: How far in front of the camera the container is placed (after Initialize).
+
+== MaxSizeLines
+Scales every line of a text so that none is wider than a maximum.
+- Max width: The widest a line may be.
+- Default x-scale: The x scaling when a line is not too wide.
+- Default y-scale: The y scaling when a line is not too wide.
+- Scale y: Scale the height with the width.
+
+== Maxsize
+Scales its container down so that it is never wider or higher than a maximum: texts that
+must fit a box.
+- Max width: The widest the container may be.
+- Max height: The highest the container may be.
+- Scale y: Scale the height with the width (keep the proportions).
+- Scale x: Scale the width with the height.
+- Initialize text scale: Takes the current scaling as the default.
+- Default x-scale: The x scaling when the container is not too big.
+- Default y-scale: The y scaling when the container is not too big.
+- Max size: Limit the width (x) or the height (y).
+
+== MoViz
+Plays a video clip as the container's texture.
+! Stored only: OBC has no clip player for it; nothing is played.
+- ClipURI: The video clip to play.
+- ClipURIStereo: The clip for the right eye, for stereo playback.
+- AutoPlay: Start playing as soon as the clip is loaded.
+- Loop: Play the clip again from the start when it ends.
+- UseSystemCounter: Time the playback by the output's video frame counter.
+- Duration: The length of the clip, in milliseconds.
+- Position: The current position in the clip, in milliseconds.
+- PositionIn: Where playback starts in the clip, in milliseconds.
+- PositionOut: Where playback ends in the clip, in milliseconds.
+- VideoFormat: The pixel format of the clip's video: None, RGB24 (no alpha) or ARGB32 (with alpha).
+- ForceOpaque: Ignore the clip's alpha and show it fully opaque.
+- AutoScale: Scale the texture so that the clip fills the geometry.
+- BorderCrop_x: How many pixels are cut off at the left and right edges of the clip.
+- BorderCrop_y: How many pixels are cut off at the top and bottom edges of the clip.
+- AudioFormat: Where the clip's sound goes: None, or the default audio device.
+- StatusLoaded: Shows whether a clip is loaded.
+- StatusEof: Shows whether playback has reached the end of the clip.
+- StatusClip_x: Shows the width of the loaded clip, in pixels.
+- StatusClip_y: Shows the height of the loaded clip, in pixels.
+- StatusFlipX: Shows whether the clip is mirrored horizontally.
+- StatusFlipY: Shows whether the clip is upside down.
+- StatusVideo: Shows whether the clip has video.
+- StatusAudio: Shows whether the clip has sound.
+- SeekTimeout: How long a jump to another position may take before it is given up, in milliseconds.
+- ButtonEject: Unloads the clip.
+- ButtonLoad: Loads the clip.
+- ButtonRewind: Goes back to the start of the clip.
+- ButtonPause: Pauses playback.
+- ButtonPlayFromStart: Plays the clip from the start.
+
+== Noise
+Makes a noise texture for the container.
+! Approximation: the noise pattern is OBC's own; the texture is not saved with the scene.
+- savetoDB: Kept for scene compatibility; has no effect.
+- FactorX: Stretches the pattern across, in percent (higher: finer).
+- FactorY: Stretches the pattern down, in percent (higher: finer).
+- Turbulence1: The contrast of the pattern.
+- Turbulence2: How much finer each layer of detail is than the one before.
+- Turbulence3: How many layers of detail the pattern has.
+- Frequency: The base size of the pattern; higher values give more, smaller blots.
+- Exponent: Shifts the balance of the two colours: above 5 more of the Fg colour, below 5 more of the Bg colour.
+- ColorFg: The colour of the bright parts of the pattern.
+- ColorBg: The colour of the dark parts of the pattern.
+- noiseTypeWave: Sets the parameters for a wave pattern.
+- noiseTypeClouds: Sets the parameters for a cloud pattern.
+- noiseTypeMarbel: Sets the parameters for a marble pattern.
+- noiseTypeNoise: Sets the parameters for a fine noise pattern.
+- noiseRandomize: Makes a new random pattern with the same settings.
+
+== Object_Zoom
+Zooms a container towards the camera.
+! Approximation: the camera is not read.
+- counter: How far the zoom has run, from 0 (the container at its place) to 1000 (in front of the camera); animate it.
+- dest_name: The name of the container that is zoomed.
+- dest_dist: How far in front of the camera the container ends up.
+- dest_size: The size of the container at the end of the zoom, in percent (100: unchanged).
+- path_hoffset: Moves the path of the zoom sideways, as seen from the camera.
+- path_voffset: Moves the path of the zoom up or down, as seen from the camera.
+- use_camera_space: Keep the path offsets up to the end of the zoom; off, they fade out as the container arrives.
+
+== Omo
+Shows one of the children and hides the others (one of many).
+- Visible Container: The number of the child shown (1: the first; 0: none).
+- Keep Visible: Keep the children before it visible too.
+
+== Parlament
+Places the children as seats on concentric arcs (a parliament chart).
+! Approximation: the seats are not created; existing children are laid out.
+- n_of_el: How many seats there are.
+- n_of_row: How many rows (arcs) the seats are spread over.
+- rebuild: Lays the children out as seats with the current settings.
+- in_rad: The radius of the innermost row.
+- out_rad: The radius the rows reach towards the outside.
+- start_angle: Where the arcs begin, in degrees (0 is straight up, -90 to the left).
+- end_angle: Where the arcs end, in degrees (0 is straight up, 90 to the right).
+- scale_x: Kept for scene compatibility; has no effect.
+- scale_y: Kept for scene compatibility; has no effect.
+- scale_z: Kept for scene compatibility; has no effect.
+- scale_lock: Kept for scene compatibility; has no effect.
+
+== PathFinder
+Makes a position animation of its container along a shape (a circle, a wave, a spring,
+…).
+! Approximation: the animation is not written to the stage.
+- iShapeType: The shape of the path: a Circle, a Wave, a Spring (a helix) or a straight Line.
+- iSmoothLevel: How the path runs between its points. Linear: straight lines; 1 to 6: a smooth curve.
+- iLineAxis: The axis the line runs along.
+- nLineRes: How many points the line is made of.
+- iCircleAxis: The plane of the circle.
+- nCircleRes: How many points the circle is made of.
+- fCircleStart: Where on the circle the path starts, in percent of a full turn.
+- iWaveAxis: The plane of the wave.
+- fWaveLength: The length of half a wave.
+- fWaveAmplitude: The height of the wave.
+- nWaveRes: How many points each half wave is made of.
+- nWaveCount: How many half waves the path has.
+- fWaveStart: Shifts the wave along its length, in percent of half a wave.
+- iSpringAxis: The plane the spring turns in; it climbs along the remaining axis.
+- iSpringType: Slalom: the spring climbs evenly as it turns; Steps: it climbs once per turn.
+- fSpringRadiusChange: How much the radius grows (or shrinks, when negative) from the first turn to the last, in percent.
+- fSpringDistance: The distance the spring climbs per turn.
+- nSpringRes: How many points each turn of the spring is made of.
+- nSpringCount: How many turns the spring has.
+
+== PieSlice
+Presenter: one slice of a pie, with an offset and a text.
+- ContFrom: An extra turn of the slice, in degrees, added to where it starts.
+- ContTo: Kept for scene compatibility; has no effect.
+- TextOfftse: How far from the centre the slice's text is placed, along the middle of the slice.
+- ControlText: Write the slice's value into its first text child. No: leave the text; Integer: a whole number; Float: two decimals; Formatted: not written.
+
+== PieValues
+Presenter: the values of up to 20 pie slices.
+- BarMin: The value at the start of the full circle; together with Pie Max it sets how many degrees one unit takes.
+- BarMax: The value of the full circle (360 degrees), counted from Pie Min.
+- MinVal: Where the first slice starts, in values.
+- MaxVal: Where the slices stop, in values; slices beyond it are cut off.
+- Slice: Grows the slices one after another; each whole step fully opens one more slice.
+
+== Placeholder
+Marks a container as a placeholder for compositing.
+- order: Kept for scene compatibility; has no effect.
+
+== Presets
+Scene plugin: named presets of the scene's directors.
+! Approximation: Take and Cut only change the current preset; its directors are not run.
+- aspect: Kept for scene compatibility; has no effect.
+- update_aspect: Kept for scene compatibility; has no effect.
+- current_preset: The name of the preset taken last.
+- in: A command for the presets. LIST: gives the preset names; TAKE or CUT followed by a name: takes that preset.
+- result: The answer to the last command in Command in.
+- error: The error of the last command in Command in, if any.
+- add_superchannel: Kept for scene compatibility; has no effect.
+- new_preset_name: The name of the preset made by Add preset.
+- transitionless: Make the new preset without transitions to and from the other presets.
+- add_preset: Adds a preset named Preset name, with the transitions to and from the other presets.
+- selected_preset: The preset that Remove preset acts on.
+- reset: Kept for scene compatibility; has no effect.
+- update: Kept for scene compatibility; has no effect.
+- remove: Removes the chosen preset and its transitions.
+
+== RotationsOrder
+Sets the order in which the container's rotations are applied.
+! Approximation: the order is not written.
+- rotOrder: The order in which the container's rotations about x, y and z are applied.
+
+== ScrollerAction
+Director actions of a Scroller element when it enters the area or after a delay.
+! Stored only: the actions are not run.
+- DELAY: How many frames after the first action the second action runs.
+- ON_INSIDE_ACTION: What happens when the element comes fully into the scroll area. NONE: nothing; ANIMATE: a director plays.
+- ON_INSIDE_DIRECTOR: The director played when the element comes into the scroll area.
+- ON_INSIDE_TAG_FROM: The stop point the director plays from (On Inside).
+- ON_INSIDE_TAG_TO: The stop point the director plays to (On Inside).
+- AFTER_DELAY_ACTION: What happens Delay frames later. NONE: nothing; ANIMATE: a director plays.
+- AFTER_DELAY_DIRECTOR: The director played after the delay.
+- AFTER_DELAY_TAG_FROM: The stop point the director plays from (After Delay).
+- AFTER_DELAY_TAG_TO: The stop point the director plays to (After Delay).
+
+== SlideShow
+Blends the children in turn, one after the other.
+- Blend Value: How far the slideshow is; animate it.
+- use_offset: Move every child by the offsets below times its number, so that the slides are spread out.
+- x_offset: The sideways distance between two slides (Use Offset).
+- y_offset: The vertical distance between two slides (Use Offset).
+- fade_out: How a slide goes when the next one comes. Off: it stays; On: it fades out; Last: only the last slide fades out.
+- start_with: Nothing visible: the show starts empty and the first slide fades in; First visible: the first slide shows from the start.
+
+== SoftClip
+Plays a video clip as the container's texture.
+! Stored only: the clip is not played; the stored texture is drawn.
+- clipFile: The video clip to play.
+- clip_length: The length of the clip, in frames.
+- livePlay: Play the clip on its own; off, the clip shows the frame set by Frame number.
+- live_play_mode: Synchronized: one clip frame per output frame; Frames per second: at the rate set below.
+- frameNumber: The frame of the clip that is shown when Live Play is off.
+- fps: The playback rate, in frames per second (Play mode Frames per second).
+- loop: Play the clip again from the start when it ends.
+- preload_frame_count: How many frames are read ahead of playback.
+- frame_skipping: Skip frames when playback falls behind, to keep in time.
+- force_opaque: Ignore the clip's alpha and show it fully opaque.
+- preferred_cpu: The processor core that reads the clip (-1: any).
+- priority: How much processing time reading the clip gets: High, Low or Lowest.
+- clearOnJump: Clear the texture before playback starts or jumps.
+- auto_scale: Scale the texture so that the clip fills the geometry.
+- border_crop: How many pixels are cut off at the edges of the clip.
+
+== System_time
+Shows the wall clock as the container's text, formatted.
+- format (aAbBcdDHIijlmMpSUwWxXyYzZ/:,. ): The format, with letters for the parts of the date and time (H hours, M minutes, S seconds, d day, m month, Y year, …).
+- Language: The language of the day and month names.
+- Seconds offset from system clock: Seconds added to the clock.
+- Hours offset from system clock: Hours added to the clock.
+- System Time Zone: The time zone (empty: the computer's).
+- Show Time Zone: The time zone text shown.
+- Lower Case Text: Write the names in small letters.
+
+== TFXPlusPlus
+Text effect: moves, scales and turns the characters along curves as Progress runs.
+! Approximation: the curves are close to the original's, not identical.
+- iSchemeType: Kept for scene compatibility; has no effect.
+- alpha_curve: The curve of the alpha over the effect, as pairs of position (0 to 1) and alpha (0 to 1).
+- position_x_rotate: Kept for scene compatibility; has no effect.
+- position_y_rotate: Kept for scene compatibility; has no effect.
+- position_z_rotate: Kept for scene compatibility; has no effect.
+- position_offset: Kept for scene compatibility; has no effect.
+- position_autoalign: Kept for scene compatibility; has no effect.
+- scale_max_x: The x scale a character gets where the x scale curve is 1 (at 0.5 it keeps its size).
+- scale_max_y: The y scale a character gets where the y scale curve is 1 (at 0.5 it keeps its size).
+- scale_max_z: The z scale a character gets where the z scale curve is 1 (at 0.5 it keeps its size).
+- rotation_max_x: The rotation about x, in degrees, a character gets where its curve is 1 (0.5: no turn, 0: the opposite turn).
+- rotation_max_y: The rotation about y, in degrees, a character gets where its curve is 1 (0.5: no turn, 0: the opposite turn).
+- rotation_max_z: The rotation about z, in degrees, a character gets where its curve is 1 (0.5: no turn, 0: the opposite turn).
+- EnablePosition: Kept for scene compatibility; has no effect.
+- EnableScale: Off: the characters keep their size; Spline and Global: they are scaled by the scale curves.
+- EnableRotation: Off: the characters keep their rotation; Spline and Global: they are turned by the rotation curves.
+- EnableColor: Kept for scene compatibility; has no effect.
+- EnableAlpha: Off: the characters stay opaque; Spline and Global: they take the alpha curve.
+- return_value: Kept for scene compatibility; has no effect.
+- scale_x_spline: Kept for scene compatibility; has no effect.
+- scale_y_spline: Kept for scene compatibility; has no effect.
+- scale_z_spline: Kept for scene compatibility; has no effect.
+- rotation_x_spline: Kept for scene compatibility; has no effect.
+- rotation_y_spline: Kept for scene compatibility; has no effect.
+- rotation_z_spline: Kept for scene compatibility; has no effect.
+- alpha_spline: Kept for scene compatibility; has no effect.
+- reset_rotation_x: Kept for scene compatibility; has no effect.
+- reset_rotation_y: Kept for scene compatibility; has no effect.
+- reset_rotation_z: Kept for scene compatibility; has no effect.
+- reset_scale_x: Kept for scene compatibility; has no effect.
+- reset_scale_y: Kept for scene compatibility; has no effect.
+- reset_scale_z: Kept for scene compatibility; has no effect.
+- reset_alpha: Kept for scene compatibility; has no effect.
+
+== TFxAlpha
+Text effect: fades the characters in or out one after the other as Progress runs.
+- Alpha Begin %: The alpha before the effect.
+- Alpha End %: The alpha after the effect.
+! Approximation: the Random and sorted orders are OBC's own.
+
+== TFxArrange
+Text effect: places the characters on a circle or a wave.
+! Approximation: some wave and scale settings are modelled from the documentation.
+- offset: Turns the characters further around the circle, in percent of a full turn.
+- scale: Kept for scene compatibility; has no effect.
+- shift: Moves the wave along the text, in percent of the wave length.
+- damping: How fast the wave height dies away along the text (0: the same height everywhere).
+- justify: Kept for scene compatibility; has no effect.
+
+== TFxColor
+Text effect: changes the colour of the characters one after the other.
+! Approximation: the Random and sorted orders are OBC's own.
+- m_iColorBegin: The colour (and alpha) of the characters before the effect.
+- m_iColorEnd: The colour (and alpha) of the characters after the effect.
+
+== TFxColorPerVertex
+Text effect: a colour gradient over the text.
+! Approximation: the gradient is coloured per character.
+- geomColorBbox: What the gradient spans. Global: the whole text; Local: each character on its own.
+- geomColorDir: Between which corner colours the gradient runs, for example from the top left to the bottom left; 4 Corners blends all four.
+- geomColorLevel: Pushes the middle of the gradient towards one end (1: even).
+- m_iColorTopLeft: The colour at the top left corner.
+- m_iColorBottomLeft: The colour at the bottom left corner.
+- m_iColorTopRight: The colour at the top right corner.
+- m_iColorBottomRight: The colour at the bottom right corner.
+- geomColorUseAlpha: Use the alpha of the corner colours too; off keeps the characters opaque.
+
+== TFxEmoticons
+Text effect: draws containers in place of tokens in the text (emoticons).
+! Approximation: the containers are not drawn at the tokens.
+- Autoscale: Scale the space a token takes to the height of the text's capital letters.
+- UTF8: Also match tokens that contain non-ASCII characters.
+- UPDATE_EMOTICONS: Kept for scene compatibility; has no effect.
+
+== TFxExplode
+Text effect: the characters fly apart.
+! Approximation: the directions are OBC's own.
+- duration: How far the characters fly by the end of the effect (the flight time).
+- opening_angle: How wide the cone of flight directions is, in degrees (360: all directions).
+- rotate_x: Tilts the cone of flight directions around the x axis, in degrees.
+- rotate_y: Turns the cone of flight directions around the y axis, in degrees.
+- force: How fast the characters fly away.
+- force_spread: How much the speed differs from character to character, in percent.
+- gravity: Pulls the flying characters down (negative values pull them up).
+- rotation_force: How much the characters spin as they fly.
+- show_force: Kept for scene compatibility; has no effect.
+- random_seed: The seed of the random directions; another number gives another explosion.
+
+== TFxJitterAlpha
+Text effect: random alpha per character.
+! Approximation: OBC's own random generator.
+- alpha_min: The lowest alpha a character can get, in percent.
+- alpha_max: The highest alpha a character can get, in percent; also the alpha before the effect.
+
+== TFxJitterPos
+Text effect: random offset per character.
+! Approximation: OBC's own random generator.
+- range: How far the characters can move on every axis (Lock Axis on).
+- range_x: How far the characters can move on x (Lock Axis off).
+- range_y: How far the characters can move on y (Lock Axis off).
+- range_z: How far the characters can move on z (Lock Axis off).
+
+== TFxJitterScale
+Text effect: random scale per character.
+! Approximation: OBC's own random generator.
+- min: The smallest scale a character can get on every axis (Lock Axis on).
+- max: The largest scale a character can get on every axis (Lock Axis on).
+- min_x: The smallest x scale a character can get (Lock Axis off).
+- max_x: The largest x scale a character can get (Lock Axis off).
+- min_y: The smallest y scale a character can get (Lock Axis off).
+- max_y: The largest y scale a character can get (Lock Axis off).
+- min_z: The smallest z scale a character can get (Lock Axis off).
+- max_z: The largest z scale a character can get (Lock Axis off).
+
+== TFxRotate
+Text effect: turns the characters one after the other.
+! Approximation: the Random and sorted orders are OBC's own.
+
+== TFxScale
+Text effect: scales the characters one after the other.
+! Approximation: the Random and sorted orders are OBC's own.
+- Begin: The scale before the effect.
+- End: The scale after the effect.
+- Begin X: The x scale before the effect.
+- End X: The x scale after the effect.
+- Begin Y: The y scale before the effect.
+- End Y: The y scale after the effect.
+- Begin Z: The z scale before the effect.
+- End Z: The z scale after the effect.
+
+== TFxSize
+Text effect: changes the size of the characters one after the other.
+! Approximation: the Random and sorted orders are OBC's own.
+
+== TFxSlide
+Text effect: moves the characters one after the other.
+- X Distance: How far each character moves on x.
+- Y Distance: How far each character moves on y.
+- Z Distance: How far each character moves on z.
+! Approximation: the Random and sorted orders are OBC's own.
+- Show Direction: Show the direction of the movement in the Scene Editor.
+
+== TFxVertexExplode
+Text effect: the characters break apart.
+! Approximation: whole characters move, not pieces of them.
+- m_iLevelX: Kept for scene compatibility; has no effect.
+- m_iLevelY: Kept for scene compatibility; has no effect.
+- m_fExplodeAngle: The direction the characters fly in, in degrees.
+- m_fExplodeSpread: How far the directions of the characters scatter around Explode Angle, in degrees.
+- m_explodeFactor: How far the characters fly by the end of the effect.
+- m_fExplodeZ: How far the characters move in depth (z) by the end of the effect.
+- m_fSpeedFactor: Makes each next character fly a little further (above 1) or less far (below 1) than the one before.
+
+== TFxWrite
+Text effect: types the text in, character by character, optionally with random symbols
+first.
+! Approximation: the random symbols are OBC's own.
+- Text: The text that is typed in.
+- fill_with_space: Show spaces in place of the characters that are not written yet, so the text keeps its length.
+- effect: What appears at the character being written. Pop: nothing; Count: symbols counting up to the character; Random: random symbols of Selection; Cursor: the Cursor text.
+- effect_speed: Kept for scene compatibility; has no effect.
+- cursor: The text shown at the character being written (Effect Cursor).
+
+== Temo
+Shows one tile of a tiled texture (for example one frame of a sheet of images).
+- Number of tiles horizontal: The columns of the sheet.
+- Number of tiles vertical: The rows of the sheet.
+- Show Tile Number: The tile shown.
+
+== TexComponent
+Filters the colour and alpha components of a Legacy texture.
+- use_component: Which part of the texture is used. Alpha: only its alpha, with Constant Color as a grey colour; Color: only its colour, with Constant Alpha; Alpha+Color: the texture unchanged.
+- color: The grey level used as the colour when Use Component is Alpha.
+- alpha: The alpha used when Use Component is Color.
+- force_combine_ext: Kept for scene compatibility; has no effect.
+
+== TextAutoScale
+Scales a text so that it fits its text box.
+! Approximation: the fit is close to the original's, not identical.
+- Enabled: Scale the text down to fit its text box; off sets its x and y scale to 1.
+- DefaultX: The x scale of the text when it fits its text box; it is scaled down from here when it does not.
+- DefaultY: The y scale of the text when it fits its text box; it is scaled down from here when it does not.
+
+== TextBG
+Sizes its container (a background) to a text, with margins: boxes that grow with their
+text. Each margin counts twice. The background's own scaling and centre are taken into
+account as in the original: the drawn box is the text's box plus the margins, and a
+background with both its own scaling and its own centre sits slightly off the text's
+centre, exactly as the original draws it. A Noggi background aligned left, right, top or
+bottom is fitted by the box it draws. A text with a drop shadow counts with its shadow.
+
+Scenes last saved by Viz 3.x keep background sizes fitted to that version's text box. OBC
+refits them when it loads such a scene, as Viz 5 does when it draws one, unless the text's
+font is missing.
+
+The page shows only the fields that apply: one set of margins (whole numbers, or decimals
+with High Precision), only the margins of the axes Direction sizes, Other container only
+for Other, Always Keep Margins only without Hide On Empty, and the substring fields only
+for a text.
+- Text Container: The container with the text: the previous one, the parent, the next one or Other container.
+- Size Parameter: W/H sizes the background's geometry; SCALE sets its scaling instead.
+- Direction: The axes that follow the text: X (width), Y (height) or both.
+- Hide On Empty: Hide the background when the text is empty.
+- Left Margin: The space left of the text.
+- Right Margin: The space right of the text.
+- Top Margin: The space above the text.
+- Bottom Margin: The space below the text.
+! Approximation: the substring option is ignored.
+- Other container: The container with the text (with Text Container Other).
+- Always Keep Margins: Keep the margins when the text is empty.
+- High Precision: Use the decimal margins instead of the whole-number ones.
+- Lock Margins: Changing the left or right margin sets the other one too, and likewise top and bottom.
+- Enable Substring: Size to a part of the text only.
+- First Character: The first character of the part.
+- Last  Character: The last character of the part.
+
+== TextLink
+Copies its text into up to ten linked containers.
+- container_10: The tenth container that gets the text.
+- doitnow: Copies the text into the linked containers once.
+
+== TextParam
+Tracking, leading, word spacing and shadows of a Legacy text.
+! Approximation: the soft and drop shadows are stored, not drawn.
+- Tracking: The space between the characters.
+- useKerning: Apply Tracking, Leading and Word Spacing to the text; off leaves the text's own values as they are.
+- lineSpacing: Extra space between the lines of the text.
+- wordSpacing: Extra space between the words of the text.
+- softShadowLevel: How soft the shadow of the text is (Off: no soft shadow); stored, not drawn.
+- useDropShadow: Give every character a drop shadow (stored, not drawn).
+- distance: How far the drop shadow is from the characters.
+
+== TextureFit
+Fits the texture to a reference size.
+! Stored only: nothing is fitted (Auto only takes over the texture size).
+- texture_size_mode: Auto: the reference size is taken from the texture image; Manual: Texture Width and Texture Height are typed in.
+- reference_texture_width: The reference width of the texture, in pixels.
+- reference_texture_height: The reference height of the texture, in pixels.
+- mapping_method: How the texture fits its cell. Contains: the whole texture is shown inside the cell; Cover: the texture fills the cell and is cut off; Region of Interest: the part set by X min to Y max fills the cell.
+- x_min: The left edge of the region shown, as a part of the texture width (Region of Interest).
+- x_max: The right edge of the region shown, as a part of the texture width (Region of Interest).
+- y_min: The bottom edge of the region shown, as a part of the texture height (Region of Interest).
+- y_max: The top edge of the region shown, as a part of the texture height (Region of Interest).
+- u_scale: Scales the texture across, on top of the fit.
+- v_scale: Scales the texture up and down, on top of the fit.
+- u_shift: Moves the texture across, on top of the fit.
+- v_shift: Moves the texture up and down, on top of the fit.
+- u_scalePivot: The point across that Scale U scales around.
+- v_scalePivot: The point up and down that Scale V scales around.
+
+== TimeDisplace
+Offsets the animation of the children in time by the brightness of an image.
+- image_width: How many pixels across the image is reduced to; each pixel drives one container.
+- image_height: How many pixels high the image is reduced to; the pixels are read from the bottom row up.
+- pixel_ref: In which order the containers get the pixels. Order in Tree: as they are in the scene tree; Name of Container: sorted by name.
+- tree_read: Which containers are used. One Level: the animated children; Recursive: all the animated containers below.
+- threshold_action: What happens at pixels darker than Threshold. None: nothing; Skip Pixel: the pixel is skipped; Visible: only their containers are shown; Invisible: their containers are hidden.
+- range: The time offset a white pixel gives, in frames (black gives none).
+- offset: A time offset added to every container, in frames.
+- filter_type: Which containers by name take part. None: all; Including: only those matching Filter String; Excluding: all but those.
+- filter_string: The name pattern for Filter Type, with * and ? as wildcards.
+
+== Toggle
+A layer object of the transition logic: switches between two states of a layer.
+! Stored only: the transition logic is not available; nothing is switched.
+- object: The object loaded into the other side of the layer.
+- auto_continue: When switching, also continue the animation of the object being switched out.
+- state_control_only: Only keep track of which side of the layer is current, without loading objects.
+- controls_video: The layer also controls the playback of video.
+- preload: The objects loaded ahead of time, one object location per line.
+- director_command: The command run on an object's director by the Run director command buttons.
+- position: The position of the object's director used for the preview.
+- director_other: Runs the Director Command on the other object.
+- director_current: Runs the Director Command on the current object.
+- sitch_no_anim: Switches to the other object without animation.
+- dummy: Kept for scene compatibility; has no effect.
+- switch: Switches to the other object with its animation.
+- out: Takes the current object out with its animation.
+- in: Brings the current object in with its animation.
+- switch_in: Switches to the other object and brings it in.
+- switch_preview: Switches the other object in, in the preview.
+- default_keyframes: Adds the default keyframes to the layer's directors.
+- delete_default_keyframes: Removes the default keyframes from the layer's directors.
+- continue_noanim: Continues to the next stop without animation.
+- show_position: Moves the object's director to the preview position.
+- show_next: Moves the object's director to its next stop.
+- delete_cached: Deletes the containers of all the objects loaded ahead of time.
+- delete_inactive: Deletes the containers of the objects that are not shown.
+
+== TransitionLayers
+The two layer containers of a transition.
+! Stored only.
+- Layer1: The first layer container of the transition.
+- Layer2: The second layer container of the transition.
+
+== TrioScrollElement
+The spaces and ease points of one element of a Trio Scroll.
+! Approximation: only the extra spaces are used; the ease points and the prototype are stored.
+- prototype: Kept for scene compatibility; has no effect.
+- spaceBefore: Extra space in front of this element in the scroll.
+- spaceAfter: Extra space after this element in the scroll.
+- ease0_enabled: Kept for scene compatibility; has no effect.
+- ease0_id: Kept for scene compatibility; has no effect.
+- ease0_out_length: Kept for scene compatibility; has no effect.
+- ease0_in_length: Kept for scene compatibility; has no effect.
+- ease0_pause_time: Kept for scene compatibility; has no effect.
+- ease0_element_alignment: Kept for scene compatibility; has no effect.
+- ease0_screen_alignment: Kept for scene compatibility; has no effect.
+- ease1_enabled: Kept for scene compatibility; has no effect.
+- ease1_id: Kept for scene compatibility; has no effect.
+- ease1_out_length: Kept for scene compatibility; has no effect.
+- ease1_in_length: Kept for scene compatibility; has no effect.
+- ease1_pause_time: Kept for scene compatibility; has no effect.
+- ease1_element_alignment: Kept for scene compatibility; has no effect.
+- ease1_screen_alignment: Kept for scene compatibility; has no effect.
+- ease2_enabled: Kept for scene compatibility; has no effect.
+- ease2_id: Kept for scene compatibility; has no effect.
+- ease2_out_length: Kept for scene compatibility; has no effect.
+- ease2_in_length: Kept for scene compatibility; has no effect.
+- ease2_pause_time: Kept for scene compatibility; has no effect.
+- ease2_element_alignment: Kept for scene compatibility; has no effect.
+- ease2_screen_alignment: Kept for scene compatibility; has no effect.
+- ease3_enabled: Kept for scene compatibility; has no effect.
+- ease3_id: Kept for scene compatibility; has no effect.
+- ease3_out_length: Kept for scene compatibility; has no effect.
+- ease3_in_length: Kept for scene compatibility; has no effect.
+- ease3_pause_time: Kept for scene compatibility; has no effect.
+- ease3_element_alignment: Kept for scene compatibility; has no effect.
+- ease3_screen_alignment: Kept for scene compatibility; has no effect.
+- ease4_enabled: Kept for scene compatibility; has no effect.
+- ease4_id: Kept for scene compatibility; has no effect.
+- ease4_out_length: Kept for scene compatibility; has no effect.
+- ease4_in_length: Kept for scene compatibility; has no effect.
+- ease4_pause_time: Kept for scene compatibility; has no effect.
+- ease4_element_alignment: Kept for scene compatibility; has no effect.
+- ease4_screen_alignment: Kept for scene compatibility; has no effect.
+
+== VertexBone
+A bone of a skinned mesh (with Vertex Skin).
+
+== VertexSkin
+Deforms a mesh by the bones below it.
+! Approximation: the bones and weights are not shown, and nothing is tracked from shared memory.
+- Root: The top container of the bones that deform the mesh.
+- ShowBones: Kept for scene compatibility; has no effect.
+- ShowWeight: Kept for scene compatibility; has no effect.
+- IgnoreMeshTransformation: Let the bones alone place the mesh, ignoring the transformation of the mesh's own container; off keeps that transformation.
+- ShmTrack: Kept for scene compatibility; has no effect.
+- ShmKey: Kept for scene compatibility; has no effect.
+- ShmKeyBonePrefix: Kept for scene compatibility; has no effect.
+- ShmPositionRoot: Kept for scene compatibility; has no effect.
+- ShmKeyBones: Kept for scene compatibility; has no effect.
+
+== imageClip
+Plays an image sequence as the container's texture.
+! Stored only: OBC has no image-sequence loader; nothing is loaded or played.
+- playMode: How the sequence plays. Once: to the end and stops; Loop: over and over; Swing: forwards and backwards; Animation: the image follows Animation Position; Anim-Dissolve: the same, dissolving between images.
+- animPos: The image shown in the Animation play modes, as an image number.
+- m_fAnimPos: The position in the sequence, as a number that can be animated.
+- playSpeed: The play speed, in percent of normal.
+- bTimeMode: Pick the image by date and time, between Start Time and End Time, instead of by frame.
+- sStartTime: The date and time of the first image (Time Mode).
+- sEndTime: The date and time of the last image (Time Mode).
+- iChangeTiming: When the next image appears in Time Mode. On Median: halfway between two image times; On Time: at the image's own time.
+- standAlone: Treat the file as one image, not as part of a sequence.
+- m_iFirstImage: The number of the first image loaded.
+- m_iNofImagesToLoad: How many images are loaded (0: all).
+- m_iGeoRef: Place the images by their geographic reference.
+- GeoRefImage: The image that gives the geographic reference.
+- m_iCropImage: Cut the images down to Left, Right, Bottom and Top.
+- m_fCropLeft: The left edge of the part kept, in percent of the image width.
+- m_fCropRight: The right edge of the part kept, in percent of the image width.
+- m_fCropBottom: The bottom edge of the part kept, in percent of the image height.
+- m_fCropTop: The top edge of the part kept, in percent of the image height.
+- m_iScaleFactorImage: Scale the images by Scale (%) when they are loaded.
+- m_fScaleFactor: How much the images are scaled when loaded, in percent.
+- m_iKeepUnder: Scale the images down so they are no larger than this many pixels (No: keep their size).
+- m_chBaseClipPath: The folder the image sequence is loaded from.
+- m_iExternalRemote: Take the images from an external weather source.
+- m_iBlendImages: Dissolve from one image to the next.
+- m_iBlendImagesMode: How fast one image dissolves into the next.
+- TextureMap: Let the plugin set the texture mapping of the container.
+- iMemoryType: How the images are held in memory. Continuous: one block; Array: one piece per image; Thread: loaded by a background thread.
+- iThreadFrames: How many images the background thread loads ahead (Memory Type Thread).
+- iDebug: Write messages about the loading to the log.
+- sVlnCommand: A command sent to the external image source.
+- Mapping: How the texture is put on the geometry. Vertex: by the geometry's own texture coordinates; Linear: projected flat; Reflect: as a reflection.
+
+# ---------------------------------------------------------------------------------------
+# Shader plugins (Legacy pipeline)
+# ---------------------------------------------------------------------------------------
+
+== AnisotropicLight
+Lighting with a brushed, stretched highlight (like brushed metal).
+! Approximation: the lighting model is close to the original's, not identical.
+
+== BumpMap
+Per-pixel lighting with a normal map, for surface detail.
+! Approximation: the lighting model is close to the original's; parallax mapping is not
+! drawn.
+- NormalMap: The normal map image that gives the surface its detail.
+- HeightMap: Kept for scene compatibility; has no effect.
+- LightSource: The number of the scene light that lights the surface.
+- ToggleX: Flip the x direction of the normal map (bumps become dents across).
+- ToggleY: Flip the y direction of the normal map (bumps become dents up and down).
+- ScaleHeight: Kept for scene compatibility; has no effect.
+- ParallaxMapping: Kept for scene compatibility; has no effect.
+
+== Cartoon
+Cartoon (toon) shading in a few flat bands, with a silhouette line.
+! Approximation: the edges and silhouette are close to the original's.
+- Shades: How many flat bands of light the surface is shaded in.
+- EdgeWidth: How soft the borders between the bands are, in percent of a band.
+- SiluetteWidth: How wide the silhouette line along the outline is.
+- SiluetteColor: The colour of the silhouette line.
+- SurfaceHigh: The colour of the brightest band.
+- SurfaceLow: The colour of the darkest band and of the unlit side.
+
+== ChromaKeyer
+Keys a colour out of a video texture, making it transparent.
+! Approximation: the keying settings are not applied; only Blend and Invert act.
+- FeedbackMode: Kept for scene compatibility; has no effect.
+- Video: Kept for scene compatibility; has no effect.
+- Fit: Kept for scene compatibility; has no effect.
+- Method2: Kept for scene compatibility; has no effect.
+- SamplingFilter: Kept for scene compatibility; has no effect.
+- Soft1: Kept for scene compatibility; has no effect.
+- Soft2: Kept for scene compatibility; has no effect.
+- Luminance: Kept for scene compatibility; has no effect.
+- U: Kept for scene compatibility; has no effect.
+- V: Kept for scene compatibility; has no effect.
+- UVDiameter: Kept for scene compatibility; has no effect.
+- UVGradient: Kept for scene compatibility; has no effect.
+- UVScale: Kept for scene compatibility; has no effect.
+- UVRangeCheck: Kept for scene compatibility; has no effect.
+- URangeMin: Kept for scene compatibility; has no effect.
+- URangeMax: Kept for scene compatibility; has no effect.
+- VRangeMin: Kept for scene compatibility; has no effect.
+- VRangeMax: Kept for scene compatibility; has no effect.
+- SampleTrustiness: Kept for scene compatibility; has no effect.
+- HueAngle: Kept for scene compatibility; has no effect.
+- OpeningAngle: Kept for scene compatibility; has no effect.
+- KeyGain: Kept for scene compatibility; has no effect.
+- SatMin: Kept for scene compatibility; has no effect.
+- SatMinGrad: Kept for scene compatibility; has no effect.
+- SatMax: Kept for scene compatibility; has no effect.
+- SatMaxGrad: Kept for scene compatibility; has no effect.
+- LumMin: Kept for scene compatibility; has no effect.
+- LumMinGrad: Kept for scene compatibility; has no effect.
+- LumMax: Kept for scene compatibility; has no effect.
+- LumMaxGrad: Kept for scene compatibility; has no effect.
+- PosX: Kept for scene compatibility; has no effect.
+- PosY: Kept for scene compatibility; has no effect.
+- SampleAtPos: Kept for scene compatibility; has no effect.
+- SendID: Kept for scene compatibility; has no effect.
+- SampleNow: Kept for scene compatibility; has no effect.
+- GetSample: Kept for scene compatibility; has no effect.
+- SendFeedback: Kept for scene compatibility; has no effect.
+
+== DropShadow
+A flat shadow of the texture's alpha, offset in a direction.
+! Approximation: modelled from the documentation.
+- ShadowDistance: How far the shadow is from the texture, in percent of the texture size.
+- SoftShadow: Give the shadow a soft edge.
+- SoftDistance: How wide the soft edge of the shadow is (Soft Shadow).
+
+== Emboss
+A relief made from the texture.
+! Approximation: modelled from the documentation.
+- emboss: How strong the relief is.
+
+== FilterBlendImage
+Blends an image over the drawing (multiply, add, …).
+! Approximation: modelled from the documentation.
+- MultiplyAlpha: Blend the image only where it is opaque, by its own alpha.
+- ScaleX: The width of the blended image, in percent.
+- ScaleY: The height of the blended image, in percent.
+
+== FilterBlur
+Blurs the texture.
+- Range: How far the blur reaches; 0 leaves the texture sharp.
+
+== FilterColorBalance
+Changes brightness, contrast, saturation and hue.
+- Brightness: The brightness of the texture, in percent (100: unchanged).
+- Contrast: The contrast of the texture, in percent (100: unchanged; negative values invert it).
+- Saturation: The colour strength of the texture, in percent (100: unchanged; 0: grey).
+- Hue: Turns the colours of the texture around the colour wheel, in degrees.
+
+== FilterRadialBlur
+Blurs the texture towards a centre.
+! Approximation: modelled from the documentation.
+- InnerRange: The radius around the centre that stays sharp; the blur starts outside it.
+
+== FilterSepia
+Turns the colours into two tones (sepia by default).
+! Approximation: modelled from the documentation.
+- Desaturation: How much of the two-tone colour replaces the original colour, in percent.
+- Tone: How much the grey levels are tinted between Dark Color and Light Color, in percent.
+- LightColor: The colour of the bright parts.
+- DarkColor: The colour of the dark parts.
+
+== FilterSharpen
+Sharpens the texture.
+! Approximation: modelled from the documentation.
+- Range: How wide the area compared for sharpening is; 0 leaves the texture unchanged.
+
+== FrameMask
+Fades the edges of the frame (left, right, top, bottom) softly to transparent.
+! Approximation: a custom aspect box is modelled; tracking is not followed.
+- LeftEdge: Where the fade at the left side ends, in percent of the width from that side.
+- LeftGradient: How wide the soft fade at the left side is (0: a hard edge).
+- RightEdge: Where the fade at the right side ends, in percent of the width from that side.
+- RightGradient: How wide the soft fade at the right side is (0: a hard edge).
+- TopEdge: Where the fade at the top ends, in percent of the height from that side.
+- TopGradient: How wide the soft fade at the top is (0: a hard edge).
+- BottomEdge: Where the fade at the bottom ends, in percent of the height from that side.
+- BottomGradient: How wide the soft fade at the bottom is (0: a hard edge).
+- AspectRatioMode: The area the edges are measured in. Off and 16:9: the whole frame; 4:3: a centred 4:3 box; Custom: a centred box of the Custom aspect. Outside the box nothing is drawn.
+- AspectRatio: The width-to-height ratio of the box (Aspect Ratio Custom).
+- LeftTrackingEdge: Kept for scene compatibility; has no effect.
+- RightTrackingEdge: Kept for scene compatibility; has no effect.
+- TopTrackingEdge: Kept for scene compatibility; has no effect.
+- BottomTrackingEdge: Kept for scene compatibility; has no effect.
+
+== Gooch
+Cool-to-warm (Gooch) shading, as in technical illustrations.
+! Approximation: the standard Gooch weights.
+- surface: The base colour of the surface, mixed into both the cool and the warm side.
+- cool: The colour of the side turned away from the light.
+- warm: The colour of the side facing the light.
+- Highlight: How tight the white highlight is (higher: a smaller spot).
+- HighlightAlpha: How strong the white highlight is, in percent.
+- TextureAlpha: How much the texture shows through the shading, in percent.
+
+== ImageMask
+Uses an image as an alpha mask.
+! Approximation: the mask aspect and soft mask settings are ignored.
+- ScaleX: The width of the mask image, in percent.
+- ScaleY: The height of the mask image, in percent.
+- Fit: What the mask is stretched over. Screen: the whole frame; Object: the object, by its texture coordinates.
+- MaskAspect: Kept for scene compatibility; has no effect.
+- AlphaOnly: Take the mask from the image's alpha; off takes it from the image's brightness.
+- SoftMask: Kept for scene compatibility; has no effect.
+
+== LEDPanel
+Draws the texture as the dots of an LED panel.
+! Approximation: modelled from the documentation.
+- PixelSize: The size of one dot; with the billboard size it sets how many dots there are.
+- BillboardSizeX: The width of the panel; with Pixel Size it sets how many dots there are across.
+- BillboardSizeY: The height of the panel; with Pixel Size it sets how many dots there are up and down.
+- Tolerance: Kept for scene compatibility; has no effect.
+- PixelRadius: The radius of a dot, as a part of its cell.
+- LuminanceSteps: How many brightness levels a dot can show.
+- LuminanceBoost: Makes the dots brighter, in percent.
+- ColorBoost: Makes the colours of the dots stronger, in percent.
+- Noise: An image that picks which dots are burnt out; without it they are picked at random.
+- BurntOutPercent: How many of the dots are off, in percent.
+- BackgroundColor: The colour between the dots.
+
+== LightingShader
+The Legacy lighting computed per pixel instead of per vertex.
+! Approximation: the specular models are close to the original's.
+- specular_type: How the shine is computed. Static and Blinn: the Blinn highlight; Phong: the Phong highlight; Lambert: no shine.
+
+== MultiTextureBlend
+Mixes the textures of texture units 1 and 2 of a surface, both placed as unit 1's texture
+is; the result is multiplied with the material colour. The texture environments and units 3
+and 4 are not used. With nothing on unit 2 the surface shows unit 1's texture unchanged,
+without the material colour.
+- Blend: 0 shows unit 2's texture, 100 unit 1's; values between mix the two.
+
+== SimpleBumpMap
+Per-pixel lighting with a normal map (simpler than Bump Map).
+! Approximation: the lighting model is close to the original's; parallax mapping is not
+! drawn.
+- NormalMap: The normal map image that gives the surface its detail.
+- HeightMap: Kept for scene compatibility; has no effect.
+- LightSource: The number of the scene light that lights the surface.
+- ToggleX: Flip the x direction of the normal map (bumps become dents across).
+- ToggleY: Flip the y direction of the normal map (bumps become dents up and down).
+- ScaleHeight: Kept for scene compatibility; has no effect.
+- ParallaxMapping: Kept for scene compatibility; has no effect.
+
+== SoftMask
+A soft-edged wipe of the alpha, for reveals.
+- Progress: How far the wipe has gone; animate it.
+- Gradient Width: The width of the soft edge.
+- KeepAspect: Kept for scene compatibility; has no effect.
+- MirrorGradient: Fade on both sides of the centre line, leaving a band visible.
+- Blank: Moves the soft edge further, leaving a wider fully visible part, in percent of the frame width.

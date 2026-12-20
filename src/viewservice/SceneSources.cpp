@@ -15,6 +15,7 @@ std::shared_ptr<const native::SceneSource> sourceFromDocument(const codec::Scene
     s->v4 = doc.globals.renderEngine.present() && doc.globals.renderEngine.value >= 4;
     s->root = std::make_shared<const codec::Element>(doc.root());
     s->references = doc.references;
+    s->vizVersion = doc.vizVersion;
     const int n = int(const_cast<codec::SceneDocument &>(doc).allContainers().size());
     for (int i = 0; i < n; ++i)
         s->containerHandles.append(firstContainerHandle + i);

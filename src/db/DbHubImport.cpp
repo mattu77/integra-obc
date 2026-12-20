@@ -542,7 +542,7 @@ bool importHub(DbStore &st, const HubImportOptions &o, HubImportResult *res, QSt
                                      .arg(QString::fromUtf8(linkName))
                                      .arg(rec.checksum, 16, 16, QLatin1Char('0'))
                                      .arg(sum, 16, 16, QLatin1Char('0'))
-                                     .arg(content.references.isEmpty() ? QString() : QStringLiteral(" (has references, V§7)"));
+                                     .arg(content.references.isEmpty() ? QString() : QStringLiteral(" (has references)"));
             }
             // Links in the source's order; the first one that is part of the import is the primary.
             QList<QPair<GhUuid, QByteArray>> links;

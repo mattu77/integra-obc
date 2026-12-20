@@ -2,6 +2,7 @@
 
 #include "DragMime.h"
 #include "PluginOverlay.h"
+#include "OverflowRow.h"
 #include "Theme.h"
 #include "TreeIcons.h"
 #include "Widgets.h"
@@ -996,8 +997,12 @@ SceneTreeDock::SceneTreeDock(SceneSession *session, SceneTreeModel *model, Engin
     m_scenes = new QComboBox(top);
     m_scenes->setObjectName(QStringLiteral("openScenes"));
     m_scenes->setToolTip(tr("Open scenes (switch without reloading)"));
-    m_scenes->setMinimumWidth(110);
-    m_scenes->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    // The combo keeps room for about ten characters; the buttons that do not fit the dock's
+    // width go into the "»" menu of the row (OverflowRow), so nothing paints over it.
+    m_scenes->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_scenes->setMinimumContentsLength(10);
+    m_scenes->setMaximumWidth(220);
+    m_scenes->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     tl->addWidget(m_scenes);
     m_scenesMenu = ui::toolButton(top, QStringLiteral("menu-down"), tr("Open scenes menu"));
     tl->addWidget(m_scenesMenu);
@@ -1015,34 +1020,36 @@ SceneTreeDock::SceneTreeDock(SceneSession *session, SceneTreeModel *model, Engin
         menu.exec(QCursor::pos());
     });
     tl->addWidget(ui::separator(top));
+    auto *row = new ui::OverflowRow(top);
+    row->setObjectName(QStringLiteral("treeTools"));
     auto *expand = ui::toolButton(top, QStringLiteral("plus"), tr("Expand the whole scene tree (Ctrl+O)"));
     auto *collapse = ui::toolButton(top, QStringLiteral("minus"), tr("Collapse the whole scene tree (Ctrl+I)"));
-    tl->addWidget(expand);
-    tl->addWidget(collapse);
-    tl->addWidget(ui::separator(top));
+    row->addButton(expand);
+    row->addButton(collapse);
+    row->addSeparator();
     auto *runAll = ui::toolButton(top, QStringLiteral("run-scripts"), tr("Compile and run all scripts"));
     auto *stopAll = ui::toolButton(top, QStringLiteral("stop-scripts"), tr("Stop all scripts"));
     connect(runAll, &QToolButton::clicked, this, &SceneTreeDock::compileAllRequested);
     connect(stopAll, &QToolButton::clicked, this, &SceneTreeDock::stopAllRequested);
-    tl->addWidget(runAll);
-    tl->addWidget(stopAll);
-    tl->addWidget(ui::separator(top));
+    row->addButton(runAll);
+    row->addButton(stopAll);
+    row->addSeparator();
     m_group = ui::toolButton(top, QStringLiteral("group"), tr("Group the selected containers (Ctrl+G)"));
     m_ungroup = ui::toolButton(top, QStringLiteral("ungroup"), tr("Ungroup (Ctrl+Shift+G)"));
-    tl->addWidget(m_group);
-    tl->addWidget(m_ungroup);
-    tl->addWidget(ui::separator(top));
+    row->addButton(m_group);
+    row->addButton(m_ungroup);
+    row->addSeparator();
     m_merge = ui::toolButton(top, QStringLiteral("merge"), tr("Merges containers (Ctrl+M)"));
     m_split = ui::toolButton(top, QStringLiteral("split"), tr("Splits merged geometry (Ctrl+Shift+M)"));
-    tl->addWidget(m_merge);
-    tl->addWidget(m_split);
-    tl->addWidget(ui::separator(top));
+    row->addButton(m_merge);
+    row->addButton(m_split);
+    row->addSeparator();
     auto *newContainer = new NewContainerButton(top);
-    tl->addWidget(newContainer);
-    tl->addWidget(ui::separator(top));
+    row->addButton(newContainer, tr("New Container (above the selection)"));
+    row->addSeparator();
     auto *refresh = ui::toolButton(top, QStringLiteral("refresh"), tr("Refresh the tree"));
-    tl->addWidget(refresh);
-    tl->addStretch(1);
+    row->addButton(refresh);
+    tl->addWidget(row, 1);
     m_searchButton = ui::toolButton(top, QStringLiteral("search"), tr("Search (Ctrl+F)"), true);
     tl->addWidget(m_searchButton);
     lay->addWidget(top);
@@ -1232,6 +1239,14 @@ void SceneTreeDock::runSearch(const QString &mode)
     if (text.isEmpty())
         return;
     m_session->search(text, m_matchCase->isChecked(), m_matchWord->isChecked(), m_regex->isChecked(), mode);
+}
+
+void SceneTreeDock::openSearch(const QString &text)
+{
+    if (!m_searchButton->isChecked())
+        m_searchButton->setChecked(true);
+    m_searchEdit->setText(text);
+    runSearch(QStringLiteral("FIRST"));
 }
 
 void SceneTreeDock::toggleSearch()

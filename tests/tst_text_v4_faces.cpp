@@ -4,6 +4,7 @@
 // there, or whose face lacks a character. Synthetic scenes on a memory store; the only font is
 // the free DejaVu Sans, imported by OBC's own font import.
 #include "TextV4TestUtil.h"
+#include <QRegularExpression>
 
 using namespace obc;
 using namespace obc::tv4;
@@ -158,7 +159,7 @@ private slots:
             render::LiveNode *n = r.node(l, QStringLiteral("t"));
             return n ? r.live(l).textGeometry(*n) : nullptr;
         };
-        const auto warningsOf = [](Session &r, const QString &l) { return r.live(l).warnings().filter(QStringLiteral("TV§4.4")); };
+        const auto warningsOf = [](Session &r, const QString &l) { return r.live(l).warnings().filter(QRegularExpression(QStringLiteral("font face .*(is not in the asset database|cannot be read)"))); };
 
         // The whole face: drawn with it, nothing reported.
         {

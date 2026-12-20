@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=OBC Editor
-Comment=Scene editor; starts its OBC Renderer when none is running
-Exec=obc-editor
+Comment=Scene editor; starts its own OBC Renderer
+Exec=obc-editor --engine spawn
 Icon=fun.integra.obc-editor
 Terminal=false
 Categories=AudioVideo;Video;

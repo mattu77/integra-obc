@@ -48,7 +48,7 @@ public:
     void onButton(obc::Context &ctx, uint32_t index)
     {
         if (index == P_savetoDB)
-            ctx.approximate("LightBlur: savetoDB writes no image asset in OBC (PB4H§2)");
+            ctx.approximate("LightBlur: savetoDB writes no image asset in OBC");
     }
 
 private:

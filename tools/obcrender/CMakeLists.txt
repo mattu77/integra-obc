@@ -7,7 +7,7 @@ target_link_libraries(obcv4probes PUBLIC obcnative obcrender Qt6::Gui)
 target_compile_options(obcv4probes PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 # The library target is called obcrender too; the binary is build/tools/obcrender/obcrender.
 find_package(Qt6 REQUIRED COMPONENTS Sql) # --store: an OBC Database store read-only (StoreAssets.h)
-add_executable(obcrender-tool main.cpp Dumps.cpp Dumps.h StoreAssets.h)
+add_executable(obcrender-tool main.cpp Dumps.cpp Dumps.h StoreAssets.h DocThumbs.cpp DocThumbs.h)
 set_target_properties(obcrender-tool PROPERTIES OUTPUT_NAME obcrender)
 target_link_libraries(obcrender-tool PRIVATE obcrender obcv4probes Qt6::Gui Qt6::Sql)
 target_compile_definitions(obcrender-tool PRIVATE OBC_SPECS_DIR="${PROJECT_SOURCE_DIR}/specs")

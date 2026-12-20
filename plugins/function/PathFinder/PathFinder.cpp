@@ -100,9 +100,9 @@ private:
         a.key_count = uint32_t(m_model.keys.size());
         ctx.setPathAnimation(self, &a);
         if (m_model.smooth)
-            ctx.approximate("PathFinder: the spline of the smooth levels is a Catmull-Rom (PB4E-Q1)");
+            ctx.approximate("PathFinder: the spline of the smooth levels is a Catmull-Rom");
         if (m_resampled)
-            ctx.approximate("PathFinder: a resampled path keeps two value keys (the original re-derives them, PB4E§11)");
+            ctx.approximate("PathFinder: a resampled path keeps two value keys (the original re-derives them)");
     }
 
     cfx::PathShape m_shape;

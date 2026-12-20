@@ -278,7 +278,7 @@ ProcessLauncher *EngineBackend::launcher()
             ProcessLauncher *pl = ownLauncher().get();
             if (pl && pl->exitStatus() == QProcess::NormalExit && pl->exitCode() == 3) {
                 // SL§3.3: exit code 3 = a GUI port is taken (another engine listens there).
-                setState(RendererState::PortInUse, QStringLiteral("Port %1 is in use by another engine.").arg(epPort()));
+                setState(RendererState::PortInUse, QStringLiteral("Port %1 is in use by another renderer.").arg(epPort()));
                 return;
             }
             setState(RendererState::StartFailed, QStringLiteral("Renderer did not start: %1").arg(error.section(u'\n', 0, 0).left(300)));
@@ -739,7 +739,7 @@ void EngineBackend::onHandshake(const EngineInfo &info)
         }
         if (m_remote)
             qCInfo(lcViz).noquote() << "remote renderer" << host << "at" << epHost() << ": encoded view, file transfer"
-                                    << (m_files ? "on" : "not offered") << "(SL§9)";
+                                    << (m_files ? "on" : "not offered");
         if (m_consoleMirror && caps.tokens.contains(QStringLiteral("console-mirror")))
             post(QStringLiteral("MAIN*OBC_CONSOLE SUBSCRIBE %1 all").arg(m_consoleLevel));
     }
@@ -760,8 +760,8 @@ void EngineBackend::onHandshake(const EngineInfo &info)
         // No editors can be created in this mode; we do not retry (NB§2.3, G1).
         m_configMode = true;
         emit sceneViewFailed(QStringLiteral(
-            "The engine cannot host editors (startup mode CONFIG).\n"
-            "Restart the engine in its normal mode; OBC Editor does not retry."));
+            "The Renderer cannot host editors (startup mode CONFIG).\n"
+            "Restart the Renderer in its normal mode; OBC Editor does not retry."));
         return;
     }
     m_configMode = false;

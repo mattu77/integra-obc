@@ -6,10 +6,12 @@
 #include "MainWindow.h"
 #include "Theme.h"
 #include "dialogs/AssetServerDialogs.h"
+#include "help/HelpMenu.h"
 #include "platform/XdgDirs.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFont>
 #include <QSettings>
 #include <QSocketNotifier>
 
@@ -103,10 +105,14 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QApplication::setDesktopFileName(QStringLiteral("fun.integra.obc-editor"));
     QApplication::setApplicationVersion(QStringLiteral(OBC_VERSION));
+    // The manual's pictures (--doc-shots) are made with one font on every machine.
+    if (!earlyOption(argc, argv, "--doc-shots").isEmpty())
+        QApplication::setFont(QFont(QStringLiteral("DejaVu Sans")));
     obc::theme::apply(app);
+    obc::help::installF1(QString::fromLatin1(obc::help::id::Editor));
 
     QCommandLineParser cli;
-    cli.setApplicationDescription(QStringLiteral("OBC Editor — scene editor front-end for a running engine"));
+    cli.setApplicationDescription(QStringLiteral("OBC Editor — the scene editor of OBC Renderer (and of Viz Engine compatible renderers)"));
     cli.addHelpOption();
     cli.addVersionOption();
     QCommandLineOption loadScene(QStringLiteral("load-scene"),
@@ -134,7 +140,7 @@ int main(int argc, char **argv)
                                      QStringLiteral("Asset-server image used by the self-test drops (/folder/name)"),
                                      QStringLiteral("path"));
     QCommandLineOption selfTestHold(QStringLiteral("selftest-hold"),
-                                    QStringLiteral("Pause before the self-test clean-up (ms), e.g. to inspect with obcctl"),
+                                    QStringLiteral("Pause before the self-test clean-up (ms)"),
                                     QStringLiteral("ms"), QStringLiteral("0"));
     QCommandLineOption floatTest(QStringLiteral("float-test"),
                                  QStringLiteral("Float and re-dock the Scene Editor and log the embedded view's map state"));
@@ -143,23 +149,23 @@ int main(int argc, char **argv)
     QCommandLineOption animSelfTest(QStringLiteral("anim-selftest"),
                                     QStringLiteral("Run the stage / animation self-test on the opened scene (use with --save-as: it edits the scene)"));
     QCommandLineOption m6SelfTest(QStringLiteral("m6-selftest"),
-                                  QStringLiteral("Run the M6 self-test on the opened scene (use with --save-as: it edits and saves the scene)"));
+                                  QStringLiteral("Run the dialogs self-test on the opened scene (use with --save-as: it edits and saves the scene)"));
     QCommandLineOption onAirSelfTest(QStringLiteral("onair-selftest"),
-                                     QStringLiteral("S4 On Air self-test against an OBC renderer: cycle | keep | hold (SA21/SA22)"), QStringLiteral("mode"));
+                                     QStringLiteral("On Air self-test against an OBC renderer: cycle | keep | hold"), QStringLiteral("mode"));
     cli.addOptions({treeSelfTest, propSelfTest, animSelfTest, m6SelfTest, selfTestImage, selfTestHold, floatTest, onAirSelfTest});
     QCommandLineOption backend(QStringLiteral("backend"),
-                               QStringLiteral("viz (alias engine): only connect to the engine; native: a local obc-renderer (connect or spawn, "
-                                              "never Viz.exe). Deprecated, see --engine / --launch; OBC_BACKEND overrides it"),
+                               QStringLiteral("viz (alias engine): only connect to the renderer; native: a local obc-renderer (connect or spawn). "
+                                              "Deprecated, see --engine / --launch; OBC_BACKEND overrides it"),
                                QStringLiteral("kind"));
     cli.addOption(backend);
     QCommandLineOption engine(QStringLiteral("engine"),
-                              QStringLiteral("The engine to use: <host>[:<port>] (default 127.0.0.1:6999, env OBC_ENGINE), or `spawn` for a "
-                                             "private obc-renderer on free ports (specs/native/split/)"),
+                              QStringLiteral("The renderer to use: <host>[:<port>] (default 127.0.0.1:6999, env OBC_ENGINE), or `spawn` for a "
+                                             "private obc-renderer on free ports"),
                               QStringLiteral("target"));
     cli.addOption(engine);
     QCommandLineOption launch(QStringLiteral("launch"),
                               QStringLiteral("auto (spawn a local obc-renderer when nothing answers), never (only connect), always "
-                                             "(a private renderer on free ports); overrides the engine/launch setting"),
+                                             "(a private renderer on free ports); overrides the saved choice"),
                               QStringLiteral("policy"));
     cli.addOption(launch);
     QCommandLineOption ownedByMe(QStringLiteral("renderer-owned-by-me"),
@@ -171,7 +177,10 @@ int main(int argc, char **argv)
     QCommandLineOption snapshotOpt(QStringLiteral("snapshot"),
                                    QStringLiteral("After the steps: 'dialog' opens the Snap dialog, 'name,w,h,RGB|RGBA' saves a snapshot"),
                                    QStringLiteral("spec"));
-    cli.addOptions({ghFolder, ghTypes, openScene, saveAs, screenshot, shotDelay, quitAfter, openPost, snapshotOpt});
+    QCommandLineOption docShots(QStringLiteral("doc-shots"),
+                                QStringLiteral("After the steps: save the user manual's pictures (window, menus, docks) into this folder"),
+                                QStringLiteral("dir"));
+    cli.addOptions({ghFolder, ghTypes, openScene, saveAs, screenshot, shotDelay, quitAfter, openPost, snapshotOpt, docShots});
     cli.process(app);
     if (cli.isSet(resetLayout))
         qputenv("OBC_RESET_LAYOUT", "1");
@@ -216,17 +225,23 @@ int main(int argc, char **argv)
     a.openPost = cli.isSet(openPost);
     a.snapshot = cli.value(snapshotOpt);
     a.onAirSelfTest = cli.value(onAirSelfTest);
+    a.docShots = cli.value(docShots);
     w.setAutomation(a);
     const QByteArray geom = QSettings().value(QStringLiteral("window/geometry")).toByteArray();
-    if (geom.isEmpty() || !w.restoreGeometry(geom))
-        w.showMaximized();
-    else
+    if (!a.docShots.isEmpty()) {
+        w.resize(1600, 900); // the manual's pictures: one size everywhere
         w.show();
+    } else if (geom.isEmpty() || !w.restoreGeometry(geom)) {
+        w.showMaximized();
+    } else {
+        w.show();
+    }
 
     // The start-up look for a newer release: not in automated runs (self-tests, screenshots,
     // --quit-after), not without a screen, and not with OBC_NO_UPDATE_CHECK set.
     const bool automated = a.treeSelfTest || a.propSelfTest || a.animSelfTest || a.m6SelfTest || a.floatTest || a.quitAfterMs > 0
-                        || !a.screenshot.isEmpty() || !a.snapshot.isEmpty() || !a.onAirSelfTest.isEmpty() || !a.saveAs.isEmpty();
+                        || !a.screenshot.isEmpty() || !a.snapshot.isEmpty() || !a.onAirSelfTest.isEmpty() || !a.saveAs.isEmpty()
+                        || !a.docShots.isEmpty();
     if (!automated && QGuiApplication::platformName() != QLatin1String("offscreen") && !qEnvironmentVariableIsSet("OBC_NO_UPDATE_CHECK"))
         obc::UpdateCheck::runAtStartup(&w);
 

@@ -251,7 +251,7 @@ void buildPath(const obc::Params &params, MeshOut &m)
         m.add(vtx(tip.x, tip.y, tip.z, 1, 0.5, planeNormal));
         m.endPrimitive();
     }
-    m.note = "SplinePath: spline type and segment counts approximate (PB4B§11)";
+    m.note = "SplinePath: spline type and segment counts approximate";
 }
 
 } // namespace

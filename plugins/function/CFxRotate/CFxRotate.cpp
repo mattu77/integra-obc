@@ -52,7 +52,7 @@ public:
             fx.hasAfter = true;
         }
         if (approx)
-            ctx.approximate("CFxRotate: Random order uses OBC's own permutation (PB4A-Q7)");
+            ctx.approximate("CFxRotate: Random order uses OBC's own permutation");
         return OBC_OK;
     }
 

@@ -129,7 +129,7 @@ public:
             }
         }
         if (curve.smooth)
-            ctx.approximate("CFxPlusPlus: the smooth path spline is a Catmull-Rom (PB4E-Q1)");
+            ctx.approximate("CFxPlusPlus: the smooth path spline is a Catmull-Rom");
         return OBC_OK;
     }
 

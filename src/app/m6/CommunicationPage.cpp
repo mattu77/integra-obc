@@ -42,7 +42,7 @@ CommunicationPage::CommunicationPage(CommandBackend *link, QWidget *parent) : QW
     m_editable = link && link->capabilities().hasToken(QStringLiteral("config=communication"));
     auto *lay = new QVBoxLayout(this);
     auto *note = new QLabel(m_editable ? tr("Changes are saved in the renderer's configuration and apply at once.")
-                                       : tr("Read from Viz Engine (read only)."),
+                                       : tr("Read from the renderer (read only)."),
                             this);
     note->setWordWrap(true);
     lay->addWidget(note);

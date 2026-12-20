@@ -27,6 +27,9 @@ QHash<QString, AssetRef> &imageCache()
 
 QList<double> toList(const QVariant &v)
 {
+    // Defaults of the Floats fields are often written as text ("0 0 0").
+    if (v.metaType() == QMetaType::fromType<QString>())
+        return pv::parseNumbers(v.toString()).value_or(QList<double>{});
     return v.value<QList<double>>();
 }
 
@@ -772,6 +775,11 @@ FieldValue PropertyModel::value(const QString &key) const
             fv.mixed = true;
         }
     }
+    if (!fv.available && m_pictureMode)
+        if (const FieldDef *f = field(key); f && f->def.isValid()) {
+            fv.available = true; // pictures of the manual: the field at its default
+            fv.value = f->def;
+        }
     return fv;
 }
 

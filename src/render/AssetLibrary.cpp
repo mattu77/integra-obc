@@ -423,6 +423,8 @@ std::optional<LoadedScene> AssetLibrary::loadScene(const QString &path, const QS
         if (!doc)
             return std::nullopt;
         s.document = std::make_unique<codec::SceneDocument>(std::move(*doc));
+        if (const codec::AssetUnit *v = i.unit("VERSION"))
+            s.document->vizVersion = codec::VersionUnit::lastVizVersion(v->bytes);
         return s;
     }
     if (error)

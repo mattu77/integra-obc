@@ -9,6 +9,7 @@
 class QProgressBar;
 
 #include <QHash>
+#include <QSet>
 #include <QMainWindow>
 
 #include <functional>
@@ -108,10 +109,13 @@ public:
         // off, quit), `keep` (the same, then quit with "Quit and keep on air"), `hold` (on air
         // and stay: the test kills the editor).
         QString onAirSelfTest;
+        // The pictures of the user manual (tools/manual/shots.sh): PNGs of the window, the
+        // top bar, the menus and every dock into this folder (MainWindowDocShots.cpp).
+        QString docShots;
         bool active() const
         {
             return !folder.isEmpty() || !openScene.isEmpty() || !saveAs.isEmpty() || !screenshot.isEmpty() || treeSelfTest
-                   || propSelfTest || animSelfTest || m6SelfTest || !onAirSelfTest.isEmpty();
+                   || propSelfTest || animSelfTest || m6SelfTest || !onAirSelfTest.isEmpty() || !docShots.isEmpty();
         }
     };
     void setAutomation(const Automation &a)
@@ -161,6 +165,12 @@ private:
     void saveSceneAs();
     // The Scene Editor's Snap button (ui/scene-editor-snapshot.md).
     void takeSnapshot();
+    // A scene that became current: asks the renderer which of its plugins it does not have
+    // (`<scene>*MISSING_PLUGINS GET`, an OBC addition) and names them in a notice above the
+    // Scene Editor, once per scene; other renderers answer with an error and nothing shows.
+    void checkMissingPlugins(const QString &scene);
+    QSet<QString> m_missingChecked; // scene handles already asked
+    bool m_missingNotice = false;   // the Scene Editor's notice is the missing-plugins one
     void saveSnapshot(const QString &folder, const QString &name, QSize size, bool rgba, std::function<void(bool)> done = {});
     void saveEngineSnapshot(const QString &folder, const QString &name, QSize size, bool rgba, std::function<void(bool)> finish);
     void runSnapshotJob(const fileimport::Job &job, std::function<void(bool)> finish);
@@ -216,6 +226,10 @@ private:
     void automationStep(int step);
     void finishAutomation(const QString &result);
     QPixmap grabWithSurfaces();
+    // A grab of `w` with the renderer surfaces inside it drawn in.
+    QPixmap grabWidgetWithSurfaces(QWidget *w);
+    // --doc-shots: saves the manual's pictures into `dir`, then calls `done`.
+    void saveDocShots(const QString &dir, std::function<void()> done);
     // --- S4: On Air over the wire (SL§7, OA§2) --- (MainWindowOnAir.cpp)
     void onAirRequested();             // the top-bar button, F11
     void goOnAir();

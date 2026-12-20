@@ -41,6 +41,27 @@ struct TextureStream;
 
 enum class RenderEngine { V3, V4 };
 
+// Expert render modes (render/expert-blending.md XB§2): the index `0469` stores, −1 for an
+// invalid value. What each draws: XB§4 (the renderer's colour and key states).
+namespace rendermode {
+constexpr int Invalid = -1, Add = 0, Blend = 1, RevSubtract = 2, Subtract = 3, Multiply = 4, RevMultiply = 5, Min = 6, Max = 7,
+              BlendPma = 8, AdvMultiply = 9, AdvScreen = 10, AdvOverlay = 11, AdvDarken = 12, AdvLighten = 13, AdvColorDodge = 14,
+              AdvColorBurn = 15, AdvHardLight = 16, AdvSoftLight = 17, AdvDifference = 18, AdvExclusion = 19, AdvLinearDodge = 20,
+              AdvLinearBurn = 21, AdvVividLight = 22, AdvLinearLight = 23, AdvPinLight = 24, AdvHardMix = 25, AdvSubtract = 26,
+              AdvHslHue = 27, AdvHslSaturation = 28, AdvHslColor = 29, AdvHslLuminosity = 30;
+// The stored value as a mode: 0 … 30, anything else invalid.
+inline int fromStored(quint32 v) { return v <= 30 ? int(v) : Invalid; }
+// ADV_* (9 … 30): V4 writes no key for them (XB§4.3), V3 draws them black (XB§4.1).
+inline bool advanced(int m) { return m >= AdvMultiply && m <= AdvHslLuminosity; }
+// V4: the KHR / NV advanced equations, blended in the shader over the destination (XB§4.2).
+inline bool shaderBlended(int m) { return advanced(m) && m != AdvSubtract; }
+// V4: fixed-function states that take the straight (not premultiplied) colour (XB§4.1).
+inline bool straightColour(int m)
+{
+    return m == Multiply || m == RevMultiply || m == Min || m == Max || m == BlendPma || m == Invalid || m == AdvSubtract;
+}
+} // namespace rendermode
+
 using Color4 = std::array<double, 4>;
 
 // A classic scene light in world space (materials-lighting.md §2.1, cited RM§n).
@@ -140,6 +161,13 @@ struct TextureInfo {
     // luminance-alpha (0x190A: DECAL leaves the material unchanged).
     int format = 0;
     quint32 environment = Modulate;
+    // Multitexturing (render/multitexture.md MTX§2 – §5): the texture unit − 1 (0 … 3); whether it
+    // reaches the descendants (Inheritable); INTERPOLATE's factor (0 … 1) and its other operand,
+    // the source unit − 1 (−1: ALL, the previous result).
+    int unit = 0;
+    bool inheritable = false;
+    double blendFactor = 0;
+    int sourceUnit = -1;
     bool clampU = false, clampV = false;
     int filter = Mipmap;       // classic quality / V4 sampler
     bool mipmaps = true;
@@ -219,6 +247,13 @@ struct DrawItem {
     BoundingBox bounds; // of the (deformed) mesh, object space (the draw order, RG§2.1)
     MaterialInfo material;
     std::optional<TextureInfo> texture;
+    // Classic multitexturing (MTX§3, §4): `texture` is the lowest present unit of the drawing's
+    // texture stack, these the further present units in ascending unit order (at most three).
+    QList<TextureInfo> textureUnits;
+    // ≥ 0: the item's texture units are combined as a chain in the shader (several units, or
+    // INTERPOLATE with a factor), which starts from the material colour with this alpha (the
+    // material's, MTX§5 `Ap` of the lowest unit); `alpha` then leaves it out. −1: `alpha` holds it.
+    double chainMaterialAlpha = -1;
     V4Maps v4Maps;
     double alpha = 1;  // container alpha × ancestors × material alpha (RM§5.1)
     bool transparent = false;
@@ -238,6 +273,9 @@ struct DrawItem {
     bool depthWrite = true;
     bool depthTest = true;
     bool gbufferWrite = true;
+    // Expert RENDER_MODE (render/expert-blending.md XB§3): the nearest Expert's (rendermode::,
+    // −1 invalid), BLEND without one and in V4 with BLENDING_ENABLED 0.
+    int renderMode = rendermode::Blend;
     bool vertexColorReplaces = false; // Rectangle use_vertexcolors
     std::optional<StageBinding> shader; // a classic shader plugin of the container or an ancestor (PL§3.4)
     // Classic masks (render/masks.md RK§1): a Mask Source item draws its
@@ -342,8 +380,10 @@ struct EvaluatedScene {
     // lit by the scene's environment meanwhile): update() asks for a full
     // evaluation once one is ready.
     QList<codec::AssetId> pendingMaterialEnvironments;
-    QList<DrawItem> items;      // opaque pass, then the transparent pass, each in draw order (RG§2.1)
-    int opaqueCount = 0;
+    // V4: the opaque pass, then the transparent pass, each in draw order (RG§2.1); V3: one
+    // sequence in draw order, opaque and transparent items interleaved (RG§2 [U]).
+    QList<DrawItem> items;
+    int opaqueCount = 0; // the opaque items (V4: the first ones; V3: wherever the order puts them)
     QList<DrawGroup> drawGroups; // [0]: the scene; re-sorted when objects or the camera move
     // Classic masks (RK§3): the scene's inverted layers (MASK_INVERT), within
     // the available ones; whether any item is a mask target (no mask work

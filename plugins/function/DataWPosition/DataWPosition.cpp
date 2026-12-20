@@ -34,7 +34,7 @@ public:
     {
         if (!m_noted) { // once per instance: the effect is not modelled
             m_noted = true;
-            ctx.approximate("DataWPosition: map (world) positions are not modelled (PB4K-Q6)");
+            ctx.approximate("DataWPosition: map (world) positions are not modelled");
         }
     }
 

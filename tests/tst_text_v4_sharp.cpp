@@ -1085,7 +1085,7 @@ private slots:
             QVERIFY(n && !n->geometry.v4UndrawnEffects);
             n->geometry.v4UndrawnEffects = true;
             const QStringList r = reports(s, scene);
-            QVERIFY2(r.filter(QStringLiteral("TV§8")).size() == 1, qPrintable(r.join(u'\n')));
+            QVERIFY2(r.filter(QStringLiteral("variable-font coordinates")).size() == 1, qPrintable(r.join(u'\n')));
         }
     }
 

@@ -1,9 +1,11 @@
 #include "ConsoleWindow.h"
+#include "help/HelpMenu.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDir>
+#include <QMenu>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -908,6 +910,7 @@ void ConsoleInput::paintEvent(QPaintEvent *)
 ConsoleWindow::ConsoleWindow(const WindowSettings &settings, Hooks hooks, QWidget *parent)
     : QWidget(parent, Qt::Window), m_settings(settings)
 {
+    help::setHelpId(this, help::id::RendererConsole);
     m_theme = withTextBackground(console::theme(settings.theme), settings.textBackground);
     int cellW = 8, cellH = 16;
     m_font = pickFont(settings.font, &cellW, &cellH);
@@ -972,6 +975,11 @@ ConsoleWindow::ConsoleWindow(const WindowSettings &settings, Hooks hooks, QWidge
 
 ConsoleWindow::~ConsoleWindow() = default;
 
+QWidget *ConsoleWindow::inputLine() const
+{
+    return m_input;
+}
+
 void ConsoleWindow::buildFilterBar()
 {
     m_filterBar = new QWidget(this);
@@ -1032,6 +1040,17 @@ void ConsoleWindow::buildFilterBar()
     m_find->setMaximumWidth(220);
     l->addWidget(m_find);
     l->addStretch(1);
+    // The user manual (docs/manual): only when it is installed (help::addHelpActions).
+    auto *helpMenu = new QMenu(m_filterBar);
+    if (help::addHelpActions(helpMenu, help::id::RendererConsole) > 0) {
+        auto *helpButton = new QToolButton(m_filterBar);
+        helpButton->setObjectName(QStringLiteral("consoleHelpButton"));
+        helpButton->setText(tr("Help"));
+        helpButton->setAutoRaise(true);
+        helpButton->setPopupMode(QToolButton::InstantPopup);
+        helpButton->setMenu(helpMenu);
+        l->addWidget(helpButton);
+    }
     for (QComboBox *c : {m_level, m_channel, m_client})
         connect(c, &QComboBox::currentIndexChanged, this, [this] { applyFilters(); });
     connect(m_find, &QLineEdit::textChanged, this, [this] { applyFilters(); });

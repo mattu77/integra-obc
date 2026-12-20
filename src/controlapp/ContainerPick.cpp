@@ -1,4 +1,5 @@
 #include "ContainerPick.h"
+#include "help/HelpMenu.h"
 
 #include "ActionCommands.h"
 #include "Theme.h"
@@ -62,6 +63,7 @@ ContainerPickDialog::ContainerPickDialog(const SceneTree &tree, const QStringLis
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("Pick a container"));
+    help::setHelpId(this, help::id::ControlPickContainer);
     resize(440, 480);
     auto *v = new QVBoxLayout(this);
     auto *info = new QLabel(QStringLiteral("The tree of %1, read from %2.")

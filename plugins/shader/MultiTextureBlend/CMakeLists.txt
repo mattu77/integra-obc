@@ -7,4 +7,4 @@ obc_add_plugin(MultiTextureBlend
     SOURCES     MultiTextureBlend.cpp MultiTextureBlendParams.h
     ICONS       icons/MultiTextureBlend.svg
     STAGES      stages/MultiTextureBlend.glsl
-    REQUIRES    "CORE 1" "PARM 1" "GSTG 1")
+    REQUIRES    "CORE 1" "PARM 1" "GSTG 3")

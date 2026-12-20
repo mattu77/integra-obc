@@ -499,7 +499,7 @@ bool importVia(DbStore &store, const ImportViaOptions &opt, ImportResult *res, Q
         res->ids.append(c.id);
         if (sum != pf.checksum && pf.checksum != 0) {
             ++res->mismatches;
-            res->messages << QStringLiteral("%1: archived checksum %2, stored %3 (the V§7 value of what the archive holds)")
+            res->messages << QStringLiteral("%1: archived checksum %2, stored %3 (the value of what the archive holds)")
                                  .arg(QString::fromUtf8(f.name))
                                  .arg(pf.checksum, 16, 16, QLatin1Char('0'))
                                  .arg(sum, 16, 16, QLatin1Char('0'));

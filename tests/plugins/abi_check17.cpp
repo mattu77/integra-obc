@@ -8,7 +8,7 @@
 #include "abi_asserts.h"
 
 static_assert(sizeof(OBCVertex) == 48, "OBCVertex is the renderer's vertex");
-static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10012u, "ABI 1.18");
+static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10014u, "ABI 1.20");
 // ABI 1.1 only appends (SKA§13): the 1.0 callback table is the prefix of the 1.1 one.
 static_assert(offsetof(OBCCallbacks, on_data) == 160, "OBCCallbacks of ABI 1.0 ended at 160 bytes");
 // ABI 1.2 only appends (SKA§14): TEXT version 1 is the prefix of version 2.
@@ -25,12 +25,16 @@ static_assert(offsetof(OBCSceneApi, set_box_override) == 312, "OBCSceneApi of AB
 static_assert(OBC_PARAM_UNIFORM_20 == 20 && OBC_PARAM_UNIFORM_23 == 23 && OBC_PARAM_UNIFORM_25 == 25 && OBC_PARAM_UNIFORM_26 == 26, "uniform kinds");
 static_assert(OBC_STAGE_TEMPLATE_VERSION >= 2, "stage template 2");
 // ABI 1.18 only appends (SKA§30): stage template 3, the texel hook (no struct changed; GSTG version 2).
-static_assert(OBC_STAGE_TEMPLATE_VERSION == 3, "stage template 3");
+static_assert(OBC_STAGE_TEMPLATE_VERSION >= 3, "stage template 3");
+// ABI 1.19 only appends (SKA§31): stage template 4, the classic texture units (no struct changed; GSTG version 3).
+static_assert(OBC_STAGE_TEMPLATE_VERSION == 4, "stage template 4");
 // ABI 1.7 only appends (SKA§19): SCEN version 4 is the prefix of version 5; the stored FILE / DROPDOWN kinds.
 static_assert(offsetof(OBCSceneApi, set_texture_override) == 384, "OBCSceneApi of ABI 1.5 … 1.6 ended at 384 bytes");
 static_assert(OBC_PARAM_STORED_FILE == 7 && OBC_PARAM_STORED_DROPDOWN == 31 && OBC_PF_INT32_STRICT == 128, "stored kinds 7 / 31");
 // ABI 1.8 only appends (SKA§20): OBC_CLASS_OWN_INFO, OBC_PF_INT32_WRAP and DATA version 2 (no struct changed).
 static_assert(OBC_CLASS_OWN_INFO == 128 && OBC_PF_INT32_WRAP == 256, "own INFO entry, int32 wrap");
+// ABI 1.20 only appends (SKA§32): the class flag OBC_CLASS_STAGE_ALPHA (no struct changed).
+static_assert(OBC_CLASS_STAGE_ALPHA == 256, "stage lowers alpha");
 // ABI 1.9 only appends (SKA§21): SCEN version 5 is the prefix of version 6 (set_image_property).
 static_assert(offsetof(OBCSceneApi, set_image_property) == 408, "OBCSceneApi of ABI 1.7 … 1.8 ended at 408 bytes");
 // ABI 1.10 only appends (SKA§22): SCEN version 6 is the prefix of version 7 (location), CMND version 1 of version 2.

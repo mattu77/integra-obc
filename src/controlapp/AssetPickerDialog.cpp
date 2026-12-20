@@ -1,4 +1,5 @@
 #include "AssetPickerDialog.h"
+#include "help/HelpMenu.h"
 
 #include "DatabaseSession.h"
 
@@ -45,6 +46,7 @@ AssetPickerDialog::AssetPickerDialog(gh::AssetServerClient *client, int type, co
     , m_type(type)
 {
     setObjectName(QStringLiteral("AssetPickerDialog"));
+    help::setHelpId(this, help::id::ControlAssetPicker);
     setWindowTitle(type == gh::ObjectType::Scene   ? QStringLiteral("Choose a scene")
                    : type == gh::ObjectType::Image ? QStringLiteral("Choose an image")
                                                    : QStringLiteral("Choose %1").arg(gh::objectTypeName(type)));

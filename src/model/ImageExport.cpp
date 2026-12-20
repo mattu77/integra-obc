@@ -113,7 +113,7 @@ void Exporter::next()
         if (!r.ok())
             return finish(job, {}, r.errorReason);
         if (!QFileInfo::exists(local))
-            return finish(job, {}, tr("the engine reported success, but %1 was not written").arg(local));
+            return finish(job, {}, tr("the Renderer reported success, but %1 was not written").arg(local));
         finish(job, local, {});
     });
 }

@@ -40,7 +40,7 @@ target_compile_definitions(obcdb PUBLIC OBC_DB_VERSION="${PROJECT_VERSION}")
 target_include_directories(obcdb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # obcghclient: the asset-server client for the read-only import-hub (ST§8.1);
 # obchttp: the HTTP server (shared with OBC Control's REST API).
-target_link_libraries(obcdb PUBLIC obchttp obcgiop obcghclient obccodec Qt6::Core Qt6::Network Qt6::Sql)
+target_link_libraries(obcdb PUBLIC obchttp obcgiop obcghclient obccodec obcmanual Qt6::Core Qt6::Network Qt6::Sql)
 target_compile_options(obcdb PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 
 add_executable(obc-db main.cpp)
@@ -65,14 +65,14 @@ target_include_directories(obcdbtraylogic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tra
 target_link_libraries(obcdbtraylogic PUBLIC Qt6::Core)
 target_compile_options(obcdbtraylogic PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 
-add_executable(obc-db-tray tray/main.cpp tray/TrayApp.cpp tray/TrayApp.h)
+add_executable(obc-db-tray tray/main.cpp tray/TrayApp.cpp tray/TrayApp.h tray/TrayDocShots.cpp)
 qt_add_resources(obc-db-tray "obcdbtray_icons"
     PREFIX "/obcdbtray"
     BASE tray
     FILES tray/icons/running.svg tray/icons/readonly.svg tray/icons/degraded.svg tray/icons/stopped.svg
           tray/icons/busy-0.svg tray/icons/busy-1.svg tray/icons/error.svg
 )
-target_link_libraries(obc-db-tray PRIVATE obcdbtraylogic obcdb Qt6::Widgets Qt6::Svg)
+target_link_libraries(obc-db-tray PRIVATE obcdbtraylogic obcdb obchelp Qt6::Widgets Qt6::Svg)
 # A tray has no console window (stdout still works when redirected: --headless, tests).
 set_target_properties(obc-db-tray PROPERTIES WIN32_EXECUTABLE ON)
 if(WIN32)

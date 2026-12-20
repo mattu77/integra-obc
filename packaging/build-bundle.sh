@@ -27,6 +27,11 @@ work=$(mktemp -d "${TMPDIR:-$HOME/.cache}/obc-bundle.XXXXXX")
 trap 'podman unshare rm -rf "$work"' EXIT
 git -C "$root" archive --format=tar "$ref" | tar -xf - -C "$work"
 QT=${OBC_APPIMAGE_QT:-6.10.1}
+# The HTML user manual is built (pandoc); OBC_MANUAL_PDF=<file> (tools/manual/build-pdf.sh) adds the PDF.
+PDFARG=
+if [ -n "${OBC_MANUAL_PDF:-}" ]; then
+    cp "$OBC_MANUAL_PDF" "$work/integra-obc-manual.pdf"; PDFARG=-DOBC_MANUAL_PDF=/src/integra-obc-manual.pdf
+fi
 # OBC_QT_MIRROR: a Qt mirror to fetch from instead of download.qt.io's redirect (e.g.
 # https://qt.mirror.constant.com/ when the mirror chosen for this network serves a broken archive;
 # aqtinstall still checks every archive against download.qt.io's checksums).
@@ -42,7 +47,7 @@ apt-get install -y -qq --no-install-recommends g++ cmake ninja-build git file ca
     libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-xfixes0 libxcb-sync1 libxcb-shm0 libxcb-glx0 libx11-xcb1 \
     libdbus-1-3 libcups2 \
     libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libavdevice-dev \
-    libwayland-dev libwayland-bin libdrm-dev libgbm-dev >/dev/null
+    libwayland-dev libwayland-bin libdrm-dev libgbm-dev pandoc >/dev/null
 
 python3 -m venv /opt/aqt && /opt/aqt/bin/pip -q install aqtinstall
 /opt/aqt/bin/aqt install-qt linux desktop "$QT" linux_gcc_64 -m qtshadertools -O /opt/qt ${QT_MIRROR:+-b "$QT_MIRROR"} >/dev/null
@@ -50,7 +55,7 @@ QTDIR=/opt/qt/$QT/gcc_64
 test -x "$QTDIR/bin/qmake"
 
 cd /src
-cmake -S . -B /b -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBC_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="$QTDIR" >/b.cfg 2>&1 || { tail -30 /b.cfg; exit 1; }
+cmake -S . -B /b -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBC_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="$QTDIR" -DOBC_BUILD_MANUAL=ON $PDFARG >/b.cfg 2>&1 || { tail -30 /b.cfg; exit 1; }
 cmake --build /b -j"$JOBS" >/b.log 2>&1 || { grep -iE -A8 'error|FAILED' /b.log | head -60; exit 1; }
 version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' /b/CMakeCache.txt)
 
@@ -160,5 +165,5 @@ ls "$A/usr/lib" | grep '\.so' > /out/bundle-libs.txt
 echo "built /out/$name and the .deb"
 INNER
 
-podman run --rm --network=host --security-opt label=disable -e QT="$QT" -e QT_MIRROR="$QT_MIRROR" -e JOBS="${JOBS:-12}" \
+podman run --rm --network=host --security-opt label=disable -e QT="$QT" -e QT_MIRROR="$QT_MIRROR" -e JOBS="${JOBS:-12}" -e PDFARG="$PDFARG" \
     -v "$work:/src" -v "$out:/out" docker.io/library/ubuntu:24.04 bash /src/bundle-inner.sh

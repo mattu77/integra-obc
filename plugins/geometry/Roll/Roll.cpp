@@ -238,7 +238,7 @@ void roll(const Values &p, MeshOut &m)
         m.endPrimitive();
     }
     if (time > 0 && !wipe && spiral > 0)
-        m.note = "Roll: the helix (spiral > 0) is approximate (PRX RX-Q4)";
+        m.note = "Roll: the helix (spiral > 0) is approximate";
 }
 
 } // namespace

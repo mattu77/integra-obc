@@ -95,7 +95,7 @@ public:
             fx.hasAfter = hasAfter;
         }
         if (approx)
-            ctx.approximate("CFxArrange: absolute spacing / wave / counterclockwise model inferred (PB4C-Q5)");
+            ctx.approximate("CFxArrange: absolute spacing / wave / counterclockwise model inferred");
         return OBC_OK;
     }
 

@@ -1,6 +1,8 @@
 #include "SubscenePage.h"
 
 #include "Theme.h"
+#include "help/HelpIds.h"
+#include "help/HelpMenu.h"
 #include "assets/ServerTreeModel.h"
 #include "engine/CommandBackend.h"
 #include "model/SceneSession.h"
@@ -24,6 +26,7 @@ SubscenePage::SubscenePage(CommandBackend *link, SceneSession *session, QWidget 
     , m_link(link)
     , m_sub(new SubsceneSession(link, session, this))
 {
+    help::setHelpId(this, help::id::EditorPropsSubscene);
     setAcceptDrops(true);
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(8, 8, 8, 8);

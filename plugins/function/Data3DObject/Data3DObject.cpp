@@ -35,7 +35,7 @@ public:
     {
         if (!m_noted) { // once per instance: the effect is not modelled
             m_noted = true;
-            ctx.approximate("Data3DObject: loading an object asset into the container is not modelled (PB4K-Q7)");
+            ctx.approximate("Data3DObject: loading an object asset into the container is not modelled");
         }
     }
 

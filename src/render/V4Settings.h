@@ -103,6 +103,16 @@ struct V4Settings {
     bool shadowColor = true;
     int shadowResolution = 11, shadowPcf = 0;
     double shadowAlphaDiscard = 0.5;
+    // The scene's depth function (render/scene-graph.md RG§2.2), V3 and V4 alike despite the
+    // struct's name: GLOBALS*DEPTH_FUNCTION LEQUAL (also a scene without the field), LESS, or a
+    // stored invalid value (-1), which V3 draws as LEQUAL and V4 as LESS.
+    enum class DepthFunction { LessOrEqual, Less, Invalid };
+    DepthFunction depthFunction = DepthFunction::LessOrEqual;
+    // At equal depth the later item wins (LEQUAL) or the earlier one (LESS) for `v4` scenes.
+    bool laterWinsAtEqualDepth(bool v4) const
+    {
+        return depthFunction == DepthFunction::LessOrEqual || (depthFunction == DepthFunction::Invalid && !v4);
+    }
 
     // SHOW_POSTPROCESSING 0 on a view (v4/README.md, steps 4, 6, 9): SSAO, SSR and the post
     // chain off; lighting, shadows and the colour pipeline as they are.

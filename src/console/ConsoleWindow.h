@@ -63,6 +63,8 @@ public:
     const Theme &theme() const { return m_theme; }
     Commands &commands() { return *m_commands; }
     ConsoleView *view() const { return m_view; }
+    QWidget *inputLine() const; // the input line (the manual's pictures type into it)
+    QWidget *filterBar() const { return m_filterBar; }
 
     // Tests: the visible text rows as the view paints them.
     QStringList visibleRows() const;
@@ -194,6 +196,7 @@ protected:
     void mousePressEvent(QMouseEvent *) override { setFocus(); }
     void focusInEvent(QFocusEvent *) override { update(); }
     void focusOutEvent(QFocusEvent *) override { update(); }
+    bool focusNextPrevChild(bool) override { return false; } // Tab completes, it does not move focus
 
 private:
     void openCompletion();

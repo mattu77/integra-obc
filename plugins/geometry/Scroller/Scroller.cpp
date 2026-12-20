@@ -34,7 +34,7 @@ public:
             boundsOutline(m, p.number(P_width), p.number(P_height));
             m.layoutKnown = false;
         }
-        m.note = "Scroller: ticker elements not instanced (SK-Q14, SK-Q19)";
+        m.note = "Scroller: ticker elements not instanced";
         m.finish();
         return OBC_OK;
     }

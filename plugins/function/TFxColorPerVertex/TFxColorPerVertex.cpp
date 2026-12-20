@@ -129,9 +129,9 @@ public:
             fx.color[0] = fx.color[1] = c; // the alpha byte is drawn through the effect bit (SKA§16; the record keeps 0x200000 only [V])
             ctx.setCharFx(self, uint32_t(i), fx);
         }
-        ctx.approximate("TFxColorPerVertex: gradient sampled per character (the original colours per vertex, texture text only, PB4D-Q11)");
+        ctx.approximate("TFxColorPerVertex: gradient sampled per character (the original colours per vertex, texture text only)");
         if (approx)
-            ctx.approximate("TFxColorPerVertex: Random order / sorted text order (PB4A-Q7, Q8)");
+            ctx.approximate("TFxColorPerVertex: Random order / sorted text order");
         return OBC_OK;
     }
 };

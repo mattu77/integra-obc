@@ -165,6 +165,27 @@ qt_add_shaders(obcrender "obcrender_scene_ext"
     OUTPUTS
         shaders/scene_ext.frag.qsb
 )
+# The classic texture-unit chain (render/multitexture.md MTX§4, §5): the colour pass of a V3
+# drawing with several texture units or INTERPOLATE with a factor; its vertex stage also serves
+# the shader-plugin stages (their template reads the further units). One unit: the plain pass.
+qt_add_shaders(obcrender "obcrender_scene_mt_vert"
+    PREFIX "/obcrender"
+    GLSL "120,150,300es,330"
+    HLSL 50
+    MSL 12
+    DEFINES OBC_MULTITEXTURE
+    FILES shaders/scene.vert
+    OUTPUTS shaders/scene_mt.vert.qsb
+)
+qt_add_shaders(obcrender "obcrender_scene_mt"
+    PREFIX "/obcrender"
+    GLSL "120,150,300es,330"
+    HLSL 50
+    MSL 12
+    DEFINES OBC_MULTITEXTURE
+    FILES shaders/scene.frag
+    OUTPUTS shaders/scene_mt.frag.qsb
+)
 # Sharp text (render/text-v4.md TV§7.1): the colour pass with one quad per glyph whose
 # coverage comes from the outline curves (SharpText.h); plain and extended.
 qt_add_shaders(obcrender "obcrender_scene_sharp_vert"

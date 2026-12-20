@@ -1,6 +1,7 @@
 // obc-control: OBC Control, the operator application that fires actions at
 // renderers on their command port (specs/control/README.md).
 #include "ControlHandoff.h"
+#include "help/HelpMenu.h"
 #include "ControlWindow.h"
 #include "EngineSetup.h"
 #include "Theme.h"
@@ -25,6 +26,7 @@ int main(int argc, char **argv)
     QApplication::setDesktopFileName(QStringLiteral("fun.integra.obc-control"));
     QApplication::setApplicationVersion(QStringLiteral(OBC_VERSION));
     obc::theme::apply(app);
+    obc::help::installF1(QString::fromLatin1(obc::help::id::Control));
     QApplication::setWindowIcon(obc::theme::icon(QStringLiteral("obc-control")));
 
     QCommandLineParser cli;
@@ -39,8 +41,16 @@ int main(int argc, char **argv)
     const QCommandLineOption dbPort(QStringLiteral("db-port"), QStringLiteral("The database's naming service port (with --open-db)"), QStringLiteral("port"));
     const QCommandLineOption dbName(QStringLiteral("db-name"), QStringLiteral("The database's server name (with --open-db)"), QStringLiteral("name"));
     const QCommandLineOption dbUser(QStringLiteral("db-user"), QStringLiteral("The database user (with --open-db)"), QStringLiteral("user"));
-    cli.addOptions({openDb, dbHost, dbPort, dbName, dbUser});
+    // The manual's pictures (tools/manual/shots.sh, offscreen, private settings folders).
+    const QCommandLineOption docShots(QStringLiteral("doc-shots"), QStringLiteral("Save the manual's pictures of the window and dialogs into <dir>, then quit"),
+                                      QStringLiteral("dir"));
+    cli.addOptions({openDb, dbHost, dbPort, dbName, dbUser, docShots});
     cli.process(app);
+    if (cli.isSet(docShots)) {
+        obc::control::ControlWindow w;
+        QTimer::singleShot(0, &w, [&w, dir = cli.value(docShots)] { w.runDocShots(dir); });
+        return app.exec();
+    }
 
     obc::controlhandoff::OpenRequest handed;
     if (cli.isSet(openDb)) {

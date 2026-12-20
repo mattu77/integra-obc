@@ -59,6 +59,9 @@ public:
     // For tests and the shortcuts: the selected top-level action of the current tab.
     QString selectedId() const;
     void selectAction(const QString &id);
+    // The verbs of the Actions menu (Execute, Continue, Update, Out, Preview) are enabled
+    // only for a selected action that has them (Preview: with a Preview channel too).
+    void updateVerbActions();
     void trigger(const QString &id, Verb v);
     EnginePool *pool() const { return m_pool; }
     ControlExecutor *executor() const { return m_exec; }
@@ -154,6 +157,12 @@ public:
     };
     std::function<bool(const QList<const Action *> &candidates, ExistingChoice *choice)> chooser;
 
+    // The pictures of the user manual (`obc-control --doc-shots <dir>`, ControlDocShots.cpp):
+    // a neutral sample project on a renderer stand-in of this process, the window, its
+    // menus, editor pages and dialogs grabbed by Qt (never a screen capture). Quits the
+    // application when done (exit code 0, 1 when a picture failed).
+    void runDocShots(const QString &dir);
+
 protected:
     void closeEvent(QCloseEvent *e) override;
 
@@ -246,6 +255,7 @@ private:
     QMenu *m_addMenu = nullptr;
     QAction *m_addButton = nullptr;
     QList<QAction *> m_builderOnly; // disabled in On Air mode
+    QList<QPair<Verb, QAction *>> m_verbActions; // the Actions menu's verbs
 };
 
 } // namespace obc::control

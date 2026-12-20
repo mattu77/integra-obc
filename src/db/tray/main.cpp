@@ -3,15 +3,16 @@
 //               [--headless] [--commands-from-stdin]
 #include "DbConfig.h"
 #include "TrayApp.h"
+#include "help/HelpMenu.h"
 
 #include <QCheckBox>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDesktopServices>
 #include <QDir>
-#include <QFileInfo>
+#include <QFont>
 #include <QInputDialog>
-#include <QLineEdit>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -46,25 +47,21 @@ void showRunningServer(const TrayOptions &o)
 bool firstRunInit(const TrayOptions &o)
 {
     const QString title = QStringLiteral("OBC Database");
-    QMessageBox ask(QMessageBox::Question, title, QStringLiteral("There is no database in %1 yet. Create it now?").arg(o.dataDir),
-                    QMessageBox::Yes | QMessageBox::No);
-    auto *demo = new QCheckBox(QStringLiteral("Add the demo content (a Demo folder with a sample scene)"), &ask);
-    demo->setObjectName(QStringLiteral("addDemoContent"));
-    demo->setChecked(true);
-    ask.setCheckBox(demo);
-    if (ask.exec() != QMessageBox::Yes)
+    QCheckBox *demo = nullptr;
+    const auto ask = newFirstRunQuestion(QDir::toNativeSeparators(o.dataDir), &demo);
+    if (ask->exec() != QMessageBox::Yes)
         return false;
     const bool withDemo = demo->isChecked();
     QString password;
     for (;;) {
-        bool ok = false;
-        password = QInputDialog::getText(nullptr, title, QStringLiteral("Password for the Admin user:"), QLineEdit::Password, {}, &ok);
-        if (!ok)
+        const auto first = newPasswordDialog(QStringLiteral("Password for the Admin user:"));
+        if (first->exec() != QDialog::Accepted)
             return false;
-        const QString again = QInputDialog::getText(nullptr, title, QStringLiteral("The same password again:"), QLineEdit::Password, {}, &ok);
-        if (!ok)
+        password = first->textValue();
+        const auto second = newPasswordDialog(QStringLiteral("The same password again:"));
+        if (second->exec() != QDialog::Accepted)
             return false;
-        if (!password.isEmpty() && password == again)
+        if (!password.isEmpty() && password == second->textValue())
             break;
         QMessageBox::warning(nullptr, title, QStringLiteral("The passwords are empty or differ."));
     }
@@ -108,6 +105,7 @@ int main(int argc, char **argv)
         {QStringLiteral("commands-from-stdin"), QStringLiteral("read menu commands from stdin (start, stop, restart, open-web, autostart on|off, quit, …)")},
         {QStringLiteral("show"), QStringLiteral("started from the menu: open the web interface when a tray already runs, offer to create a missing database")},
         {QStringLiteral("idle-interval"), QStringLiteral("status poll interval in ms (default 5000)"), QStringLiteral("ms")},
+        {QStringLiteral("doc-shots"), QStringLiteral("save the manual's pictures of the tray menu and dialogs into <dir>, then quit"), QStringLiteral("dir")},
     });
     p.process(app);
 
@@ -141,6 +139,17 @@ int main(int argc, char **argv)
     o.commandsFromStdin = p.isSet(QStringLiteral("commands-from-stdin"));
     if (p.isSet(QStringLiteral("idle-interval")))
         o.idleIntervalMs = std::max(200, p.value(QStringLiteral("idle-interval")).toInt());
+
+    // The manual's pictures (tools/manual/shots.sh): offscreen, one font, nothing started.
+    if (p.isSet(QStringLiteral("doc-shots"))) {
+        QApplication::setFont(QFont(QStringLiteral("DejaVu Sans")));
+        o.headless = true;
+        TrayApp tray(o);
+        return tray.saveDocShots(p.value(QStringLiteral("doc-shots"))) ? 0 : 1;
+    }
+    // F1 in the tray's dialogs opens the manual.
+    if (!o.headless)
+        obc::help::installF1(QString::fromLatin1(obc::help::id::DatabaseTray));
 
     // T§4: without a system tray the tray cannot do anything. At login the
     // panel may come up after the autostart entry, so wait for it a while.

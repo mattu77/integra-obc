@@ -45,7 +45,7 @@ public:
         put4(out.uniforms + 4, s.r, s.g, s.b, s.a);
         put4(out.uniforms + 8, h.r, h.g, h.b, h.a);
         put4(out.uniforms + 12, l.r, l.g, l.b, l.a);
-        ctx.approximate("Cartoon: edges and silhouette inferred (PB4G§2.8)");
+        ctx.approximate("Cartoon: edges and silhouette inferred");
         return true;
     }
 };

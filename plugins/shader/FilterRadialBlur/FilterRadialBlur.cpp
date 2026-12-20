@@ -43,7 +43,7 @@ public:
         static const int taps[4] = {4, 8, 16, 32};
         put4(out.uniforms, 0.5 + p.f(P_CenterX) / 200, 0.5 + p.f(P_CenterY) / 200, p.f(P_InnerRange) / 200, p.f(P_Scale) / 100);
         put4(out.uniforms + 4, taps[std::clamp(int(p.i(P_Quality)), 0, 3)], 0, 0, 0);
-        ctx.approximate("FilterRadialBlur: inferred maths (PB4G-Q2)");
+        ctx.approximate("FilterRadialBlur: inferred maths");
         return true;
     }
 };

@@ -16,10 +16,16 @@ namespace {
 
 void noggi(const Values &p, MeshOut &m)
 {
-    const double w = p.number(P_width), h = p.number(P_height);
     double bevel[4];
     for (int i = 0; i < 4; ++i)
         bevel[i] = std::max(0.0, p.number(P_bevel_0 + uint32_t(i)));
+    // Width or height 0 / radii larger than the size (RP§1.2 [V]): the radii are never reduced,
+    // the size grows to hold them — the top and bottom edges their two arcs, likewise the sides.
+    // A negative size counts as 0 [?]. Nothing is built when a side stays 0.
+    const double w = std::max({p.number(P_width), bevel[0] + bevel[1], bevel[2] + bevel[3]});
+    const double h = std::max({p.number(P_height), bevel[0] + bevel[3], bevel[1] + bevel[2]});
+    if (!(w > 0) || !(h > 0))
+        return;
     const double shear = p.number(P_stretch) / 100.0;
     const int hAlign = int(p.number(P_hAlignment));
     const int vAlign = int(p.number(P_vAlignment));
@@ -42,6 +48,19 @@ void noggi(const Values &p, MeshOut &m)
             const double a = radians(90.0 * c + 90.0 * k / (edgePoints + 1));
             poly.push_back({cx + b * std::cos(a), cy + b * std::sin(a)});
         }
+    }
+    // A zero-length edge (W = b0 + b1 …): its two tangent points coincide and are emitted once
+    // (RP§1.2 vertex counts), also across the closing edge.
+    {
+        const double eps = 1e-9 * std::max(w, h);
+        auto same = [eps](Pt a, Pt b) { return std::abs(a.x - b.x) <= eps && std::abs(a.y - b.y) <= eps; };
+        std::vector<Pt> unique;
+        for (const Pt &q : poly)
+            if (unique.empty() || !same(unique.back(), q))
+                unique.push_back(q);
+        while (unique.size() > 1 && same(unique.front(), unique.back()))
+            unique.pop_back();
+        poly = std::move(unique);
     }
     // 2./3. Alignment, then shear with the aligned y.
     const double dx = hAlign == 0 ? w / 2 : (hAlign == 2 ? -w / 2 : 0);

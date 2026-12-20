@@ -696,6 +696,7 @@ QWidget *StageDock::buildBottomBar()
     });
     l->addWidget(std1);
     auto *fit = ui::toolButton(b, QStringLiteral("zoom-fit"), tr("Zoom to whole spline (Shift+Q)"));
+    fit->setObjectName(QStringLiteral("zoomFitButton"));
     connect(fit, &QToolButton::clicked, this, [this] {
         const Channel *c = m_controller->session()->model().channel(m_state->currentChannel());
         if (c && !c->keys.isEmpty())
@@ -808,6 +809,10 @@ void StageDock::buildShortcuts()
             b->toggle();
     });
     sc(QKeySequence(Qt::CTRL | Qt::Key_I), [this] { m_info->toggle(); });
+    sc(QKeySequence(Qt::SHIFT | Qt::Key_Q), [this] {
+        if (auto *b = findChild<QToolButton *>(QStringLiteral("zoomFitButton")))
+            b->click();
+    });
     sc(QKeySequence(Qt::CTRL | Qt::Key_8), [this] { m_unit->setCurrentIndex(0); emit m_unit->activated(0); });
     sc(QKeySequence(Qt::CTRL | Qt::Key_9), [this] { m_unit->setCurrentIndex(1); emit m_unit->activated(1); });
     sc(QKeySequence(Qt::CTRL | Qt::Key_0), [this] { m_unit->setCurrentIndex(2); emit m_unit->activated(2); });

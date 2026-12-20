@@ -1129,6 +1129,7 @@ const SettingDefault kSettingDefaults[] = {
     {"GLOBALS*TAA*CONTRIBUTION", {10}},
     {"ENVIRONMENT_MAP*INTENSITY", {100}},
     {"ENVIRONMENT_MAP*USE_DEFAULT", {1}},
+    {"GLOBALS*DEPTH_FUNCTION", {0x0203}}, // LEQUAL (RG§2.2)
 };
 
 std::array<double, 3> settingDefault(const codec::SceneSettingKey &key)
@@ -1148,7 +1149,8 @@ QByteArray settingPayload(const codec::SceneSettingKey &key, const std::array<do
     case K::U8: return byte(quint8(wire[0]));
     case K::U32:
     case K::Enum:
-    case K::Layers: return u32Bytes(quint32(wire[0]));
+    case K::Layers:
+    case K::Coded: return u32Bytes(quint32(wire[0]));
     case K::Bit16: return u16Bytes(wire[0] != 0 ? quint16(key.bit) : quint16(0));
     case K::F32: return f32Bytes({stored(0)});
     case K::F32x2: return f32Bytes({stored(0), stored(1)});

@@ -1,4 +1,5 @@
 #include "SnapshotDialog.h"
+#include "help/HelpMenu.h"
 
 #include "model/FileImport.h"
 
@@ -55,6 +56,7 @@ SnapshotDialog::SnapshotDialog(QSize outputSize, const QString &folder, const QS
     , m_output(outputSize.isEmpty() ? QSize(1920, 1080) : outputSize)
 {
     setWindowTitle(tr("Snapshot"));
+    help::setHelpId(this, help::id::EditorSnapshot);
     auto *form = new QFormLayout(this);
 
     m_name = new QLineEdit(fileimport::sanitizeName(defaultName), this);

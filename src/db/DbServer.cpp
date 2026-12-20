@@ -429,7 +429,7 @@ bool DbServer::start(QString *error)
     m_orphanTimer->setInterval(1000);
     connect(m_orphanTimer, &QTimer::timeout, this, &DbServer::expireOrphans);
     m_orphanTimer->start();
-    qCInfo(lcDbCorba) << "naming service on port" << namingPort() << "VizDb server" << m_config.serverName << "on port"
+    qCInfo(lcDbCorba) << "naming service on port" << namingPort() << "database server" << m_config.serverName << "on port"
                       << serverPort();
     // The search index (P§9) is built in the background, so that the first
     // search does not wait for it and the start itself stays short (ST§11).

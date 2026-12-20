@@ -4,6 +4,8 @@
 
 #include "DragMime.h"
 #include "Theme.h"
+#include "help/HelpIds.h"
+#include "help/HelpMenu.h"
 #include "props/PropWidgets.h"
 
 #include "assets/ServerTreeModel.h"
@@ -241,6 +243,7 @@ void MediaListView::dropEvent(QDropEvent *e)
 MediaAssetsPanel::MediaAssetsPanel(CommandBackend *link, SceneSession *session, SceneTreeModel *tree, QWidget *parent)
     : QWidget(parent), m_link(link), m_session(session), m_tree(tree), m_media(new MediaAssetSession(link, this))
 {
+    help::setHelpId(this, help::id::EditorPropsMedia);
     setObjectName(QStringLiteral("propertyBody"));
     setAttribute(Qt::WA_StyledBackground, true);
     auto *lay = new QVBoxLayout(this);
@@ -429,10 +432,12 @@ QWidget *MediaAssetsPanel::buildTab(const QString &group)
         }
         case media::PanelField::Enum: {
             auto *combo = new QComboBox(page);
-            combo->addItems(QString::fromLatin1(f.enums).split(u' '));
+            // Readable labels; the item data is the command value.
+            for (const QString &v : QString::fromLatin1(f.enums).split(u' '))
+                combo->addItem(media::enumLabel(v), v);
             connect(combo, &QComboBox::activated, this, [this, combo, prop, label] {
                 if (!m_loading && m_channel)
-                    m_media->setProperty(m_channel, prop, combo->currentText(), label);
+                    m_media->setProperty(m_channel, prop, combo->currentData().toString(), label);
             });
             w = combo;
             break;
@@ -942,7 +947,7 @@ void MediaAssetsPanel::loadChannel()
             else if (auto *cb = qobject_cast<QCheckBox *>(*it))
                 cb->setChecked(val == QLatin1String("1"));
             else if (auto *combo = qobject_cast<QComboBox *>(*it))
-                combo->setCurrentIndex(std::max(0, combo->findText(val)));
+                combo->setCurrentIndex(std::max(0, combo->findData(val)));
             else if (auto *le = qobject_cast<QLineEdit *>(*it))
                 le->setText(val);
         }

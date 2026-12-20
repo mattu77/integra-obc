@@ -35,6 +35,7 @@ public:
         s.icon = "icons/SoftMask.svg";
         s.enginesListed = EnginesListed;
         s.enginesEffective = OBC_ENGINE_V3; // pixel-identical to no shader in 22 V4 frames [V]
+        s.flags |= OBC_CLASS_STAGE_ALPHA; // the stage lowers alpha: drawn with the blended items (SKA§32)
         s.stage = "stages/SoftMask.glsl";
         return s;
     }
@@ -60,7 +61,7 @@ public:
                     cx = xy[0];
                     cy = xy[1];
                 } else {
-                    ctx.approximate("SoftMask: tracked container behind the camera, frame centre used (SM-Q3)");
+                    ctx.approximate("SoftMask: tracked container behind the camera, frame centre used");
                 }
             }
             ctx.setSavedNumber(P_CenterX, cx * 100.0);
@@ -71,7 +72,7 @@ public:
         }
         // KeepAspect has no effect on a 16:9 frame [V]; what it changes elsewhere is not measured (SM-Q1).
         if (p.f(P_KeepAspect) == 0 && std::abs(ctx.frameAspect() - 16.0 / 9.0) > 1e-3)
-            ctx.approximate("SoftMask: KeepAspect off on a frame that is not 16:9 (SM-Q1)");
+            ctx.approximate("SoftMask: KeepAspect off on a frame that is not 16:9");
         // Rotation turns clockwise on screen and is periodic in 360 (PSH§2.2).
         const double r = obc::math::radians(std::fmod(p.f(P_Rotation), 360.0));
         put4(out.uniforms, cx, cy, std::cos(r), std::sin(r));

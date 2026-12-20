@@ -290,6 +290,8 @@ int RendererApp::start()
     setupConsole();
     if (m_options.withEditor != QLatin1String("-"))
         startEditor();
+    if (!m_options.docShots.isEmpty())
+        QTimer::singleShot(1500, m_console.get(), [this] { saveDocShots(); });
     return 0;
 }
 
@@ -361,7 +363,8 @@ void RendererApp::setupConsole()
 
     const bool display = !m_options.headless && QGuiApplication::platformName() != QLatin1String("offscreen")
                       && QGuiApplication::platformName() != QLatin1String("minimal");
-    if (m_options.console && m_config.flag(QStringLiteral("console.show")) && display) {
+    // --doc-shots: the window on the offscreen platform too (the manual's pictures).
+    if ((m_options.console && m_config.flag(QStringLiteral("console.show")) && display) || !m_options.docShots.isEmpty()) {
         con::WindowSettings ws;
         ws.instance = m_options.instance;
         ws.title = m_config.value(QStringLiteral("console.title"));
@@ -892,7 +895,7 @@ int RendererApp::startCore()
         return rc;
     installConsoleHooks();
     if (m_editMode)
-        con::info(con::Kind::OnAir, QStringLiteral("mode EDIT: outputs stay closed (SL§2.3)"));
+        con::info(con::Kind::OnAir, QStringLiteral("mode EDIT: outputs stay closed"));
     else {
         con::info(con::Kind::OnAir, QStringLiteral("mode ON AIR"));
         openOutputs(m_config.outputIds());
@@ -911,11 +914,22 @@ int RendererApp::startCore()
     return 0;
 }
 
+int RendererApp::instancePort(const char *key, int def, int step) const
+{
+    // Instance n > 1: the command port moves by 10 (6110, 6120 …) and the 32 GFX ports by 32
+    // (60032 … 60063 for instance 2), like the editor, MUX and preview ports; a port set to
+    // another value in the file or on the command line is kept.
+    int p = m_config.portOrNone(QLatin1String(key));
+    if (p == def && m_options.instance > 1)
+        p += step * (m_options.instance - 1);
+    return p;
+}
+
 server::ServerConfig RendererApp::externalConfig() const
 {
     server::ServerConfig sc;
     sc.listen = QHostAddress(m_config.value(QStringLiteral("communication.listen")));
-    sc.port = quint16(m_config.number(QStringLiteral("communication.port")));
+    sc.port = quint16(std::max(0, instancePort("communication.port", 6100, 10)));
     sc.maxConnections = m_config.number(QStringLiteral("communication.maxConnections"));
     for (const QString &cidr : m_config.value(QStringLiteral("communication.allow")).split(u',', Qt::SkipEmptyParts))
         sc.allow << QHostAddress::parseSubnet(cidr.trimmed());
@@ -1034,7 +1048,7 @@ int RendererApp::startGfxPorts(const server::ServerConfig &external)
     // per GFX channel; a port that cannot be bound is logged and the others still open.
     m_gfxServers.clear(); // the servers before their executors
     m_gfxExecutors.clear();
-    const int base = m_config.portOrNone(QStringLiteral("communication.gfxPort"));
+    const int base = instancePort("communication.gfxPort", 60000, 32);
     if (base < 0)
         return -1;
     if (base < 1 || base > program::GfxPortMax) {
@@ -1150,12 +1164,12 @@ server::Answer RendererApp::communicationCommand(const QString &echo, const QStr
             if (port > 0 && name != QLatin1String(row->config))
                 others.append({name, port, count});
         };
-        add(QStringLiteral("communication.port"), m_server ? m_server->port() : m_config.number(QStringLiteral("communication.port")));
+        add(QStringLiteral("communication.port"), m_server ? m_server->port() : instancePort("communication.port", 6100, 10));
         add(QStringLiteral("gui.port"), m_guiServer ? m_guiServer->port() : -1);
         add(QStringLiteral("gui.binaryPort"), m_binaryServer ? m_binaryServer->port() : -1);
         for (const char *k : {"mux.isolatedPort", "mux.sharedPort", "mux.fixedPort", "preview.port", "shm.tcpPort", "shm.udpPort", "shm.multicastPort", "feedback.port"})
             add(QLatin1String(k), m_config.portOrNone(QLatin1String(k)));
-        add(QStringLiteral("communication.gfxPort"), m_config.portOrNone(QStringLiteral("communication.gfxPort")), 32);
+        add(QStringLiteral("communication.gfxPort"), instancePort("communication.gfxPort", 60000, 32), 32);
         for (const Other &o : std::as_const(others))
             if (p < o.from + o.count && o.from < p + width)
                 return refuse(QStringLiteral("overlaps %1 (%2)").arg(o.name).arg(o.count > 1 ? QStringLiteral("%1 … %2").arg(o.from).arg(o.from + o.count - 1) : QString::number(o.from)));
@@ -1306,7 +1320,7 @@ int RendererApp::startGui()
     m_guiServer = std::make_unique<server::CommandServer>();
     QString e;
     if (!m_guiServer->start(sc, m_gui.get(), &e)) {
-        const QString msg = QStringLiteral("port %1 is in use (another engine is running?): %2").arg(sc.port).arg(e);
+        const QString msg = QStringLiteral("port %1 is in use (another renderer is running?): %2").arg(sc.port).arg(e);
         if (m_editMode) {
             con::error(con::Kind::System, msg);
             return 3;
@@ -1328,7 +1342,7 @@ int RendererApp::startGui()
     bc.maxConnections = 64;
     m_binaryServer = std::make_unique<server::BinaryServer>();
     if (!m_binaryServer->start(bc, m_gui->binaryExecutor(), &e)) {
-        const QString msg = QStringLiteral("binary port %1 is in use (another engine is running?): %2").arg(bc.port).arg(e);
+        const QString msg = QStringLiteral("binary port %1 is in use (another renderer is running?): %2").arg(bc.port).arg(e);
         if (m_editMode) {
             con::error(con::Kind::System, msg);
             return 3;
@@ -1428,7 +1442,7 @@ void RendererApp::startViews()
             [](const QString &text) { con::info(con::Kind::Connection, text, con::Channel::Gui); });
     con::info(con::Kind::System, QStringLiteral("view channel: %1 on %2").arg(service->socketPath(), service->gpuDescription()));
     if (service->tcpPort())
-        con::info(con::Kind::System, QStringLiteral("view channel for remote editors: TCP %1:%2 (encoded, SV§9)").arg(vs.tcpListen).arg(service->tcpPort()));
+        con::info(con::Kind::System, QStringLiteral("view channel for remote editors: TCP %1:%2 (encoded)").arg(vs.tcpListen).arg(service->tcpPort()));
     m_viewService = std::move(service);
     m_gui->setViewService(m_viewService.get());
 }
@@ -1602,7 +1616,7 @@ void RendererApp::openOutputs(const QStringList &ids)
             continue;
         }
         if (type != QLatin1String("window")) {
-            con::warning(con::Kind::OnAir, QStringLiteral("output.%1: type %2 comes with milestone O3; not opened").arg(id, type));
+            con::warning(con::Kind::OnAir, QStringLiteral("output.%1: type %2 is not available yet; not opened").arg(id, type));
             continue;
         }
         if (m_options.headless) {

@@ -84,6 +84,8 @@ struct PanelField {
     const char *def = nullptr; // a number field's default (a click on its label resets to it); null: none
 };
 const QList<PanelField> &panelFields();
+// How an Enum field's command value is shown ("SCALE_TO_FILL" → "Scale to fill").
+QString enumLabel(const QString &value);
 // The GFX tab's properties (gfx-channels.md GFX§7, §8.6), read with the panel's for a GFX channel.
 QStringList gfxProperties();
 // The Image tab's properties (image-channels.md IC§5), read with the panel's for an Image channel.

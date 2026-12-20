@@ -55,6 +55,9 @@
 #include "ScenePathEdit.h"
 #include "TemplateFieldsForm.h"
 #include "Theme.h"
+#include "DatabaseSession.h"
+#include "dialogs/AssetServerDialogs.h"
+#include "help/HelpMenu.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -66,6 +69,7 @@
 #include <QRandomGenerator>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QInputDialog>
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -132,6 +136,13 @@ class TstControlGui : public QObject
         }
         if (release)
             QTest::mouseRelease(vp, Qt::LeftButton, {}, to);
+    }
+    QAction *menuAction(const QString &text) const
+    {
+        for (QAction *a : m_window->findChildren<QAction *>())
+            if (a->text() == text)
+                return a;
+        return nullptr;
     }
     GridRect cells(const QString &id) const { return m_window->project().find(id)->layout; }
     bool waitFor(FakeEngine *e, int n) { return QTest::qWaitFor([e, n] { return e->received().size() >= n; }, 5000); }
@@ -628,7 +639,7 @@ private slots:
         m_window->selectAction(g2.id);
         QSpinBox *rowsBox = nullptr;
         for (QSpinBox *sb : m_window->form()->findChildren<QSpinBox *>())
-            if (sb->suffix() == QLatin1String(" rows") && sb->isVisible())
+            if (sb->suffix().startsWith(QLatin1String(" row")) && sb->isVisible())
                 rowsBox = sb;
         QVERIFY(rowsBox);
         rowsBox->setValue(2);
@@ -645,7 +656,7 @@ private slots:
         m_window->selectAction(y.id);
         QSpinBox *colsBox = nullptr;
         for (QSpinBox *sb : m_window->form()->findChildren<QSpinBox *>())
-            if (sb->suffix() == QLatin1String(" columns") && sb->isVisible())
+            if (sb->suffix().startsWith(QLatin1String(" column")) && sb->isVisible())
                 colsBox = sb;
         QVERIFY(colsBox);
         colsBox->setValue(4);
@@ -771,7 +782,7 @@ private slots:
         QCOMPARE(kids->count(), 2);
         // The editor's size fields go down to 1 too.
         for (QSpinBox *sb : m_window->form()->findChildren<QSpinBox *>())
-            if (sb->isVisible() && (sb->suffix() == QLatin1String(" rows") || sb->suffix() == QLatin1String(" columns")))
+            if (sb->isVisible() && (sb->suffix().startsWith(QLatin1String(" row")) || sb->suffix().startsWith(QLatin1String(" column"))))
                 QCOMPARE(sb->minimum(), 1);
 
         // A drag follows the mouse in pixels; let go mid-cell, X glides to the nearest cell.
@@ -1766,8 +1777,12 @@ private slots:
         }
         for (const char *t : {"&New project", "&New action", "D&uplicate", "&Delete", "&New tab", "&Rename tab…", "&Delete tab", "Sort by &name", "Sort by &type"})
             QVERIFY2(off.contains(QString::fromUtf8(t)) && !on.contains(QString::fromUtf8(t)), t);
-        for (const char *t : {"E&xecute", "&Continue", "&Out", "&Open…", "&Save", "&Renderers && Channels…"})
+        for (const char *t : {"E&xecute", "&Preview", "&Open…", "&Save", "&Renderers && Channels…"})
             QVERIFY2(on.contains(QString::fromUtf8(t)), t);
+        // The verbs follow the selected action (its whole group On Air): commands have no
+        // Continue, Update or Out.
+        for (const char *t : {"&Continue", "&Update", "&Out"})
+            QVERIFY2(off.contains(QString::fromUtf8(t)) && !on.contains(QString::fromUtf8(t)), t);
         // The block menu offers execution only.
         QStringList menuItems;
         QTimer::singleShot(100, this, [&menuItems] {
@@ -2225,11 +2240,150 @@ private slots:
         QVERIFY(menuItem->isEnabled());
     }
 
+    // The Actions menu's verbs: enabled only for a selected action that has them.
+    void verbMenuFollowsSelection()
+    {
+        Project p = Project::createDefault();
+        Action take = Action::create(ActionType::SceneLoader, QStringLiteral("Take"));
+        take.setStr("scene", QStringLiteral("show/lower"));
+        Action text = Action::create(ActionType::Text, QStringLiteral("Name"));
+        Action tpl = Action::create(ActionType::Template, QStringLiteral("Lower"));
+        tpl.setStr("contOp", QString());
+        p.tabs[0].actions << take << text << tpl;
+        const QString path = m_dir.filePath(QStringLiteral("verbs.obcctl"));
+        QVERIFY(p.save(path));
+        QVERIFY(m_window->openProject(path));
+        const auto enabled = [this] {
+            QStringList out;
+            for (const char *v : {"Execute", "Continue", "Update", "Out", "Preview"}) {
+                QAction *a = m_window->findChild<QAction *>(QStringLiteral("verb:") + QString::fromLatin1(v));
+                if (a && a->isEnabled())
+                    out << QString::fromLatin1(v);
+            }
+            return out;
+        };
+        canvas()->selectId(QString());
+        m_window->updateVerbActions();
+        QCOMPARE(m_window->selectedId(), QString());
+        QCOMPARE(enabled(), QStringList());
+        m_window->selectAction(take.id);
+        QCOMPARE(enabled(), (QStringList{QStringLiteral("Execute"), QStringLiteral("Continue"), QStringLiteral("Out"), QStringLiteral("Preview")}));
+        m_window->selectAction(text.id);
+        QCOMPARE(enabled(), (QStringList{QStringLiteral("Execute"), QStringLiteral("Update"), QStringLiteral("Preview")}));
+        // A template without an On Continue operation has no Continue.
+        m_window->selectAction(tpl.id);
+        QCOMPARE(enabled(), (QStringList{QStringLiteral("Execute"), QStringLiteral("Update"), QStringLiteral("Out"), QStringLiteral("Preview")}));
+        // A disabled entry does nothing (no command is sent).
+        m_pgm->clearReceived();
+        m_window->findChild<QAction *>(QStringLiteral("verb:Continue"))->trigger();
+        QTest::qWait(100);
+        QVERIFY(m_pgm->received().isEmpty());
+    }
+
+    // The Template's Director is the Director action's picker: Refresh reads the template
+    // scene's directors through the Preview renderer; a typed name still works.
+    void templateDirectorPicker()
+    {
+        Project p = Project::createDefault();
+        Action t = Action::create(ActionType::Template, QStringLiteral("Lower"));
+        t.setStr("scene", QStringLiteral("show/tpl"));
+        p.tabs[0].actions << t;
+        const QString path = m_dir.filePath(QStringLiteral("tpldirector.obcctl"));
+        QVERIFY(p.save(path));
+        QVERIFY(m_window->openProject(path));
+        m_pvw->setReply(QStringLiteral("SCENE LOAD SCENE*show/tpl"), QStringLiteral("#15"));
+        m_pvw->setReply(QStringLiteral("#15*STAGE GET_ALL_DIRECTORS"), QStringLiteral("{#30 0 In} {#31 1 Out} "));
+        m_pgm->clearReceived();
+        m_pvw->clearReceived();
+        m_window->selectAction(t.id);
+        ActionForm *form = m_window->form();
+        QComboBox *combo = form->templateDirectorCombo();
+        QVERIFY(combo->isVisible() && combo->isEditable());
+        QPushButton *refresh = nullptr;
+        for (QPushButton *pb : form->findChildren<QPushButton *>(QStringLiteral("templateDirectorsRefresh")))
+            if (pb->isVisible())
+                refresh = pb;
+        QVERIFY(refresh);
+        QTest::mouseClick(refresh, Qt::LeftButton);
+        QTRY_COMPARE(combo->count(), 3);
+        QCOMPARE(combo->itemText(1), QStringLiteral("In"));
+        QVERIFY2(form->templateStatus()->text().contains(QLatin1String("2 directors")), qPrintable(form->templateStatus()->text()));
+        QVERIFY(m_pgm->received().isEmpty());
+        for (const QString &c : m_pvw->receivedNormalized())
+            QVERIFY2(!c.contains(QLatin1String("SET_OBJECT")), qPrintable(c));
+        combo->setCurrentIndex(2);
+        QCOMPARE(m_window->project().find(t.id)->str("director"), QStringLiteral("Out"));
+        combo->setCurrentIndex(0);
+        QCOMPARE(m_window->project().find(t.id)->str("director"), QString());
+        combo->setEditText(QStringLiteral("Typed"));
+        QCOMPARE(m_window->project().find(t.id)->str("director"), QStringLiteral("Typed"));
+        // Another action and back: the list is kept, the typed name shown.
+        m_window->selectAction(QString());
+        m_window->selectAction(t.id);
+        QCOMPARE(combo->count(), 3);
+        QCOMPARE(combo->currentText(), QStringLiteral("Typed"));
+    }
+
     void databaseIndicator()
     {
         QToolButton *db = m_window->databaseIndicator();
         QVERIFY(db->isVisible());
         QCOMPARE(db->text(), QStringLiteral("Database: offline"));
+    }
+
+    // F1 in OBC Control's own dialogs: the database login, the tab name, the field label.
+    void dialogHelpIds()
+    {
+        m_window->database()->showLoginDialog(m_window);
+        auto *login = m_window->findChild<obc::LoginDialog *>();
+        QVERIFY(login);
+        QCOMPARE(obc::help::helpIdAt(login), QString::fromLatin1(obc::help::id::ControlDatabaseLogin));
+        login->reject();
+        QString seen;
+        QTimer::singleShot(100, this, [&seen] {
+            if (auto *d = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                seen = obc::help::helpIdAt(d) + u' ' + d->windowTitle();
+                d->reject();
+            }
+        });
+        menuAction(QStringLiteral("&New tab"))->trigger();
+        QCOMPARE(seen, QString::fromLatin1(obc::help::id::ControlTabs) + QStringLiteral(" New tab"));
+        seen.clear();
+        QTimer::singleShot(100, this, [&seen] {
+            if (auto *d = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                seen = obc::help::helpIdAt(d) + u' ' + d->windowTitle();
+                d->reject();
+            }
+        });
+        menuAction(QStringLiteral("&Rename tab…"))->trigger();
+        QCOMPARE(seen, QString::fromLatin1(obc::help::id::ControlTabs) + QStringLiteral(" Rename tab"));
+        // The template field's label: the templates' section.
+        TemplateFieldsForm fields;
+        TemplateField f;
+        f.id = QStringLiteral("name");
+        f.type = QStringLiteral("text");
+        f.description = QStringLiteral("Name");
+        fields.setFields({f}, {});
+        QLabel *label = fields.label(QStringLiteral("name"));
+        QVERIFY(label);
+        seen.clear();
+        QTimer::singleShot(100, this, [&seen] {
+            if (auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                QTimer::singleShot(100, [&seen] {
+                    if (auto *d = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                        seen = obc::help::helpIdAt(d) + u' ' + d->windowTitle();
+                        d->reject();
+                    }
+                });
+                m->actions().first()->trigger();
+                m->close();
+            }
+        });
+        emit label->customContextMenuRequested(QPoint(1, 1));
+        QTRY_VERIFY(!seen.isEmpty());
+        QCOMPARE(seen, QString::fromLatin1(obc::help::id::ControlTemplates) + QStringLiteral(" Field label"));
+        m_window->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(m_window));
     }
 };
 

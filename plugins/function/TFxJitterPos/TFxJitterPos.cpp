@@ -63,9 +63,9 @@ public:
             ctx.setCharFx(self, uint32_t(i), fx);
         }
         (void)approx;
-        ctx.approximate("TFxJitterPos: the jitter generator is OBC's own (PB4A-Q7)");
+        ctx.approximate("TFxJitterPos: the jitter generator is OBC's own");
         if (ctx.renderEngine() == OBC_ENGINE_V4)
-            ctx.approximate("TFxJitterPos in a V4 text: the V3 model at draw time (PB4A-Q4)");
+            ctx.approximate("TFxJitterPos in a V4 text: the V3 model at draw time");
         return OBC_OK;
     }
 };

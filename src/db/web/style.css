@@ -127,7 +127,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .tabs button { border: none; border-radius: 3px 3px 0 0; background: transparent; color: var(--dim); }
 .tabs button.on { background: var(--panel2); color: var(--text); }
 .actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
-.mask { display: grid; grid-template-columns: auto repeat(3, 44px); gap: 2px 6px; align-items: center; margin: 4px 0; }
+.mask { display: grid; grid-template-columns: auto repeat(3, 44px); justify-content: start; gap: 2px 6px; align-items: center; margin: 4px 0; }
 .mask .h { color: var(--dim); text-align: center; font-size: 11px; }
 .mask .c { text-align: center; }
 .help { background: var(--panel2); border-left: 3px solid var(--accent); padding: 8px 12px; margin: 8px 0; color: var(--dim); }

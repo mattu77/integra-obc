@@ -120,6 +120,7 @@ struct OBCCtx {
     uint32_t mode = OBC_MODE_LIVE;
     bool buffer = false;       // writes deferred (inside execute)
     bool textMeasured = false; // a read used a system-font text measurement
+    bool textStandIn = false;  // such a read measured a text whose font is missing (a system-font stand-in, RX§1.3)
     uint64_t reads = 1469598103934665603ull; // a hash of every value read (PL§3.3 gate)
 
     // The read signature: a 64-bit mix of the recorded bytes, eight at a time

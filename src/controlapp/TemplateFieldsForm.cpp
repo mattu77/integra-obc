@@ -4,6 +4,7 @@
 #include "ScenePathEdit.h"
 
 #include "gh/GhRecords.h"
+#include "help/HelpMenu.h"
 
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -127,7 +128,9 @@ void TemplateFieldsForm::fitHeight(int height)
         QLabel *label = m_labels.value(id);
         if (!row || !label)
             continue;
-        const int h = qMax(row->sizeHint().height(), label->sizeHint().height());
+        // The row's height as the layout gives it (a multi-line field has a fixed height
+        // far below its size hint).
+        const int h = qMax(row->sizeHint().boundedTo(row->maximumSize()).expandedTo(row->minimumSize()).height(), label->sizeHint().height());
         const bool fits = y + h <= height;
         m_form->setRowVisible(row, fits);
         y += h + m_form->verticalSpacing();
@@ -163,11 +166,14 @@ void TemplateFieldsForm::setFields(const QList<TemplateField> &fields, const QHa
         connect(label, &QLabel::customContextMenuRequested, this, [this, id, label](const QPoint &pos) {
             QMenu menu;
             menu.addAction(QStringLiteral("Rename label…"), this, [this, id, label] {
-                bool ok = false;
-                const QString t = QInputDialog::getText(this, QStringLiteral("Field label"), QStringLiteral("Label of field %1:").arg(id),
-                                                        QLineEdit::Normal, label->text(), &ok);
-                if (ok)
-                    renameLabel(id, t);
+                QInputDialog d(this);
+                d.setWindowTitle(QStringLiteral("Field label"));
+                d.setLabelText(QStringLiteral("Label of field %1:").arg(id));
+                d.setTextValue(label->text());
+                d.setObjectName(QStringLiteral("fieldLabelDialog"));
+                help::setHelpId(&d, help::id::ControlTemplates);
+                if (d.exec() == QDialog::Accepted)
+                    renameLabel(id, d.textValue());
             });
             menu.exec(label->mapToGlobal(pos));
         });

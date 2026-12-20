@@ -82,11 +82,11 @@ public:
         case P_start:
         case P_cont:
             ctx.setParam(P_status, 1);
-            ctx.approximate("Dexter: the ticker motion is not implemented (PB4M-Q2)");
+            ctx.approximate("Dexter: the ticker motion is not implemented");
             break;
         case P_stop:
         case P_reset: ctx.setParam(P_status, 0); break;
-        default: ctx.approximate("Dexter: load / update (script file, markup) not implemented (PB4M-Q2)"); break;
+        default: ctx.approximate("Dexter: load / update (script file, markup) not implemented"); break;
         }
     }
 
@@ -225,7 +225,7 @@ private:
                 }
                 ++groups;
             }
-            ctx.approximate("Dexter: the roll line pitch is the one measured with arial-regular (PB4M§2)");
+            ctx.approximate("Dexter: the roll line pitch is the one measured with arial-regular");
         }
         ctx.setParamText(P_messagetext, "Built " + std::to_string(groups) + " group/s and " + std::to_string(objects) + " object/s, ready");
     }

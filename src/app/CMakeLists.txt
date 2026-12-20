@@ -25,13 +25,13 @@ add_library(obcassetui STATIC
     dialogs/AssetServerDialogs.cpp dialogs/AssetServerDialogs.h
 )
 target_include_directories(obcassetui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(obcassetui PUBLIC obcghclient Qt6::Widgets Qt6::Svg Qt6::Network)
+target_link_libraries(obcassetui PUBLIC obcghclient obchelp Qt6::Widgets Qt6::Svg Qt6::Network)
 target_compile_definitions(obcassetui PRIVATE OBC_VERSION="${PROJECT_VERSION}")
 target_compile_options(obcassetui PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 
 qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     main.cpp
-    MainWindow.cpp MainWindow.h MainWindowOnAir.cpp
+    MainWindow.cpp MainWindow.h MainWindowOnAir.cpp MainWindowDocShots.cpp
     OnAirPage.cpp OnAirPage.h
     PostPage.cpp PostPage.h
     EngineController.cpp EngineController.h
@@ -43,6 +43,7 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     BackendSelection.cpp BackendSelection.h
     TopBar.cpp TopBar.h
     Widgets.cpp Widgets.h
+    OverflowRow.cpp OverflowRow.h
     SelfTest.cpp SelfTest.h
     docks/SceneTreeDock.cpp docks/SceneTreeDock.h
     docks/TreeIcons.cpp docks/TreeIcons.h
@@ -113,6 +114,7 @@ target_link_libraries(obc-editor PRIVATE
     obccore
     obcassetui
     obcviewclient
+    obchelp
     Qt6::Widgets Qt6::Svg
     ${OBC_ADS_TARGET})
 if(UNIX AND NOT APPLE)

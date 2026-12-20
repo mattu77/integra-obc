@@ -24,7 +24,7 @@ public:
         return s;
     }
     static const obc::ParamList &params() { return obc::plugins::ScrollerAction::params(); }
-    void onLoad(obc::Context &ctx) { ctx.approximate("ScrollerAction: the Scroller element actions are not run (PB4M§11)"); }
+    void onLoad(obc::Context &ctx) { ctx.approximate("ScrollerAction: the Scroller element actions are not run"); }
 };
 
 } // namespace

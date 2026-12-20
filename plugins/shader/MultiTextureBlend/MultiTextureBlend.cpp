@@ -1,5 +1,6 @@
-// The MultiTextureBlend shader plugin (specs/plugins/b4g.md PB4G§2.12): a classic shader stage, V3 scenes
-// only (accepted in V4 scenes with no effect, as measured, PB4G§0); one texture unit in OBC, so no change (as measured with one texture).
+// The MultiTextureBlend shader plugin (specs/plugins/b4g.md PB4G§2.12, render/multitexture.md MTX§6.1): a
+// classic shader stage, V3 scenes only (accepted in V4 scenes with no effect, as measured, PB4G§0), that
+// blends texture units 1 and 2 of the drawing (stage template 4).
 #include "MultiTextureBlendParams.h"
 
 #include <algorithm>
@@ -40,8 +41,7 @@ public:
     bool shade(obc::Context &ctx, OBCStageParams &out) const
     {
         const obc::Params p = ctx.params();
-        put4(out.uniforms, p.f(P_fBlend) / 100, 0, 0, 0);
-        ctx.approximate("MultiTextureBlend: no second texture unit, no blend (PB4G§2.12)");
+        put4(out.uniforms, std::clamp(p.f(P_fBlend), 0.0, 100.0) / 100, 0, 0, 0);
         return true;
     }
 };

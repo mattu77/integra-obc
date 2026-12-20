@@ -380,6 +380,10 @@ SceneTexture decodeTexture(Element *t) // 0770
     s.rotation = field<Vec3>(kid(t, 0x077C));
     s.constantColor = field<Vec4>(kid(t, 0x078E));
     s.imageRef = field<quint32>(kid(kid(t, 0x078B), 0x0004));
+    s.unit = field<quint32>(kid(t, 0x0783));
+    s.inheritable = field<quint8>(kid(t, 0x0784));
+    s.blendFactor = field<float>(kid(t, 0x0785));
+    s.sourceUnit = field<quint32>(kid(t, 0x0786));
     if (Element *n = kid(kid(t, 0x078B), 0x0778)) {
         // LI§3.1: a media asset by its built-in name (u16 length + ASCII).
         const QByteArray p = n->payload();
@@ -418,6 +422,10 @@ void syncTexture(const SceneTexture &s)
     put(s.rotation);
     put(s.constantColor);
     put(s.imageRef);
+    put(s.unit);
+    put(s.inheritable);
+    put(s.blendFactor);
+    put(s.sourceUnit);
     syncChannels(s.channels);
 }
 
@@ -2099,6 +2107,8 @@ const SceneSettingKey kSceneSettings[] = {
     // Shadows (R4H§1, §2) [V]: SHADOW_TYPE STENCIL 0 / SHADOWMAP 1, SHADOW_COLOR (meaning unknown, R2-7).
     {"SHADOW_TYPE", K::Globals, 0x06FC, K::Enum, 1, "STENCIL SHADOWMAP"},
     {"GLOBALS*SHADOW_COLOR", K::GlobalsTable, 0x13, K::U8},
+    // The scene's depth function (RG§2.2, S§13.1) [V]: the GL enumerant, V3 and V4.
+    {"GLOBALS*DEPTH_FUNCTION", K::Globals, 0x06B8, K::Coded, 1, "LESS=0x0201 LEQUAL=0x0203"},
     // Post-processing parameters, globals key 13 › 202E (S§13.4). Bloom
     // 0x101 / 0x102 / 0x104 and the chromatic aberration offsets are
     // assigned by their new-scene defaults (QUESTIONS.md, notes R2g) [I].
@@ -2206,6 +2216,30 @@ QStringList enumNames(const SceneSettingKey &k)
 
 } // namespace
 
+std::optional<quint32> sceneSettingCode(const SceneSettingKey &k, const QString &name)
+{
+    if (k.kind != SceneSettingKey::Coded || !k.enums)
+        return std::nullopt;
+    for (const QString &pair : QString::fromLatin1(k.enums).split(u' ', Qt::SkipEmptyParts)) {
+        const qsizetype eq = pair.indexOf(u'=');
+        if (eq > 0 && QStringView(pair).left(eq) == name)
+            return quint32(pair.mid(eq + 1).toUInt(nullptr, 0));
+    }
+    return std::nullopt;
+}
+
+QString sceneSettingCodeName(const SceneSettingKey &k, quint32 code)
+{
+    if (k.kind != SceneSettingKey::Coded || !k.enums)
+        return {};
+    for (const QString &pair : QString::fromLatin1(k.enums).split(u' ', Qt::SkipEmptyParts)) {
+        const qsizetype eq = pair.indexOf(u'=');
+        if (eq > 0 && pair.mid(eq + 1).toUInt(nullptr, 0) == code)
+            return pair.left(eq);
+    }
+    return {};
+}
+
 const SceneSettingKey *sceneSettingKeys(int *count)
 {
     *count = int(std::size(kSceneSettings));
@@ -2278,6 +2312,7 @@ std::optional<std::array<double, 3>> readSceneSetting(const Element *el, const S
     case SceneSettingKey::U32:
     case SceneSettingKey::Enum:
     case SceneSettingKey::Layers:
+    case SceneSettingKey::Coded:
         if (p.size() != 4)
             return std::nullopt;
         v[0] = readU32(p.constData());
@@ -2318,7 +2353,8 @@ void writeSceneSetting(Element *el, const SceneSettingKey &k, const std::array<d
     case SceneSettingKey::U8: p = QByteArray(1, char(quint8(v[0]))); break;
     case SceneSettingKey::U32:
     case SceneSettingKey::Enum:
-    case SceneSettingKey::Layers: p = u32Bytes(quint32(qint64(v[0]))); break;
+    case SceneSettingKey::Layers:
+    case SceneSettingKey::Coded: p = u32Bytes(quint32(qint64(v[0]))); break;
     case SceneSettingKey::Bit16: {
         if (old.size() != 2)
             return;
@@ -2367,6 +2403,10 @@ QString SceneSetting::text() const
     case SceneSettingKey::U32:
     case SceneSettingKey::Bit16: return QString::number(qint64(value[0]));
     case SceneSettingKey::Layers: return layerSetText(quint32(qint64(value[0])));
+    case SceneSettingKey::Coded: {
+        const QString n = sceneSettingCodeName(*key, quint32(qint64(value[0])));
+        return n.isNull() ? QStringLiteral("-1") : n;
+    }
     case SceneSettingKey::Enum: {
         const QStringList names = enumNames(*key);
         const qint64 i = qint64(value[0]);

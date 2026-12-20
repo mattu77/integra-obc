@@ -1401,7 +1401,7 @@ bool SceneSession::dropAsset(int target, AssetDrop kind, const QString &uuid)
         return false;
     }
     if (kind == AssetDrop::MaterialDefinition && v3) {
-        emit errorMessage(tr("Material definitions can only be used in Viz Engine (V4) scenes."));
+        emit errorMessage(tr("Material definitions can only be used in Modern scenes."));
         return false;
     }
     // One bracket, the checked assignment last, then the row, the undo stack
@@ -1445,8 +1445,8 @@ bool SceneSession::dropAsset(int target, AssetDrop kind, const QString &uuid)
             const bool classicText = geom == classicTextId;
             if ((kind == AssetDrop::Font && v4Text) || (kind == AssetDrop::FontFace && classicText)) {
                 emit errorMessage(kind == AssetDrop::Font
-                                      ? tr("Classic fonts apply to classic text; use a font face for Viz Engine text.")
-                                      : tr("Font faces apply to Viz Engine text; use a classic font for classic text."));
+                                      ? tr("Legacy fonts apply to Legacy text; use a font face for Modern text.")
+                                      : tr("Font faces apply to Modern text; use a Legacy font for Legacy text."));
                 done();
                 return;
             }

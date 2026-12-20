@@ -20,6 +20,13 @@ Requirements:
   builds without it: V4 text is then laid out by advances and the `kern` table, without ligatures, and the
   renderer reports such a text approximate (the configure output says which case applies)
 - optional: `x86_64-w64-mingw32-gcc`, to build `obchost.exe`
+- optional: **pandoc** ≥ 2.19 for the user manual (`docs/manual/`, HTML into `<build>/manual/`, opened by F1
+  and the Help menus). `-DOBC_BUILD_MANUAL=AUTO` (default) builds it when pandoc is found, `ON` requires it
+  (the release packages), `OFF` skips it. Packages: `pandoc` on Fedora and Debian / Ubuntu, `pandoc-cli` on
+  Arch, `mingw-w64-ucrt-x86_64-pandoc` on MSYS2, `pandoc` in Homebrew and MacPorts. The PDF manual:
+  `tools/manual/build-pdf.sh [out-dir]` (pandoc + xelatex, e.g. `texlive-xetex` and the DejaVu fonts) writes
+  `integra-obc-manual-<version>.pdf`; `-DOBC_MANUAL_PDF=<file>` installs it with the HTML manual.
+  `tools/manual/shots.sh [build-dir]` makes the manual's pictures again (offscreen, demo content only).
 
 [Qt-Advanced-Docking-System](https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System)
 (LGPL-2.1) is fetched by CMake FetchContent, pinned to `v5.1.1`. To build offline, set
@@ -635,6 +642,7 @@ pinned ABI layout (`tst_pluginabi`); `tools/obcplugingen/` generates the layout 
 
 | Variable | Meaning |
 |---|---|
+| `OBC_MANUAL_DIR` | the folder of the HTML user manual (`index.html`) the Help menus and F1 open; default: the installed one (`<prefix>/share/obc/manual`, macOS `Contents/Resources/manual`) or the build tree's `manual/` |
 | `OBC_BACKEND` | `native`, `viz` or `engine`: the command backend (overrides `--backend` and the setting) |
 | `OBC_ENGINE_HOST` | engine host (default `127.0.0.1`) |
 | `OBC_WINEPREFIX` | Wine prefix of the engine (default `~/.local/share/wineprefixes/vizartist`; also QSettings `engine/wineprefix`) |

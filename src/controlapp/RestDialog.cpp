@@ -1,4 +1,5 @@
 #include "RestDialog.h"
+#include "help/HelpMenu.h"
 
 #include "WebPanel.h"
 
@@ -21,6 +22,7 @@ RestDialog::RestDialog(const RestSettings &s, const QString &status, QWidget *pa
     , m_initial(s)
 {
     setWindowTitle(QStringLiteral("Remote Access"));
+    help::setHelpId(this, help::id::ControlRemoteAccess);
     auto *v = new QVBoxLayout(this);
 
     // The server both use.

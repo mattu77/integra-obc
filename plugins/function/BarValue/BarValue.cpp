@@ -34,7 +34,7 @@ public:
         const obc::Params p = ctx.params();
         for (uint32_t k = 0; k < 5; ++k)
             if (p.i(P_TriggerType0 + 4 * k) != 0) {
-                ctx.approximate("BarValue: the threshold triggers are not run (PB4N-Q7)");
+                ctx.approximate("BarValue: the threshold triggers are not run");
                 break;
             }
     }

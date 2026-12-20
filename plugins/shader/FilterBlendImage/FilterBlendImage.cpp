@@ -62,7 +62,7 @@ public:
         out.texture_count = 1;
         out.images[0] = m_image;
         out.samplers[0] = p.i(P_Wrap) == 1 ? OBC_SAMPLER_LINEAR_CLAMP : OBC_SAMPLER_LINEAR_REPEAT;
-        ctx.approximate("FilterBlendImage: inferred blend formulas (PB2-Q3)");
+        ctx.approximate("FilterBlendImage: inferred blend formulas");
         return true;
     }
 

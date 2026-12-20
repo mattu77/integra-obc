@@ -825,7 +825,7 @@ bool setConfigValue(SourceConfig &c, const QString &key, const QString &valueIn,
             return bad(QStringLiteral("expected true or false"));
         if (key == QLatin1String("audio")) {
             if (on)
-                return bad(QStringLiteral("audio is not supported (live-sources.md LS§2): off"));
+                return bad(QStringLiteral("audio is not supported: off"));
             c.audio = false;
         } else {
             c.loop = on;

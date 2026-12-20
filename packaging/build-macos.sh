@@ -40,7 +40,10 @@ version=$(sed -n 's/^ *VERSION \([0-9][0-9.]*\)$/\1/p' "$src/CMakeLists.txt" | h
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/obc-macos.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# The HTML user manual needs pandoc (MacPorts: port install pandoc; Homebrew: brew install
+# pandoc); OBC_MANUAL_PDF=<file> (tools/manual/build-pdf.sh) adds the PDF manual.
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBC_ENGINE_DATA=OFF -DOBC_BUILD_TESTS=OFF \
+    -DOBC_BUILD_MANUAL=ON ${OBC_MANUAL_PDF:+-DOBC_MANUAL_PDF="$OBC_MANUAL_PDF"} \
     -DCMAKE_PREFIX_PATH="$QT;$FF" -DCMAKE_INSTALL_PREFIX="$work/stage"
 cmake --build "$work/build"
 for c in obc-editor obc-renderer obc-db obc-control plugins; do
@@ -51,11 +54,17 @@ dmgroot="$work/dmg"
 app="$dmgroot/OBC Editor.app"
 mkdir -p "$dmgroot"
 mv "$work/stage/obc-editor.app" "$app"
+# The Finder/Dock/Launchpad entry runs the editor as `--engine spawn` (its own renderer); an
+# app opened by Launch Services gets no arguments, so the same choice comes through OBC_ENGINE.
+plutil -insert LSEnvironment -json '{"OBC_ENGINE":"spawn"}' "$app/Contents/Info.plist"
 ctl="$dmgroot/OBC Control.app"
 mv "$work/stage/obc-control.app" "$ctl"
 cp "$work/stage/bin/obc-renderer" "$work/stage/bin/obc-db" "$work/stage/bin/obc-db-tray" "$app/Contents/MacOS/"
 mkdir -p "$app/Contents/Resources/plugins"
 cp -R "$work/stage/lib/obc/plugins/"*.obcplugin "$app/Contents/Resources/plugins/"
+# The user manual (F1, Help menus; src/help/ManualLocator finds Contents/Resources/manual).
+cp -R "$work/stage/share/obc/manual" "$app/Contents/Resources/manual"
+cp -R "$work/stage/share/obc/manual" "$ctl/Contents/Resources/manual"
 
 # The offscreen platform too (obc-renderer --headless, as the editor may start it); macdeployqt
 # deploys cocoa only, but rewrites the links of what it is given with -executable.

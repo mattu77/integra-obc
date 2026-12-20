@@ -31,6 +31,7 @@ public:
         s.icon = "icons/FrameMask.svg";
         s.enginesListed = EnginesListed;
         s.enginesEffective = OBC_ENGINE_V3; // V4: accepted, no effect [V] (MultiTextureBlend too)
+        s.flags |= OBC_CLASS_STAGE_ALPHA; // the stage lowers alpha: drawn with the blended items (SKA§32)
         s.stage = "stages/FrameMask.glsl";
         return s;
     }
@@ -48,9 +49,9 @@ public:
         const double aspect = mode == 3 ? 4.0 / 3.0 : mode == 2 ? 16.0 / 9.0 : mode == 1 ? p.f(P_AspectRatio) : 0;
         put4(out.uniforms + 8, mode == 2 ? 0 : aspect, 0, 0, 0);
         if (mode == 1)
-            ctx.approximate("FrameMask: Custom aspect box inferred (PB4G-Q4)");
+            ctx.approximate("FrameMask: Custom aspect box inferred");
         if (!p.str(P_TrackedObject).empty())
-            ctx.approximate("FrameMask: tracked object not followed (PB4G-Q4)");
+            ctx.approximate("FrameMask: tracked object not followed");
         return true;
     }
 };

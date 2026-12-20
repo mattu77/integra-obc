@@ -36,7 +36,7 @@ public:
         const obc::Params p = ctx.params();
         ctx.setText(self, tt::convertCase(p.str(P_text), p.i(P_text_case) == 0));
         if (ctx.renderEngine() == OBC_ENGINE_V4)
-            ctx.approximate("ConvertCase in a V4 text: the original leaves the V4 text unchanged (PB4D§7), OBC writes it");
+            ctx.approximate("ConvertCase in a V4 text: the original leaves the V4 text unchanged, OBC writes it");
     }
 
     OBCResult execute(obc::Context &) { return OBC_OK; }

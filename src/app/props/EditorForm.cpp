@@ -1,5 +1,7 @@
 #include "EditorForm.h"
 
+#include <algorithm>
+
 #include "model/AnimFields.h"
 
 #include <QAbstractItemView>
@@ -215,6 +217,26 @@ void EditorForm::addKeyButton(QHBoxLayout *h, FieldLabel *label, const QStringLi
     connect(m_model, &props::PropertyModel::refreshed, b, &KeyButton::refresh);
 }
 
+int EditorForm::labelWidth() const
+{
+    // Wider forms show the long labels whole: about a third of the width, at most 180 px,
+    // and never so wide that the widest row's fields would no longer fit.
+    int content = 0;
+    for (const auto &[row, label] : m_rowLabels)
+        if (row && label && !row->isHidden())
+            content = std::max(content, row->minimumSizeHint().width() - label->width());
+    return std::clamp(std::min(width() * 36 / 100, width() - content - 8), kLabelWidth, 180);
+}
+
+void EditorForm::resizeEvent(QResizeEvent *e)
+{
+    QWidget::resizeEvent(e);
+    const int w = labelWidth();
+    for (const auto &[row, label] : std::as_const(m_rowLabels))
+        if (label && label->width() != w)
+            label->setFixedWidth(w);
+}
+
 QWidget *EditorForm::makeRow(const QString &label, const QString &key, QWidget *content, FieldLabel **labelOut,
                              const QStringList &animKeys)
 {
@@ -223,7 +245,8 @@ QWidget *EditorForm::makeRow(const QString &label, const QString &key, QWidget *
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(4);
     auto *l = new FieldLabel(label, row);
-    l->setFixedWidth(kLabelWidth);
+    l->setFixedWidth(labelWidth());
+    m_rowLabels.append({row, l});
     h->addWidget(l);
     if (content)
         h->addWidget(content, 1);

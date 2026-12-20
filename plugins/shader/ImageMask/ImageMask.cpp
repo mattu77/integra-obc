@@ -45,6 +45,7 @@ public:
         s.icon = "icons/ImageMask.svg";
         s.enginesListed = EnginesListed;
         s.enginesEffective = OBC_ENGINE_V3; // pixel-identical to no shader in 22 V4 frames [V]
+        s.flags |= OBC_CLASS_STAGE_ALPHA; // the stage lowers alpha: drawn with the blended items (SKA§32)
         s.stage = "stages/ImageMask.glsl";
         return s;
     }

@@ -31,6 +31,7 @@ public:
         s.icon = "icons/ChromaKeyer.svg";
         s.enginesListed = EnginesListed;
         s.enginesEffective = OBC_ENGINE_V3; // V4: accepted, no effect [V] (MultiTextureBlend too)
+        s.flags |= OBC_CLASS_STAGE_ALPHA; // the stage lowers alpha: drawn with the blended items (SKA§32)
         s.stage = "stages/ChromaKeyer.glsl";
         return s;
     }
@@ -41,7 +42,7 @@ public:
     {
         const obc::Params p = ctx.params();
         put4(out.uniforms, p.f(P_Blend) / 100, p.b(P_Invert) ? 1 : 0, 0, 0);
-        ctx.approximate("ChromaKeyer: no video input, mask 0 (PB4G-Q7)");
+        ctx.approximate("ChromaKeyer: no video input, mask 0");
         return true;
     }
 };

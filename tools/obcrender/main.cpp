@@ -50,6 +50,9 @@
 //       (CPU: uniforms, uploads, commands), frame (evaluate + the GPU frame, which
 //       waits for completion) and GPU time where the backend has timestamps.
 //       --replicate N copies every root container N times in memory (a stress scene).
+//   obcrender doc-thumbs <out dir> [<cell px>]
+//       the geometry plugins with their defaults, one grid picture per category
+//       (plugins-geometry-<category>.png) for the user manual (tools/manual/plugin-thumbs.sh).
 //   obcrender ltc-fit -o FILE
 //       fits the LTC table of area lights (src/render/Ltc.h) and writes it
 //       (the shipped src/render/data/ltc_ggx.bin).
@@ -66,6 +69,7 @@
 //       specs/render/v4/rt-reflections.md; OBC_REFLECTIONS overrides).
 //
 // Environment: OBC_RHI=vulkan|gl picks the QRhi backend (default: Vulkan, then OpenGL).
+#include "DocThumbs.h"
 #include "Dumps.h"
 #include "StoreAssets.h"
 #include "V4Probes.h"
@@ -876,5 +880,7 @@ int main(int argc, char **argv)
         return dumps::numericDump(args);
     if (cmd == QLatin1String("pass-bench"))
         return dumps::passBench(args);
+    if (cmd == QLatin1String("doc-thumbs") && !args.isEmpty())
+        return obc::doc::geometryThumbs(args.first(), args.size() > 1 ? args[1].toInt() : 150);
     return usage();
 }

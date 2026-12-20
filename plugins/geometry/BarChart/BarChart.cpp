@@ -192,7 +192,7 @@ public:
             box(m, B.x0, B.x1, B.y0, B.y1, 0, 0, c); // the front face (see above)
         }
         if (L.approximate || p.i(P_Corners) > 2 || p.b(P_Bevel) || (map != 0 && map != 3))
-            m.note = "BarChart: RelativeLength / ConstSpeed / DataX scale, rounded corners, bevel and the colour maps other than +/- are approximate (PB4M§4)";
+            m.note = "BarChart: RelativeLength / ConstSpeed / DataX scale, rounded corners, bevel and the colour maps other than +/- are approximate";
         m.finish();
         return OBC_OK;
     }

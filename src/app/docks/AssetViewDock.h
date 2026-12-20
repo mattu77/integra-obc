@@ -65,6 +65,8 @@ signals:
     // An OBC Control project activated (double-click, Enter, context menu): the editor
     // asks whether to open it in OBC Control (specs/ui/editor-m6.md §2.9).
     void controlProjectOpenRequested(const obc::DraggedAsset &asset);
+    // A double-clicked file that is not a scene or a project (MainWindow adds it to the scene).
+    void addToSceneRequested(const obc::DraggedAsset &asset);
     void loginRequested();
     void statusMessage(const QString &text, int timeoutMs);
     void errorMessage(const QString &text);

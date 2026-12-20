@@ -265,7 +265,7 @@ const OBCCoreApi g_core = {
 
 OBCResult stageRegister(OBCClass cls, OBCStr path);
 
-const OBCGpuStageApi g_stage = {sizeof(OBCGpuStageApi), 2, stageRegister}; // 2: stage template 3 (SKA§30)
+const OBCGpuStageApi g_stage = {sizeof(OBCGpuStageApi), 3, stageRegister}; // 2: stage template 3 (SKA§30); 3: template 4 (SKA§31)
 
 const void *hostQuery(uint32_t iface, uint32_t minVersion) { return PluginHost::instance().query(iface, minVersion); }
 
@@ -532,7 +532,7 @@ void PluginHost::loadCandidate(const QString &bundleDir, const QString &origin, 
     mr.binaryHash = fileHash(mr.binaryPath);
     for (const FaultRecord &r : m_faults)
         if (r.module == mr.id && r.hash.toLatin1() == mr.binaryHash)
-            return refuse(QStringLiteral("quarantined after a fault in %1 (obcctl plugin enable %2)").arg(r.callback, mr.id));
+            return refuse(QStringLiteral("quarantined after a fault in %1 (to try it again, delete its line from %2)").arg(r.callback, QDir::toNativeSeparators(faultFile())));
     loadModuleBinary(mr, rank);
 }
 

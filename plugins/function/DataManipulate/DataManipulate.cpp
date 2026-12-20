@@ -29,7 +29,7 @@ public:
     }
     static const obc::ParamList &params() { return obc::plugins::DataManipulate::params(); }
 
-    void onLoad(obc::Context &ctx) { ctx.approximate("DataManipulate: interactive manipulation is not implemented (PB4I-Q8)"); }
+    void onLoad(obc::Context &ctx) { ctx.approximate("DataManipulate: interactive manipulation is not implemented"); }
 };
 
 } // namespace

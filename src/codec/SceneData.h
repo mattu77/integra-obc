@@ -110,6 +110,12 @@ struct SceneTexture { // object 0770 (S§9.2)
     Field<Vec3> rotation; // 077C, degrees
     Field<Vec4> constantColor;
     Field<quint32> imageRef; // 078B/0004, index into link list 2
+    // Multitexturing (render/multitexture.md MTX§2): 0783 unit − 1 (0 … 3), 0784 inheritable,
+    // 0785 INTERPOLATE blend factor / 100, 0786 source unit − 1 as i32 (0xFFFFFFFF = ALL).
+    Field<quint32> unit;
+    Field<quint8> inheritable;
+    Field<float> blendFactor;
+    Field<quint32> sourceUnit;
     // 078B/0778: a built-in media asset name instead of a reference
     // (live-inputs.md LI§3.1, "BUILT_IN*IMAGE*LIVE1"); liveChannel = its picture
     // number: Live n → n, Clip n → 32 + n (clip-channels.md CL§3.1), 0 for other kinds
@@ -495,11 +501,15 @@ struct SceneSettingKey {
         Enum,   // u32 index into `enums`
         Bit16,  // u16 field, `bit` set = 1
         Layers, // u32 layer bit set (bit n-1 = layer n)
+        Coded,  // u32 code by name: `enums` holds "NAME=code" pairs; any other code reads -1
     } kind;
     double scale = 1;
-    const char *enums = nullptr; // Enum: names by stored value, space-separated ("-" = none)
+    const char *enums = nullptr; // Enum: names by stored value, space-separated ("-" = none); Coded: "NAME=code" pairs
     quint32 bit = 0;
 };
+// Coded rows: the code of a name, the name of a code (null when the row has none).
+std::optional<quint32> sceneSettingCode(const SceneSettingKey &k, const QString &name);
+QString sceneSettingCodeName(const SceneSettingKey &k, quint32 code);
 const SceneSettingKey *sceneSettingKeys(int *count);
 const SceneSettingKey *findSceneSetting(const QString &prop);
 // The camera rows (S§13.6; render/v4/r2h.md R4H§6), by the property path
@@ -656,6 +666,10 @@ public:
     // host that resolved the record's IMAGE string and holds the image resident
     // (specs/render/image-channels.md IC§4.2, §4.3); not part of the file.
     QHash<int, AssetId> channelImages;
+    // The Viz version that last wrote the scene (VersionUnit::lastVizVersion of its VERSION
+    // unit), given by the host that loaded it; empty: none known (OBC-made, no VERSION). A 3.x
+    // writer stored TextBG results of its own text box (RX§1.5.4); not part of the file.
+    QString vizVersion;
     std::optional<SceneScript> script;
     QList<ScenePlugin> scenePlugins; // the scene's function list (DataPool, …; plugins B1)
 

@@ -6,6 +6,7 @@
 
 #include <QWidget>
 
+class QAbstractSpinBox;
 class QButtonGroup;
 class QDoubleSpinBox;
 class QGroupBox;
@@ -46,6 +47,7 @@ private:
     void updateFields();
     void send(const QStringList &commands);
     void sendFieldsValue();
+    void resetField(QAbstractSpinBox *box);
     QString userDefinedValue() const;
 
     CommandBackend *m_link;

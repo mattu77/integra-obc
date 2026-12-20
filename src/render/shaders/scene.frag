@@ -12,6 +12,15 @@ layout(location = 3) in vec3 vWorldPos;
 layout(location = 4) in vec3 vTangent;
 layout(location = 5) in vec4 vColorBack; // V3 two-sided lighting: lit with −N (PRX§1.3)
 layout(location = 8) in vec3 vReflect;   // classic CUBE mapping: the reflection vector (scene.vert)
+// The further classic texture units (MTX§4, §5): the OBC_MULTITEXTURE variant (scene_mt.frag, with
+// scene_mt.vert) and the shader-plugin stages; a drawing with one unit keeps the plain variant.
+#if defined(OBC_STAGE) && !defined(OBC_MULTITEXTURE)
+#define OBC_MULTITEXTURE
+#endif
+#ifdef OBC_MULTITEXTURE
+layout(location = 9) in vec4 vTexUnits;  // the further texture units' coordinates (MTX§4): xy, zw
+layout(location = 10) in vec2 vTexUnit3; // and the third
+#endif
 #ifdef OBC_SHARP
 // Sharp text (specs/render/text-v4.md TV§7.1): the variants scene_sharp / scene_sharp_ext.
 layout(location = 6) in vec2 vEm;          // the fragment's place in the glyph, em units
@@ -60,8 +69,18 @@ layout(std140, binding = 0) uniform Draw {
     vec4 b4f;           // x clip plane count, y screen rectangle on, z Glow splat, w projection (0 off, 1 multiply, 2 replace)
     vec4 screenRect;    // framebuffer pixels x0 y0 x1 y1 (gl_FragCoord space) of a Window Mask (§7)
     vec4 glowColor;     // the splat's additive colour (Glow, §1)
-    vec4 glowOffset;    // xy: the splat's offset in NDC
+    vec4 glowOffset;    // xy: the splat's offset in NDC; z V4 Expert render mode output (0 premultiplied,
+                        // 1 straight colour, 2 advanced equation w over maskTex, expert-blending.md XB§4)
     mat4 projector;     // world → projector clip space (Projector, §9)
+    // Classic multitexturing (render/multitexture.md MTX§4, §5), appended (scene.vert):
+    vec4 mtx;           // x further texture units (0 … 3), y the material alpha a unit chain starts from
+                        // (< 0: no chain, the item alpha holds it), z, w the lowest unit's INTERPOLATE
+                        // factor and operand (−1 the previous result, 0 … 3 a texel, 4 white)
+    vec4 mtxUnit;       // the texel holding unit 1 … 4 (0 the lowest unit at `tex`, 1 … 3 slot0 … slot2; −1 none)
+    vec4 mtxRow0[3];    // [0].w: the part of the material alpha the item alpha applies after a stage
+    vec4 mtxRow1[3];
+    vec4 mtxParams[3];  // per further unit: x environment, y mapping, z INTERPOLATE factor, w operand
+    vec4 mtxFormat;     // xyz the further units' image formats (RT§2.5.1), w the material alpha
 } u;
 
 // The V4 lights of the frame (R4L): per light position (w: 1 directional,
@@ -111,7 +130,7 @@ layout(std140, binding = 17) uniform Shadows {
 #endif
 
 layout(binding = 1) uniform sampler2D tex;      // colour slot (V4) / classic texture
-layout(binding = 2) uniform sampler2D maskTex;  // shader-plugin stage texture
+layout(binding = 2) uniform sampler2D maskTex;  // shader-plugin stage texture; V4 advanced render modes: the destination
 // Further V4 slots (R4M§2.1, §3): PBR normal / roughness / metallic / AO / emissive,
 // Phong ambient / diffuse / specular / – / emissive.
 layout(binding = 5) uniform sampler2D slot0;
@@ -324,6 +343,25 @@ struct ObcStageTexel {
     vec2 st;     // the lookup's coordinate: obc_stage_texture(st) is the texel of an image
     float image; // 1: the container draws an image texture; 0: none (or a glyph atlas)
 };
+// Template version 4 (multitexturing, MTX§3): the classic texture units of the drawing.
+// obc_stage_unit_present(unit): unit 1 … 4 holds a texture; obc_stage_unit_texture(unit, st): its
+// image at st (t from the top, as obc_stage_texture), white for an empty unit;
+// obc_stage_material_alpha(): the material's alpha; obc_stage_material_alpha_pending(): the part
+// of it the renderer still multiplies into the alpha the stage returns (1 when the colour it
+// receives already holds it).
+bool obc_stage_unit_present(int unit)
+{
+    return u.flags.y > 0.5 && unit >= 1 && unit <= 4 && u.mtxUnit[unit - 1] > -0.5;
+}
+vec4 obc_stage_unit_texture(int unit, vec2 st)
+{
+    if (!obc_stage_unit_present(unit))
+        return vec4(1.0);
+    int i = int(u.mtxUnit[unit - 1] + 0.5);
+    return i == 0 ? texture(tex, st) : i == 1 ? texture(slot0, st) : i == 2 ? texture(slot1, st) : texture(slot2, st);
+}
+float obc_stage_material_alpha() { return u.mtxFormat.w; }
+float obc_stage_material_alpha_pending() { return u.mtxRow0[0].w; }
 vec4 obc_stage(ObcStageIn i);
 // @OBC_STAGE_FUNCTION@
 #endif
@@ -762,6 +800,130 @@ vec4 glyphTexel(vec2 st)
     return sum / float(taps);
 }
 
+// V4 advanced render modes (render/expert-blending.md XB§4.2): the KHR / NV advanced blend
+// equations (premultiplied form, X = Y = Z = 1) with the straight colour taken as premultiplied
+// (Cs = s, As = α) over the destination Cd with the hidden fill alpha Ad; S = Cs/As and
+// D = Cd/Ad are not clamped. `mode` is the stored index (9 … 30, not 26).
+float advLum(vec3 c) { return dot(c, vec3(0.30, 0.59, 0.11)); }
+float advMin3(vec3 c) { return min(c.r, min(c.g, c.b)); }
+float advMax3(vec3 c) { return max(c.r, max(c.g, c.b)); }
+vec3 advClipColor(vec3 c)
+{
+    float l = advLum(c);
+    float lo = advMin3(c), hi = advMax3(c);
+    if (lo < 0.0)
+        c = l + (c - l) * l / (l - lo);
+    if (hi > 1.0)
+        c = l + (c - l) * (1.0 - l) / (hi - l);
+    return c;
+}
+vec3 advSetLum(vec3 c, float l) { return advClipColor(c + (l - advLum(c))); }
+vec3 advSetSat(vec3 c, float s)
+{
+    float lo = advMin3(c), sat = advMax3(c) - lo;
+    return sat > 0.0 ? (c - lo) * s / sat : vec3(0.0);
+}
+float advChannel(int mode, float s, float d)
+{
+    if (mode == 9) return s * d;                                                   // MULTIPLY
+    if (mode == 10) return s + d - s * d;                                          // SCREEN
+    if (mode == 11) return d <= 0.5 ? 2.0 * s * d : 1.0 - 2.0 * (1.0 - s) * (1.0 - d); // OVERLAY
+    if (mode == 12) return min(s, d);                                              // DARKEN
+    if (mode == 13) return max(s, d);                                              // LIGHTEN
+    if (mode == 14) return d <= 0.0 ? 0.0 : s < 1.0 ? min(1.0, d / (1.0 - s)) : 1.0; // COLORDODGE
+    if (mode == 15) return d >= 1.0 ? 1.0 : s > 0.0 ? 1.0 - min(1.0, (1.0 - d) / s) : 0.0; // COLORBURN
+    if (mode == 16) return s <= 0.5 ? 2.0 * s * d : 1.0 - 2.0 * (1.0 - s) * (1.0 - d); // HARDLIGHT
+    if (mode == 17) {                                                              // SOFTLIGHT
+        if (s <= 0.5)
+            return d - (1.0 - 2.0 * s) * d * (1.0 - d);
+        if (d <= 0.25)
+            return d + (2.0 * s - 1.0) * d * ((16.0 * d - 12.0) * d + 3.0);
+        return d + (2.0 * s - 1.0) * (sqrt(max(d, 0.0)) - d);
+    }
+    if (mode == 18) return abs(d - s);                                             // DIFFERENCE
+    if (mode == 19) return s + d - 2.0 * s * d;                                    // EXCLUSION
+    if (mode == 20) return min(1.0, s + d);                                        // LINEARDODGE
+    if (mode == 21) return max(0.0, s + d - 1.0);                                  // LINEARBURN
+    if (mode == 22) {                                                              // VIVIDLIGHT
+        if (s <= 0.5)
+            return d >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : max(0.0, 1.0 - (1.0 - d) / (2.0 * s));
+        return s >= 1.0 ? (d > 0.0 ? 1.0 : 0.0) : min(1.0, d / (2.0 * (1.0 - s)));
+    }
+    if (mode == 23) return clamp(2.0 * s + d - 1.0, 0.0, 1.0);                     // LINEARLIGHT
+    if (mode == 24) {                                                              // PINLIGHT
+        if (2.0 * s - 1.0 > d && s > 0.5)
+            return 2.0 * s - 1.0;
+        if (2.0 * s - 1.0 <= d && s < 0.5 * d)
+            return 2.0 * s;
+        return d;
+    }
+    if (mode == 25) return s + d >= 1.0 ? 1.0 : 0.0;                               // HARDMIX
+    return s;
+}
+vec3 advancedBlend(int mode, vec3 cs, float as)
+{
+    vec4 dst = texture(maskTex, gl_FragCoord.xy / u.stageInfo.yz);
+    vec3 cd = dst.rgb;
+    float ad = dst.a;
+    vec3 S = as > 0.0 ? cs / as : vec3(0.0);
+    vec3 D = ad > 0.0 ? cd / ad : vec3(0.0);
+    vec3 f;
+    if (mode == 27)
+        f = advSetLum(advSetSat(S, advMax3(D) - advMin3(D)), advLum(D)); // HSL HUE
+    else if (mode == 28)
+        f = advSetLum(advSetSat(D, advMax3(S) - advMin3(S)), advLum(D)); // HSL SATURATION
+    else if (mode == 29)
+        f = advSetLum(S, advLum(D));                                     // HSL COLOR
+    else if (mode == 30)
+        f = advSetLum(D, advLum(S));                                     // HSL LUMINOSITY
+    else
+        f = vec3(advChannel(mode, S.r, D.r), advChannel(mode, S.g, D.g), advChannel(mode, S.b, D.b));
+    return f * (as * ad) + S * (as * (1.0 - ad)) + D * (ad * (1.0 - as));
+}
+
+#ifdef OBC_MULTITEXTURE
+// One classic texture environment (RT§2.5, §2.5.1; MTX§5): the texel t of an image of `format`
+// combined with the previous result p; INTERPOLATE (6) mixes t with the operand o by f.
+vec4 classicEnvironment(int env, int format, vec4 p, vec4 t, float f, vec4 o)
+{
+    if (format == 1) // an alpha image: the colour stays, the alpha by the environment
+        return vec4(p.rgb, env == 1 ? p.a : env == 5 ? t.a : env == 6 ? mix(t.a, o.a, f) : p.a * t.a);
+    if (format == 2 && env == 1) // DECAL with a luminance(-alpha) image: unchanged
+        return p;
+    if (env == 1)
+        return vec4(p.rgb * (1.0 - t.a) + t.rgb * t.a, p.a);                 // DECAL
+    if (env == 2)
+        return vec4(p.rgb * (1.0 - t.rgb) + u.constColor.rgb * t.rgb, p.a * t.a); // BLEND
+    if (env == 3)
+        return vec4(min(p.rgb + t.rgb, vec3(1.0)), p.a * t.a);                 // ADD
+    if (env == 4)
+        return vec4(clamp(p.rgb + t.rgb - 0.5, 0.0, 1.0), p.a * t.a);         // ADD_SIGNED
+    if (env == 5)
+        return t;                                                             // REPLACE
+    if (env == 6)
+        return mix(t, o, f);                                                  // INTERPOLATE
+    return p * t;                                                             // MODULATE
+}
+
+// The texel of the further texture unit k (1 … 3) at its own coordinates, t from the bottom.
+vec4 unitTexel(int k)
+{
+    if (k == 1)
+        return texture(slot0, vec2(vTexUnits.x, 1.0 - vTexUnits.y));
+    if (k == 2)
+        return texture(slot1, vec2(vTexUnits.z, 1.0 - vTexUnits.w));
+    return texture(slot2, vec2(vTexUnit3.x, 1.0 - vTexUnit3.y));
+}
+
+// INTERPOLATE's other operand (MTX§5): −1 the previous result, 0 … 3 a texel of the chain, 4 white.
+vec4 unitOperand(float operand, vec4 p, vec4 texels[4])
+{
+    int i = int(floor(operand + 0.5));
+    return i < 0 ? p : i > 3 ? vec4(1.0) : texels[i];
+}
+#endif
+
+
 void main()
 {
     if (u.counts.w > 0.5 && u.counts.w < 1.5) { // edge-mask pass: a flat id colour
@@ -879,6 +1041,26 @@ void main()
             if (kind < 2 || u.stageB.z > 0.5)
                 t.rgb = pow(t.rgb, vec3(V4Gamma)); // image colours are sRGB-like (RT§3.2; BASE_COLOR_SRGB, R4M§2.1)
             c *= t;
+#ifdef OBC_MULTITEXTURE
+        } else if (u.mtx.y >= 0.0) {
+            // A unit chain (MTX§4, §5): the texels of all units first (INTERPOLATE may take any
+            // of them), then each unit in ascending order against the previous result, which
+            // starts as the material colour with its alpha; in float, clamped once at the end.
+            vec4 texels[4];
+            texels[0] = t;
+            int further = int(u.mtx.x + 0.5);
+            for (int k = 1; k < 4; ++k)
+                texels[k] = k <= further ? unitTexel(k) : vec4(1.0);
+            vec4 p = vec4(c.rgb, c.a * u.mtx.y);
+            p = classicEnvironment(int(u.flags.z + 0.5), int(u.constColor.w + 0.5), p, t, u.mtx.z, unitOperand(u.mtx.w, p, texels));
+            for (int k = 1; k < 4; ++k) {
+                if (k > further)
+                    break;
+                vec4 q = u.mtxParams[k - 1];
+                p = classicEnvironment(int(q.x + 0.5), int(u.mtxFormat[k - 1] + 0.5), p, texels[k], q.z, unitOperand(q.w, p, texels));
+            }
+            c = p;
+#endif
         } else {
             int env = int(u.flags.z + 0.5);
             int format = int(u.constColor.w + 0.5);
@@ -1202,7 +1384,11 @@ void main()
     // V4 — any alpha above 0 masks: 1e-6 does, 1e-8 (which reads back 0.000000) does not.
     if (maskSource && a < (v4 ? 5e-7 : 0.002199))
         discard;
-    if (v4)
+    if (v4 && u.glowOffset.z > 1.5) // an advanced render mode, colour only (XB§4.2)
+        fragColor = vec4(advancedBlend(int(u.glowOffset.w + 0.5), c.rgb, a), a);
+    else if (v4 && u.glowOffset.z > 0.5) // the states that take the straight colour (XB§4.1)
+        fragColor = vec4(c.rgb, a);
+    else if (v4)
         fragColor = vec4(c.rgb * a, a); // premultiplied linear; the output pass encodes it (R4T§5)
     else
         fragColor = vec4(c.rgb, a);     // classic: src·α + dst·(1 − α) on 8-bit values (RM§5.2)

@@ -122,7 +122,7 @@ void RendererConsoleDock::updateNote()
     if (!m_backend || !m_backend->isConnected())
         m_note->setText(tr("not connected"));
     else if (!m_backend->capabilities().hasToken(QStringLiteral("console-mirror")))
-        m_note->setText(tr("this engine has no console mirror"));
+        m_note->setText(tr("this Renderer has no console mirror"));
     else if (m_backend->rendererIsRemote())
         m_note->setText(tr("remote renderer %1").arg(m_backend->capabilities().tokenValue(QStringLiteral("host"))));
     else
@@ -181,6 +181,21 @@ void RendererConsoleDock::sendInput()
     m_history.append(line);
     m_historyPos = int(m_history.size());
     m_input->clear();
+    sendLine(line);
+}
+
+void RendererConsoleDock::showForPicture(const QStringList &commands)
+{
+    m_view->clear();
+    m_lines = 0;
+    for (const QString &c : commands)
+        sendLine(c);
+}
+
+void RendererConsoleDock::sendLine(QString line)
+{
+    if (!m_backend)
+        return;
     if (line.startsWith(QLatin1String("send "), Qt::CaseInsensitive))
         line = line.mid(5).trimmed();
     appendLine(QStringLiteral("console"), QStringLiteral("command"), QStringLiteral("# ") + line);

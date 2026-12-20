@@ -51,6 +51,10 @@ public:
     // Opens the editor of the primary container's property at `path`
     // ("TRANSFORMATION", "ALPHA", "GEOM", "FUNCTION*Coco" …).
     bool openProperty(const QString &path);
+    // Pictures of the manual (--doc-shots): the page of `kind` (type `typeId`) for the
+    // primary container's property at `path`, which need not exist — for pages the renderer
+    // cannot make (Box Transformation); the fields then show their defaults. Not for editing.
+    bool showPageForPicture(const QString &path, props::EditorKind kind, const QString &typeId);
     QList<ContainerData::Property> properties() const;
     bool loading() const { return m_loading; }
     bool dotState(const QString &path, bool *known = nullptr) const;

@@ -519,8 +519,9 @@ QString GuiController::capabilities() const
       << QStringLiteral("director-selection");
     if (m_settings.hasScripting)
         t << QStringLiteral("scripting");
-    t << QStringLiteral("icons=rendered") << QStringLiteral("renderer-editor")
-      << QStringLiteral("exit=") + m_settings.allowExit << QStringLiteral("console") << QStringLiteral("config=obc") << QStringLiteral("paths=local") << QStringLiteral("merge-geometry") << QStringLiteral("fbx-import-extensions") << QStringLiteral("obj-mtl-textures")
+    t << QStringLiteral("icons=rendered") << QStringLiteral("renderer-editor") << QStringLiteral("exit=") + m_settings.allowExit
+      << QStringLiteral("console") << QStringLiteral("config=obc") << QStringLiteral("paths=local") << QStringLiteral("merge-geometry")
+      << QStringLiteral("fbx-import-extensions") << QStringLiteral("obj-mtl-textures")
       << QStringLiteral("geom-obj-export") << QStringLiteral("scene-fbx-export") // obc-export.md OX§1
       << QStringLiteral("host=") + m_settings.hostName;
     // Ray-traced reflections (render/v4/rt-reflections.md RTR§1, an OBC extension): the token only
@@ -529,8 +530,8 @@ QString GuiController::capabilities() const
         t << QStringLiteral("rt-reflections");
     if (m_settings.outputs)
         t << QStringLiteral("saved-by"); // V§5.6: MAIN*OBC_SAVED_BY GET <uuid>
-        t << QStringLiteral("save-as-viz"); // V§5.6: CONFIGURATION*OBC_SAVE_AS_VIZ (hub.saveAsViz)
-        t << QStringLiteral("video-output"); // OO§5.6: MAIN*OBC_OUTPUTS with stream signal / ENCODERS
+    t << QStringLiteral("save-as-viz");  // V§5.6: CONFIGURATION*OBC_SAVE_AS_VIZ (hub.saveAsViz)
+    t << QStringLiteral("video-output"); // OO§5.6: MAIN*OBC_OUTPUTS with stream signal / ENCODERS
     t << QStringLiteral("reflections=") + m_settings.reflections;
     if (m_view)
         t << QStringLiteral("view=surface") << QStringLiteral("view-socket=") + m_view->socketPath();

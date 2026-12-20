@@ -9,5 +9,5 @@ add_library(obcconsole STATIC
     ConsoleWindow.cpp   ConsoleWindow.h
 )
 target_include_directories(obcconsole PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(obcconsole PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets)
+target_link_libraries(obcconsole PUBLIC obchelp Qt6::Core Qt6::Gui Qt6::Widgets)
 target_compile_options(obcconsole PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)

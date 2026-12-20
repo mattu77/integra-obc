@@ -26,7 +26,7 @@ public:
 
     void onButton(obc::Context &ctx, uint32_t)
     {
-        ctx.approximate("Browser: no web backend in OBC; no page is loaded (PB4H§9) [D]");
+        ctx.approximate("Browser: no web backend in OBC; no page is loaded");
     }
 };
 

@@ -66,7 +66,7 @@ private:
         const OBCNode tpl = ctx.containerParam(P_Container);
         if (!self.h || !tpl.h) {
             if (self.h && p.b(P_UseChildContainer))
-                ctx.approximate("ScatterChart: UseChildContainer without a template is not modelled (PB4M-Q9)");
+                ctx.approximate("ScatterChart: UseChildContainer without a template is not modelled");
             return;
         }
         if (!ctx.hasTreeEdits())

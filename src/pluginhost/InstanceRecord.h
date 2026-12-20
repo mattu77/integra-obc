@@ -93,6 +93,8 @@ public:
     bool function = false;         // in the function pass
     bool hasBaseline = false;
     uint64_t baseline = 0;         // the read signature on the scene as loaded
+    uint64_t baselineValues = 0;   // valuesHash() when the baseline was taken
+    bool paramsChanged = false;    // re-read with other parameter values than at the baseline: never gated
     uint64_t lastReads = 0;        // the last execute's signature (diagnostics, A/B)
     bool lastGated = false;        // the last execute's writes were dropped by the gate
     uint64_t lastExecuteNs = 0;    // the last execute's time (diagnostics, SK§7.4.5)

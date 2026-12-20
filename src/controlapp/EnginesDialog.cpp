@@ -1,4 +1,5 @@
 #include "EnginesDialog.h"
+#include "help/HelpMenu.h"
 
 #include "Theme.h"
 
@@ -35,6 +36,7 @@ EnginesDialog::EnginesDialog(const EngineSetup &setup, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("Renderers & Channels"));
+    help::setHelpId(this, help::id::ControlRenderers);
     resize(720, 520);
     auto *v = new QVBoxLayout(this);
 

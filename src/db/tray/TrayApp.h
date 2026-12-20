@@ -16,9 +16,12 @@
 #include <memory>
 
 class QAction;
+class QCheckBox;
 class QFileSystemWatcher;
+class QInputDialog;
 class QLockFile;
 class QMenu;
+class QMessageBox;
 class QNetworkAccessManager;
 class QSocketNotifier;
 class QSystemTrayIcon;
@@ -40,6 +43,12 @@ struct TrayOptions {
     int fastIntervalMs = 1000;
 };
 
+// The tray's dialogs, made in one place for the program and for the manual's pictures
+// (--doc-shots). `dataDir` as the user should read it.
+std::unique_ptr<QMessageBox> newFirstRunQuestion(const QString &dataDir, QCheckBox **demo);
+std::unique_ptr<QInputDialog> newPasswordDialog(const QString &label);
+std::unique_ptr<QMessageBox> newStopQuestion(int sessions);
+
 class TrayApp : public QObject
 {
     Q_OBJECT
@@ -59,6 +68,10 @@ public:
     void copyConnection();
     void setAutostartFromUser(bool on);
     void setStartServerWithTray(bool on);
+    // The pictures of the user manual (docs/manual/images/database-tray-*.png): the menu
+    // of a running server, the icon states and the dialogs, grabbed by Qt into `dir`
+    // (never a screen capture). No icon, no server, nothing started. TrayDocShots.cpp.
+    bool saveDocShots(const QString &dir);
 
 private:
     void tick();

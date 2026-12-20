@@ -58,6 +58,14 @@ layout(std140, binding = 0) uniform Draw {
     vec4 glowColor;     // the splat's additive colour (Glow, §1)
     vec4 glowOffset;    // xy: the splat's offset in NDC
     mat4 projector;     // world → projector clip space (Projector, §9)
+    // Classic multitexturing (render/multitexture.md MTX§4, §5), appended:
+    vec4 mtx;           // x further texture units (0 … 3), y the material alpha of a unit chain (< 0: none),
+                        // z, w INTERPOLATE factor and operand of the lowest unit (scene.frag)
+    vec4 mtxUnit;       // the texel holding unit 1 … 4 (0 the lowest unit, 1 … 3 the further ones; −1 none)
+    vec4 mtxRow0[3];    // per further unit: st = (dot(row0.xyz, (src, 1)), dot(row1.xyz, (src, 1)))
+    vec4 mtxRow1[3];
+    vec4 mtxParams[3];  // x environment, y mapping (as flags.w), z INTERPOLATE factor, w operand
+    vec4 mtxFormat;     // xyz the further units' image formats (RT§2.5.1)
 } u;
 
 layout(location = 0) out vec4 vColor;
@@ -71,6 +79,41 @@ layout(location = 6) out vec2 vEm;         // the fragment's place in the glyph,
 layout(location = 7) flat out vec2 vRecord; // column and row of the glyph's record
 #endif
 layout(location = 8) out vec3 vReflect;    // classic CUBE mapping: the reflection vector, per vertex (RT§2.6)
+// The further classic texture units (MTX§4) are in the OBC_MULTITEXTURE variant only (scene_mt.vert,
+// with scene_mt.frag and the shader-plugin stages): a drawing with one unit keeps the plain one.
+#ifdef OBC_MULTITEXTURE
+layout(location = 9) out vec4 vTexUnits;   // the further texture units' coordinates: xy the first, zw the second (MTX§4)
+layout(location = 10) out vec2 vTexUnit3;  // the third
+#endif
+
+// The source of a classic mapping (RT§2.2, §2.6) before the texture transform: object xy
+// (LINEAR), the vertex uv (VERTEX), or the generated one; CUBE leaves the reflection in `r`.
+vec2 classicSource(int mapping, vec3 pos, vec3 n, vec4 worldPos, out vec3 r)
+{
+    r = vec3(0.0, 0.0, 1.0);
+    if (mapping < 3)
+        return mapping == 1 ? pos.xy : aUv;
+    // The eye vector and the reflection in world space (= eye space for the measured,
+    // unrotated camera [I]).
+    vec3 e = u.cameraPos.w > 0.5 ? normalize(worldPos.xyz - u.cameraPos.xyz) : -normalize(u.toViewer.xyz);
+    vec3 rr = e - 2.0 * dot(n, e) * n;
+    const float TwoPi = 6.28318530718;
+    const float OnePi = 3.14159265359;
+    if (mapping == 3) { // SPHERE: the OpenGL sphere map (t scaled by w/h in the second row)
+        float m = 2.0 * sqrt(rr.x * rr.x + rr.y * rr.y + (rr.z + 1.0) * (rr.z + 1.0));
+        return vec2(rr.x / m + 0.5, rr.y / m + 0.5);
+    }
+    if (mapping == 4 || mapping == 5) {
+        // SPHERIC / CYLINDRIC: object-space angle; s = atan2(x, z)/2π + 0.5 taken in
+        // (−0.5, 0.5] (the flat Rectangle's vertices interpolate across 0, RT§2.6).
+        float s = atan(-pos.x, -pos.z) / TwoPi;
+        float len = length(pos);
+        float t = mapping == 4 ? (len > 0.0 ? asin(clamp(pos.y / len, -1.0, 1.0)) / OnePi + 0.5 : 0.5) : pos.y;
+        return vec2(s, t);
+    }
+    r = rr;
+    return vec2(0.0); // CUBE: the reflection vector, looked up per fragment
+}
 
 // Classic per-vertex lighting (RM§2) with the normal n and the material's ambient and
 // diffuse colours.
@@ -147,31 +190,28 @@ void main()
     vTangent = (u.model * vec4(aTangent, 0.0)).xyz;
     // Classic texture coordinates (RT§2.2, §2.6), per vertex and interpolated.
     int mapping = int(u.flags.w + 0.5);
-    vec2 src = mapping == 1 ? pos.xy : aUv;
-    vReflect = vec3(0.0, 0.0, 1.0);
-    if (mapping >= 3) {
-        // The eye vector and the reflection in world space (= eye space for the measured,
-        // unrotated camera [I]).
-        vec3 e = u.cameraPos.w > 0.5 ? normalize(worldPos.xyz - u.cameraPos.xyz) : -normalize(u.toViewer.xyz);
-        vec3 r = e - 2.0 * dot(n, e) * n;
-        const float TwoPi = 6.28318530718;
-        const float OnePi = 3.14159265359;
-        if (mapping == 3) {        // SPHERE: the OpenGL sphere map (t scaled by w/h in texRow1)
-            float m = 2.0 * sqrt(r.x * r.x + r.y * r.y + (r.z + 1.0) * (r.z + 1.0));
-            src = vec2(r.x / m + 0.5, r.y / m + 0.5);
-        } else if (mapping == 4 || mapping == 5) {
-            // SPHERIC / CYLINDRIC: object-space angle; s = atan2(x, z)/2π + 0.5 taken in
-            // (−0.5, 0.5] (the flat Rectangle's vertices interpolate across 0, RT§2.6).
-            float s = atan(-pos.x, -pos.z) / TwoPi;
-            float len = length(pos);
-            float t = mapping == 4 ? (len > 0.0 ? asin(clamp(pos.y / len, -1.0, 1.0)) / OnePi + 0.5 : 0.5) : pos.y;
-            src = vec2(s, t);
-        } else {                   // CUBE: the reflection vector, looked up per fragment
-            vReflect = r;
-            src = vec2(0.0);
-        }
-    }
+    vec3 r;
+    vec2 src = classicSource(mapping, pos, n, worldPos, r);
+    vReflect = r;
     vTex = vec2(dot(u.texRow0.xyz, vec3(src, 1.0)), dot(u.texRow1.xyz, vec3(src, 1.0)));
+#ifdef OBC_MULTITEXTURE
+    // The further texture units, each with its own mapping and transform (MTX§4).
+    vTexUnits = vec4(0.0);
+    vTexUnit3 = vec2(0.0);
+    int further = int(u.mtx.x + 0.5);
+    for (int k = 0; k < 3; ++k) {
+        if (k >= further)
+            break;
+        vec2 us = classicSource(int(u.mtxParams[k].y + 0.5), pos, n, worldPos, r);
+        vec2 st = vec2(dot(u.mtxRow0[k].xyz, vec3(us, 1.0)), dot(u.mtxRow1[k].xyz, vec3(us, 1.0)));
+        if (k == 0)
+            vTexUnits.xy = st;
+        else if (k == 1)
+            vTexUnits.zw = st;
+        else
+            vTexUnit3 = st;
+    }
+#endif
 
     vec4 c = vec4(1.0);
     vec4 back = vec4(-1.0); // unset: the back face shows c

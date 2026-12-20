@@ -34,12 +34,15 @@ public:
     // Lines shown so far (tests).
     int lineCount() const;
     QString text() const;
+    // The manual's picture (--doc-shots): an empty view, then these commands sent as if typed.
+    void showForPicture(const QStringList &commands);
 
 public slots:
     void appendLine(const QString &kind, const QString &level, const QString &text);
 
 private:
     void sendInput();
+    void sendLine(QString line);
     void updateNote();
 
     QPointer<EngineBackend> m_backend;

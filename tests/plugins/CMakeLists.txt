@@ -91,8 +91,8 @@ obc_fixture(ok_shader ok_shader CLASSES SHADER:FixtureShader DEFS FIXTURE_SHADER
 obc_fixture(abi_major0 refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(0,9)")
 obc_fixture_manifest(m abi_major2 "2.0" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi_major2.${fx_ext}\" }" "${fnjson}")
 obc_fixture(abi_major2 refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(2,0)" MANIFEST "${m}")
-obc_fixture_manifest(m abi_minor_newer "1.19" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi_minor_newer.${fx_ext}\" }" "${fnjson}")
-obc_fixture(abi_minor_newer refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(1,19)" MANIFEST "${m}")
+obc_fixture_manifest(m abi_minor_newer "1.21" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi_minor_newer.${fx_ext}\" }" "${fnjson}")
+obc_fixture(abi_minor_newer refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(1,21)" MANIFEST "${m}")
 # A module built for ABI 1.0 (before the DATA table and on_data) loads in the 1.1 host (SKA§13).
 obc_fixture_manifest(m abi10 "1.0" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi10.${fx_ext}\" }" "${fnjson}")
 obc_fixture(abi10 ok_abi10 CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(1,0)" MANIFEST "${m}")

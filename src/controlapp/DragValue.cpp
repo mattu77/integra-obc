@@ -122,4 +122,11 @@ void enableDragValues(QWidget *root)
         enableDragValue(b);
 }
 
+void setCountSuffix(QSpinBox *box, const QString &one, const QString &many)
+{
+    const auto update = [box, one, many](int v) { box->setSuffix(v == 1 ? one : many); };
+    update(box->value());
+    QObject::connect(box, &QSpinBox::valueChanged, box, update);
+}
+
 } // namespace obc::control

@@ -78,11 +78,19 @@ void ClipPlayersPage::buildObc()
     form->addRow(QString(), m_loadOnSceneLoad);
     lay->addLayout(form);
     auto *buttons = new QHBoxLayout;
-    buttons->addStretch(1);
+    m_result = new QLabel(this);
+    m_result->setObjectName(QStringLiteral("clipApplyResult"));
+    m_result->setWordWrap(true);
+    buttons->addWidget(m_result, 1);
     auto *applyButton = new QPushButton(tr("Apply"), this);
     applyButton->setObjectName(QStringLiteral("clipApply"));
     buttons->addWidget(applyButton);
     lay->addLayout(buttons);
+    // The answer of the renderer to Apply: what was applied, or why not.
+    connect(this, &ClipPlayersPage::applied, this, [this](bool ok, const QString &message) {
+        m_result->setText(ok ? message : tr("Not applied: %1").arg(message.trimmed()));
+        m_result->setStyleSheet(ok ? QStringLiteral("color: #8cd86c;") : QStringLiteral("color: #ff7a7a;"));
+    });
     m_table = new QTableWidget(Channels, 2, this);
     m_table->setHorizontalHeaderLabels({tr("Channel"), tr("Player")});
     m_table->verticalHeader()->setVisible(false);
@@ -102,9 +110,9 @@ void ClipPlayersPage::buildObc()
 
 void ClipPlayersPage::buildMirror()
 {
-    // The original engine (CL§2.8): its keys, read only.
+    // Another renderer (CL§2.8): its keys, read only.
     auto *lay = new QVBoxLayout(this);
-    auto *note = new QLabel(tr("The engine's own clip channel settings (read only here)."), this);
+    auto *note = new QLabel(tr("The Renderer's own clip channel settings, read only. Change them in the Renderer's own configuration."), this);
     note->setStyleSheet(QStringLiteral("color: #9a9ea3;"));
     lay->addWidget(note);
     auto *form = new QFormLayout;

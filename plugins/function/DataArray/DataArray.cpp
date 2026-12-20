@@ -31,7 +31,7 @@ public:
 
     void apply(obc::Context &ctx, std::string_view)
     {
-        ctx.approximate("DataArray: .dp structure types and child creation are not available (SK-Q14)");
+        ctx.approximate("DataArray: .dp structure types and child creation are not available");
     }
 };
 

@@ -81,7 +81,7 @@ public:
         if (index == P_init)
             init(ctx);
         else if (index != P_reload)
-            ctx.approximate("TrioScroll: the scroll run (start / stop / continue / commands) is not implemented (PB4M-Q1)");
+            ctx.approximate("TrioScroll: the scroll run (start / stop / continue / commands) is not implemented");
     }
     void onParamChanged(obc::Context &ctx, uint32_t index)
     {

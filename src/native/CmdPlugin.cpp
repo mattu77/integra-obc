@@ -192,8 +192,8 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
             return escaped(text);
         };
         if (cls && !cls->params.isEmpty()) {
-            // The flags of a hosted geometry class that states them (OBCCallbacks.gui_status: 2DRibbon's
-            // panel dependencies, PRB§6): `{ value enabled show update }`.
+            // The flags of a hosted geometry or function class that states them (OBCCallbacks.gui_status:
+            // 2DRibbon's panel dependencies, PRB§6; TextBG's, PTX§3.2): `{ value enabled show update }`.
             std::vector<OBCGuiFlags> flags;
             const pluginhost::ClassRecord *hosted = nullptr;
             if (slot == QLatin1String("GEOM") && m_rt.pluginCallbacks == 0) {
@@ -204,6 +204,17 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
                     m.live();
                     if (render::LiveNode *n = m.node(k.handle); n && n->geometry.instance)
                         flags = m.live().guiStatus(*n->geometry.instance);
+                }
+            } else if (slot.startsWith(QLatin1String("FUNCTION*")) && m_rt.pluginCallbacks == 0) {
+                const pluginhost::ClassRecord *fc = render::pluginHost().findClass(OBC_KIND_CONTAINER_FUNCTION, getString(kid(inst, 0x0623)));
+                if (Scene *s = fc && fc->cb.gui_status ? m_rt.scene(k.scene) : nullptr) {
+                    SceneMirror &m = m_rt.mirror(*s);
+                    render::LiveScene &live = m.live();
+                    if (render::LiveNode *n = m.node(k.handle))
+                        if (pluginhost::InstanceRecord *f = live.function(*n, slot.mid(9)); f && f->pluginClass().cb.gui_status) {
+                            hosted = &f->pluginClass();
+                            flags = live.guiStatus(*f);
+                        }
                 }
             }
             auto flagOf = [&](const QString &name) {

@@ -57,7 +57,7 @@ public:
         case P_noiseTypeMarbel: preset = 2; break;
         case P_noiseTypeNoise: preset = 3; break;
         case P_noiseRandomize: ++m_seed; generate(ctx); return;
-        case P_savetoDB: ctx.approximate("Noise: savetoDB writes no image asset in OBC (PB4H§1)"); return;
+        case P_savetoDB: ctx.approximate("Noise: savetoDB writes no image asset in OBC"); return;
         default: return;
         }
         const tk::NoisePreset n = tk::noisePreset(preset);

@@ -30,7 +30,7 @@ option(OBC_PLUGIN_ALLOW_UNDEFINED "Let modules keep undefined symbols (sanitizer
 set(_OBC_PLUGIN_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "")
 # The ABI the headers of this SDK declare (OBC_PLUGIN_ABI_MAJOR.MINOR in obc/plugin.h): the
 # version obc_plugin_abi() of OBC_PLUGIN_MODULE returns, written into every manifest.
-set(OBC_PLUGIN_ABI "1.18" CACHE INTERNAL "")
+set(OBC_PLUGIN_ABI "1.20" CACHE INTERNAL "")
 
 # A static C++ runtime needs the static libstdc++ (libstdc++-static on Fedora);
 # without it modules use the system's libstdc++ (an allowed dependency, SKB§2.2).

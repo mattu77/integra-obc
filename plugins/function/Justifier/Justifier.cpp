@@ -69,7 +69,7 @@ public:
             r.valid = 1;
             b = r;
         } else if (rotated) {
-            ctx.approximate("Justifier on a rotated container without rotated edges (PL-Q5)");
+            ctx.approximate("Justifier on a rotated container without rotated edges");
         }
         OBCVec3 pos = ctx.position(self);
         static const uint32_t mode[] = {P_aox, P_aoy, P_aoz};

@@ -517,7 +517,7 @@ private:
             }
             c.transport = chooseTransport(h, &c.modifiers, c.tcp);
             if (!c.transport) {
-                sendError(c, 4, QStringLiteral("the view channel over TCP carries only the encoded transport (SV§9)"));
+                sendError(c, 4, QStringLiteral("the view channel over TCP carries only the encoded transport"));
                 dropConnection(id, QStringLiteral("no common transport"), true);
                 return;
             }
@@ -579,7 +579,7 @@ private:
             if (m.type == vc::Type::HubLogin) {
                 vc::HubLoginResult r;
                 r.status = 1;
-                r.message = QStringLiteral("not available on the view channel in this version: the editor hands its login over at spawn (SL§8)");
+                r.message = QStringLiteral("not available on the view channel in this version: the editor hands its login over at spawn");
                 c.sender->send(vc::Type::HubLoginResult, 0, r.encode());
             }
             return; // a surface already gone, or an unknown message: skipped (SV§3.2)
@@ -691,8 +691,8 @@ private:
         case vc::Type::HubLogin: {
             vc::HubLoginResult r;
             r.status = 1;
-            r.message = c.tcp ? QStringLiteral("refused over TCP: a remote renderer keeps its configured login (SL§8)")
-                              : QStringLiteral("not available on the view channel in this version: the editor hands its login over at spawn (SL§8)");
+            r.message = c.tcp ? QStringLiteral("refused over TCP: a remote renderer keeps its configured login")
+                              : QStringLiteral("not available on the view channel in this version: the editor hands its login over at spawn");
             c.sender->send(vc::Type::HubLoginResult, 0, r.encode());
             return;
         }

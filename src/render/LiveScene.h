@@ -345,15 +345,15 @@ struct LiveOptions {
     PluginMode mode = PluginMode::Live; // PL§2.1: live with the text-measurement gate
     std::optional<RenderEngine> engine; // override of the scene's render engine
     // Classic shader plugins in V3 scenes: the maths of shaders.md is inferred
-    // (PSH§3, PL-Q10) except that of SoftMask (PSH§2), FilterColorBalance (PSH§1)
-    // and FilterBlur (PB4G§2.1), which is measured; off draws the inferred ones as
+    // (PSH§3, PL-Q10) except that of SoftMask (PSH§2), FilterColorBalance (PSH§1),
+    // FilterBlur (PB4G§2.1) and MultiTextureBlend (MTX§6.1), which is measured; off draws the inferred ones as
     // no-ops (the host does not call shade for the classes of guessedShaders). In
     // V4 they never act [V].
     bool classicShaderGuess = true;
     QStringList guessedShaders{QStringLiteral("ImageMask"),
                                QStringLiteral("FilterSepia"), QStringLiteral("FilterBlendImage"),
                                // B4g (PB4G): approximate models except FrameMask / Cartoon levels / ChromaKeyer without video
-                               QStringLiteral("FilterRadialBlur"), QStringLiteral("FilterSharpen"), QStringLiteral("DropShadow"), QStringLiteral("Emboss"), QStringLiteral("FrameMask"), QStringLiteral("BumpMap"), QStringLiteral("SimpleBumpMap"), QStringLiteral("Cartoon"), QStringLiteral("Gooch"), QStringLiteral("LightingShader"), QStringLiteral("AnisotropicLight"), QStringLiteral("MultiTextureBlend"), QStringLiteral("ChromaKeyer"), QStringLiteral("LEDPanel")};
+                               QStringLiteral("FilterRadialBlur"), QStringLiteral("FilterSharpen"), QStringLiteral("DropShadow"), QStringLiteral("Emboss"), QStringLiteral("FrameMask"), QStringLiteral("BumpMap"), QStringLiteral("SimpleBumpMap"), QStringLiteral("Cartoon"), QStringLiteral("Gooch"), QStringLiteral("LightingShader"), QStringLiteral("AnisotropicLight"), QStringLiteral("ChromaKeyer"), QStringLiteral("LEDPanel")};
     // Non-finite transformation writes of plugins are rejected instead of applied (SK§7.4.6).
     bool strict = false;
     // Pure plugin geometry rebuilt on workers without waiting for them (prebuildMeshes):
@@ -468,8 +468,10 @@ public:
     void endRefresh();
 
     // Queries.
-    BoundingBox geometryBox(const LiveNode &n, bool *textMeasured = nullptr) const;
-    BoundingBox box(const LiveNode &n, const LiveNode *exclude = nullptr, bool *textMeasured = nullptr) const;
+    // `textMeasured`: set when a text's box was used; `standIn`: set when such a text is laid
+    // out with a system-font stand-in (its font missing, RX§1.3).
+    BoundingBox geometryBox(const LiveNode &n, bool *textMeasured = nullptr, bool *standIn = nullptr) const;
+    BoundingBox box(const LiveNode &n, const LiveNode *exclude = nullptr, bool *textMeasured = nullptr, bool *standIn = nullptr) const;
     // The box scripts and `#c*BOUNDING_BOX GET` read (script/object-model.md VO§2.2.1).
     BoundingBox measuredBox(const LiveNode &n) const;
     // Caches valid until the container's geometry changes (never rebuilt per frame):

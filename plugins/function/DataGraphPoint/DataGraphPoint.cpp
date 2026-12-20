@@ -41,7 +41,7 @@ public:
         namespace gw = obc::graphwrite;
         const obc::Params p = ctx.params();
         if (p.b(P_use_datapool_cont)) {
-            ctx.approximate("DataGraphPoint: use_datapool_cont / datapool_cont are not resolved (PB4N-Q5)");
+            ctx.approximate("DataGraphPoint: use_datapool_cont / datapool_cont are not resolved");
             return;
         }
         OBCNode g = ctx.containerParam(P_graph_cont);

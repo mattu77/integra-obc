@@ -211,7 +211,11 @@ public:
     // Reading
     void refresh();
     bool isRefreshing() const { return m_inFlight; }
-    bool hasData() const { return m_hasData; }
+    bool hasData() const { return m_hasData && !m_pictureMode; }
+    // Pictures of the manual: the model reports no data and gives each field's default as
+    // its value, so that a form shows every field (a page for an object the renderer does
+    // not have).
+    void setPictureMode(bool on) { m_pictureMode = on; }
     FieldValue value(const QString &key) const;
     QVariant targetValue(int targetIndex, const QString &key) const;
     bool targetHas(int targetIndex, const QString &key) const;
@@ -297,6 +301,7 @@ private:
     bool m_inFlight = false;
     bool m_again = false;
     bool m_hasData = false;
+    bool m_pictureMode = false;
     bool m_refreshAfterGesture = false;
 
     Gesture m_gesture;

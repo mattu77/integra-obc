@@ -11,6 +11,7 @@
 #include "V4Scene.h"
 
 #include "codec/SceneData.h"
+#include "render/Plugin.h"
 
 #include <QRegularExpression>
 
@@ -186,6 +187,10 @@ QString settingText(const codec::Element *e, const codec::SceneSettingKey &kk)
     case codec::SceneSettingKey::U32:
     case codec::SceneSettingKey::Bit16: return QString::number(qint64(x));
     case codec::SceneSettingKey::Layers: return formatLayerSet(quint32(qint64(x)));
+    case codec::SceneSettingKey::Coded: {
+        const QString n = codec::sceneSettingCodeName(*k, quint32(qint64(x)));
+        return n.isNull() ? QStringLiteral("-1") : n;
+    }
     case codec::SceneSettingKey::Enum: {
         const QStringList names = QString::fromLatin1(k->enums).split(u' ', Qt::SkipEmptyParts);
         return qint64(x) >= 0 && qint64(x) < names.size() ? names[int(x)] : QStringLiteral("-1");
@@ -220,6 +225,11 @@ bool writeSetting(codec::Element *e, const codec::SceneSettingKey &k, const QStr
         if (i < 0)
             return false;
         v[0] = double(i);
+        break;
+    }
+    case codec::SceneSettingKey::Coded: {
+        // A name of the row, else invalid: stored 0xFFFFFFFF, read -1 (RG§2.2 [V]).
+        v[0] = double(codec::sceneSettingCode(k, canonical).value_or(0xFFFFFFFFu));
         break;
     }
     case codec::SceneSettingKey::F32x2: {
@@ -518,6 +528,35 @@ Reply Commands::sceneObject(Scene &s, ParsedCommand &c, int first)
         for (const QString &f : sceneFunctionNames(s.root.child(0x0690)))
             names << QStringLiteral("FUNCTION*") + f;
         return ok(names.join(u' '));
+    }
+    if (prop == QLatin1String("MISSING_PLUGINS") && get) {
+        // OBC addition: the plugins the scene uses that this renderer has no class for
+        // (kept in the scene and saved, not drawn): `FUNCTION*<Name>`, `GEOM*<Name>`,
+        // `SHADER*<Name>` space-joined, sorted; "" when every plugin is there.
+        QStringList missing;
+        auto check = [&missing](uint32_t kind, const char *prefix, const QString &name) {
+            if (name.isEmpty() || render::pluginHost().findClass(kind, name))
+                return;
+            const QString item = QLatin1String(prefix) + u'*' + name;
+            if (!missing.contains(item))
+                missing << item;
+        };
+        for (const QString &f : sceneFunctionNames(s.root.child(0x0690))) {
+            if (!render::pluginHost().findClass(OBC_KIND_SCENE_FUNCTION, f))
+                check(OBC_KIND_CONTAINER_FUNCTION, "FUNCTION", f);
+        }
+        for (const Container *k : m_rt.preorder(s, true)) {
+            const Element *c = &k->get().el;
+            for (const QString &f : model::functionNames(c))
+                check(OBC_KIND_CONTAINER_FUNCTION, "FUNCTION", f);
+            if (model::hasGeometry(c))
+                if (const QString g = model::geometryPluginName(c); !render::isKnownPlugin(g))
+                    check(OBC_KIND_GEOMETRY, "GEOM", g);
+            if (model::has(c, 0x0335))
+                check(OBC_KIND_SHADER, "SHADER", getString(path(const_cast<Element *>(c), {0x0335, 0x0A80, 0x0623})));
+        }
+        std::sort(missing.begin(), missing.end());
+        return ok(missing.join(u' '));
     }
     if (prop == QLatin1String("CAMERA_NEAR") || prop == QLatin1String("GLOBALS*CAMERA*NEAR")
         || prop == QLatin1String("CAMERA_FAR") || prop == QLatin1String("GLOBALS*CAMERA*FAR")) {

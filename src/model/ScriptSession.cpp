@@ -46,6 +46,11 @@ CompileStatus parseCompileStatus(const QString &payload)
     s.message = v[2].toString();
     s.ok = !s.message.startsWith(QLatin1String("Error"), Qt::CaseInsensitive);
     if (!s.ok) {
+        // The compiler's reply keeps the engine's text (VL§11.3), which for an incomplete
+        // expression ("x = 1 +") or a misplaced Exit is "internal compiler error": the editor
+        // shows it as the syntax error it is.
+        s.message.replace(QLatin1String("internal compiler error"),
+                          QStringLiteral("syntax error: incomplete expression or misplaced statement"));
         // "(l/c)" at the end is 1-based; the leading numbers are the same, 0-based.
         static const QRegularExpression pos(QStringLiteral(R"(\((\d+)/(\d+)\)\s*$)"));
         const auto m = pos.match(s.message);

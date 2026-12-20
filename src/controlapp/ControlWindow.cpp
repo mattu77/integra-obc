@@ -1,10 +1,12 @@
 #include "ControlWindow.h"
+#include "help/HelpMenu.h"
 
 #include "ActionCanvas.h"
 #include "ActionCommands.h"
 #include "ActionForm.h"
 #include "AssetPickerDialog.h"
 #include "ControlLayout.h"
+#include "DragValue.h"
 #include "ControlHandoff.h"
 #include "DatabaseSession.h"
 #include "EnginesDialog.h"
@@ -67,6 +69,7 @@ ControlWindow::ControlWindow(QWidget *parent)
     : QMainWindow(parent)
 {
     setObjectName(QStringLiteral("ControlWindow"));
+    help::setHelpId(this, help::id::Control);
     setWindowIcon(theme::icon(QStringLiteral("obc-control")));
     m_pool = new EnginePool(this);
     m_exec = new ControlExecutor(m_pool, this);
@@ -91,6 +94,7 @@ ControlWindow::ControlWindow(QWidget *parent)
         const ChannelDef *p = m_pool->setup().preview();
         for (ActionCanvas *c : std::as_const(m_canvases))
             c->setPreviewChannel(p ? p->name : QString());
+        updateVerbActions();
     });
     connect(m_exec, &ControlExecutor::logged, this, &ControlWindow::appendLog);
     connect(m_live, &LivePreview::logged, this, &ControlWindow::appendLog);
@@ -208,7 +212,9 @@ void ControlWindow::buildUi()
         a->setObjectName(QStringLiteral("verb:") + verbName(verb));
         const Verb v = verb;
         connect(a, &QAction::triggered, this, [this, v] { trigger(selectedId(), v); });
+        m_verbActions.append({v, a});
     }
+    connect(actions, &QMenu::aboutToShow, this, &ControlWindow::updateVerbActions);
     actions->addSeparator();
     actions->addAction(theme::icon(QStringLiteral("cleanup")), QStringLiteral("Clean Up All Channels…"), this, &ControlWindow::cleanUpAllChannels)
         ->setObjectName(QStringLiteral("cleanUpAllChannels"));
@@ -221,6 +227,7 @@ void ControlWindow::buildUi()
     QAction *sortName = tabs->addAction(QStringLiteral("Sort by &name"), this, [this] { sortTab(m_tabs->currentIndex(), false); });
     QAction *sortType = tabs->addAction(QStringLiteral("Sort by &type"), this, [this] { sortTab(m_tabs->currentIndex(), true); });
     m_builderOnly << newTab << renTab << delTab << sortName << sortType;
+    connect(tabs, &QMenu::aboutToShow, this, [this, delTab] { delTab->setEnabled(!m_onAir && m_project.tabs.size() > 1); });
 
     QMenu *settings = menuBar()->addMenu(QStringLiteral("&Settings"));
     QAction *engines = settings->addAction(theme::icon(QStringLiteral("server")), QStringLiteral("&Renderers && Channels…"), this, &ControlWindow::editEngines);
@@ -324,6 +331,7 @@ void ControlWindow::buildUi()
     scroll->setWidget(m_form);
     m_formDock = new QDockWidget(QStringLiteral("Action editor"));
     m_formDock->setObjectName(QStringLiteral("actionEditorDock"));
+    help::setHelpId(m_formDock, help::id::ControlActionEditor);
     m_formDock->setWidget(scroll);
     m_formDock->setMinimumWidth(380);
     addDockWidget(Qt::RightDockWidgetArea, m_formDock);
@@ -348,6 +356,7 @@ void ControlWindow::buildUi()
     m_logDock = new QDockWidget(QStringLiteral("Log"));
     m_logDock->setObjectName(QStringLiteral("logDock"));
     m_logDock->setWidget(m_log);
+    help::setHelpId(m_logDock, help::id::ControlLog);
     addDockWidget(Qt::BottomDockWidgetArea, m_logDock);
 
     QMenu *view = menuBar()->addMenu(QStringLiteral("&View"));
@@ -361,8 +370,9 @@ void ControlWindow::buildUi()
     connect(m_liveAction, &QAction::toggled, this, &ControlWindow::setLiveEdits);
     connect(m_form, &ActionForm::liveToggled, this, &ControlWindow::setLiveEdits);
 
-    QMenu *help = menuBar()->addMenu(QStringLiteral("&Help"));
-    help->addAction(QStringLiteral("&About OBC Control…"), this, [this] { showAboutDialog(this, QStringLiteral("OBC Control")); })
+    QMenu *helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+    help::addHelpActions(helpMenu, help::id::Control);
+    helpMenu->addAction(QStringLiteral("&About OBC Control…"), this, [this] { showAboutDialog(this, QStringLiteral("OBC Control")); })
         ->setObjectName(QStringLiteral("aboutAction"));
 
     // Status bar: one indicator per engine.
@@ -558,6 +568,7 @@ void ControlWindow::rebuildTabs()
     const ChannelDef *pvw = m_pool->setup().preview();
     for (int i = 0; i < m_project.tabs.size(); ++i) {
         auto *canvas = new ActionCanvas(m_exec);
+        help::setHelpId(canvas, help::id::ControlCanvas);
         canvas->setPreviewChannel(pvw ? pvw->name : QString());
         canvas->setEditable(!m_onAir);
         canvas->setContextMenuPolicy(Qt::DefaultContextMenu);
@@ -664,8 +675,21 @@ void ControlWindow::trigger(const QString &id, Verb v)
     m_exec->trigger(*a, v);
 }
 
+void ControlWindow::updateVerbActions()
+{
+    const QString id = selectedId();
+    const Action *a = id.isEmpty() ? nullptr : m_project.find(id);
+    // On Air a group member runs its whole top-level group (trigger()).
+    if (a && m_onAir)
+        if (const Action *top = m_project.topLevelOf(id))
+            a = top;
+    for (const auto &[verb, act] : std::as_const(m_verbActions))
+        act->setEnabled(a && supports(*a, verb) && (verb != Verb::Preview || m_pool->setup().preview()));
+}
+
 void ControlWindow::onSelectionChanged()
 {
+    updateVerbActions();
     const QString id = selectedId();
     const Action *a = id.isEmpty() ? nullptr : m_project.find(id);
     if (!a) {
@@ -744,6 +768,7 @@ void ControlWindow::onFormEdited()
         }
     }
     updateProjectScenes();
+    updateVerbActions(); // a type or an operation decides which verbs the action has
     // Notes C2.1: the change is shown on the renderer (debounced).
     if (const Action *now = m_project.find(edited.id))
         m_live->edited(before, *now);
@@ -1017,13 +1042,27 @@ void ControlWindow::syncLinks(const QStringList &ids)
     }
 }
 
+namespace {
+// The name of a new or renamed tab (F1: the tabs' section of the manual).
+QString askTabName(QWidget *parent, const QString &title, const QString &name, bool *ok)
+{
+    QInputDialog d(parent);
+    d.setObjectName(QStringLiteral("tabNameDialog"));
+    d.setWindowTitle(title);
+    d.setLabelText(QStringLiteral("Name"));
+    d.setTextValue(name);
+    help::setHelpId(&d, help::id::ControlTabs);
+    *ok = d.exec() == QDialog::Accepted;
+    return d.textValue();
+}
+} // namespace
+
 void ControlWindow::addTab()
 {
     if (m_onAir)
         return;
     bool ok = false;
-    const QString name = QInputDialog::getText(this, QStringLiteral("New tab"), QStringLiteral("Name"), QLineEdit::Normal,
-                                               QStringLiteral("Tab %1").arg(m_project.tabs.size() + 1), &ok);
+    const QString name = askTabName(this, QStringLiteral("New tab"), QStringLiteral("Tab %1").arg(m_project.tabs.size() + 1), &ok);
     if (!ok || name.trimmed().isEmpty())
         return;
     m_project.tabs.append(Tab{name.trimmed(), {}, {}});
@@ -1037,8 +1076,7 @@ void ControlWindow::renameTab(int index)
     if (m_onAir || index < 0 || index >= m_project.tabs.size())
         return;
     bool ok = false;
-    const QString name = QInputDialog::getText(this, QStringLiteral("Rename tab"), QStringLiteral("Name"), QLineEdit::Normal,
-                                               m_project.tabs[index].name, &ok);
+    const QString name = askTabName(this, QStringLiteral("Rename tab"), m_project.tabs[index].name, &ok);
     if (!ok || name.trimmed().isEmpty())
         return;
     m_project.tabs[index].name = name.trimmed();
@@ -1114,6 +1152,7 @@ void ControlWindow::updateModeUi()
         c->setEditable(!m_onAir);
     m_form->setOnAir(m_onAir);
     m_formDock->toggleViewAction()->setEnabled(!m_onAir);
+    updateVerbActions();
     m_onAirAction->setText(m_onAir ? QStringLiteral("On Air") : QStringLiteral("Builder"));
     if (m_onAirButton)
         m_onAirButton->setStyleSheet(m_onAir ? theme::onAirButtonStyleSheet() : QString());
@@ -1749,6 +1788,7 @@ void ControlWindow::editSize(const QString &id)
     } else {
         QDialog d(this);
         d.setWindowTitle(QStringLiteral("Size of \"%1\"").arg(a->name));
+        help::setHelpId(&d, help::id::ControlCanvas);
         auto *v = new QVBoxLayout(&d);
         auto *row = new QHBoxLayout;
         auto *cols = new QSpinBox;
@@ -1757,8 +1797,8 @@ void ControlWindow::editSize(const QString &id)
         rows->setRange(1, 64);
         cols->setValue(cells.width());
         rows->setValue(cells.height());
-        cols->setSuffix(QStringLiteral(" columns"));
-        rows->setSuffix(QStringLiteral(" rows"));
+        setCountSuffix(cols, QStringLiteral(" column"), QStringLiteral(" columns"));
+        setCountSuffix(rows, QStringLiteral(" row"), QStringLiteral(" rows"));
         row->addWidget(cols);
         row->addWidget(new QLabel(QStringLiteral("×")));
         row->addWidget(rows);
@@ -1808,6 +1848,7 @@ QList<Action> ControlWindow::pickExisting(const QString &topLevelId)
     } else {
         QDialog d(this);
         d.setWindowTitle(QStringLiteral("Add existing actions to the group"));
+        help::setHelpId(&d, help::id::ControlActionGroup);
         auto *v = new QVBoxLayout(&d);
         v->addWidget(new QLabel(QStringLiteral("Actions of the project (a group holds its own actions):")));
         auto *list = new QListWidget;

@@ -89,7 +89,7 @@ public:
                 line = {line.front(), Pt{line.back().x, line.front().y}}; // [I] the measured tess-0 box
             else
                 line = spline(line, std::max(1, tess / int(line.size() - 1)));
-            m.note = "LineChart: spline tesselation approximate (PB4M§5)";
+            m.note = "LineChart: spline tesselation approximate";
         }
         if (line.size() >= 2) {
             const auto [x0, x1] = progressWindow(xy.points, int(p.i(P_Selection)), p.f(P_Start), p.f(P_Stop));

@@ -54,7 +54,7 @@ GhError validateContent(const GhFileWrite &c)
         if (u.attributes.isEmpty() || u.attributes.size() > 3 || u.attributes.value(0).isEmpty())
             return GhError::refused(QStringLiteral("unit %1 needs 1–3 attributes, the first one its name").arg(i));
         if (u.isVersion() == u.framed)
-            return GhError::refused(QStringLiteral("unit %1 (%2): only VERSION is unframed (V§4.2)")
+            return GhError::refused(QStringLiteral("unit %1 (%2): only VERSION is unframed")
                                         .arg(i)
                                         .arg(QString::fromLatin1(u.name())));
     }

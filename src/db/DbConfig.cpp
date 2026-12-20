@@ -148,10 +148,10 @@ QString DbConfig::absoluteControlSocket() const
 const QList<DbConfig::Key> &DbConfig::keys()
 {
     static const QList<Key> k = {
-        {"server/name", "VizDbServer", true, "string", "CosNaming id the clients resolve"},
-        {"server/listen", "0.0.0.0", true, "list", "addresses for the naming and VizDb ports"},
+        {"server/name", "VizDbServer", true, "string", "server name the clients look up in the naming service"},
+        {"server/listen", "0.0.0.0", true, "list", "addresses of the naming and server ports"},
         {"server/naming_port", "19396", true, "int", "naming service port"},
-        {"server/server_port", "19397", true, "int", "VizDb server port"},
+        {"server/server_port", "19397", true, "int", "database server port"},
         {"server/advertise", "", true, "list", "addresses put into IORs (empty = automatic)"},
         {"server/workers", "0", true, "int", "request worker threads (0 = cores)"},
         {"server/max_sessions", "0", true, "int", "session limit (0 = unlimited)"},
@@ -160,7 +160,7 @@ const QList<DbConfig::Key> &DbConfig::keys()
         {"server/shutdown_grace", "10", false, "int", "seconds a stop waits for open writes"},
         {"server/allow_empty_passwords", "false", true, "bool", "accept empty passwords"},
         {"server/hide_user_list", "false", true, "bool", "hide the user list before login"},
-        {"server/allow_remote_shutdown", "false", true, "bool", "accept ServerShutdown over CORBA"},
+        {"server/allow_remote_shutdown", "false", true, "bool", "accept a shutdown request from a client"},
         {"server/unlock_policy", "same-user", true, "enum:same-user|holder-only|gh", "who may unlock a foreign lock"},
         {"server/apply_group_defaults", "true", true, "bool", "new files get the group default mask"},
         {"http/listen", "127.0.0.1", true, "list", "web UI addresses (0.0.0.0 = every interface)"},
@@ -181,8 +181,8 @@ const QList<DbConfig::Key> &DbConfig::keys()
         {"backup/on_shutdown", "false", false, "bool", "back up when the server stops"},
         {"backup/command", "", false, "string", "program run after a backup with the restore point as argument"},
         {"journal/level", "changes", true, "enum:off|errors|warnings|changes|all", "journal detail"},
-        {"journal/keep_days", "90", true, "int", "journal retention"},
-        {"journal/runtime_interval", "0", true, "int", "minutes between runtime rows (0 = off)"},
+        // journal/keep_days and journal/runtime_interval are read (no warning) but have no
+        // effect yet, so they are not offered.
         {"log/level", "info", true, "enum:error|warning|info|debug|trace", "log detail"},
         {"log/file", "logs/obc-db.log", true, "string", "log file (- = stderr, journal = systemd journal)"},
         {"log/max_size_mb", "20", true, "int", "rotate the log at this size"},
@@ -341,12 +341,12 @@ QString DbConfig::absoluteLogFile() const
 
 QByteArray DbConfig::templateText(const QString &serverName)
 {
-    QByteArray t = R"(; OBC Database configuration (specs/db/daemon.md §3). Every key has a default;
+    QByteArray t = R"(; OBC Database configuration (the OBC Manual, chapter OBC Database). Every key has a default;
 ; an empty file is valid. Ports, addresses, the server name and storage.blob_dir
 ; need a restart. This file never contains passwords.
 
 [server]
-name = %NAME%                 ; CosNaming id clients resolve
+name = %NAME%                 ; the name clients look up in the naming service
 listen = 0.0.0.0                   ; addresses to bind, comma list
 naming_port = 19396
 server_port = 19397
@@ -371,10 +371,10 @@ session_hours = 12
 
 [storage]
 blob_dir = blobs
-min_free_mb = 1000                 ; below this the server is read-only (storage.md §12)
+min_free_mb = 1000                 ; below this the server is read-only
 
 [revisions]
-keep = 3                           ; previous revisions kept per file (storage.md §6.1)
+keep = 3                           ; previous revisions kept per file
 keep_days = 30                     ; ... and for this many days, whichever keeps more
 
 [journal]

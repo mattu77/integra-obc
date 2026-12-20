@@ -7,21 +7,13 @@ namespace obc::config {
 QList<Section> sections()
 {
     auto ro = [](const char *key, const char *label) { return Field{QString::fromLatin1(key), QString::fromUtf8(label), false}; };
+    // Only the values the editor or the renderer uses; the original's other keys of these pages
+    // are not shown (no dead GUI), they stay in the configuration untouched.
     Section ui{QStringLiteral("User Interface"), false,
-               {ro("GUI_SHOW_BLUR_FONTS", "Show \"-Blur-\" fonts"),
-                ro("GUI_SHOW_OUTLINE_FONTS", "Show \"-Outline-\" fonts"),
-                {QStringLiteral("IMPORT_DEFAULT_TYPE"), QStringLiteral("Import default type"), true},
-                ro("DATABASE*FOLDER_MOVE_MODE", "Allow folder move"),
-                ro("COMMUNICATION*PERFORMANCE_GUI_INTERVAL", "Performance update interval"),
+               {{QStringLiteral("IMPORT_DEFAULT_TYPE"), QStringLiteral("Import default type"), true},
                 ro("MERGE_MODE", "Default merge mode"),
                 ro("SPLIT_MODE", "Default split mode"),
-                ro("COLOR_SPACE", "Default color space"),
-                ro("UPDATE_CONTROL_TEXT", "Update control text"),
-                ro("GUI_USE_CLASSIC_ICONS", "Use classic icon set"),
-                ro("GUI_TIMEOUT", "GUI timeout"),
-                ro("TREE_COLORS", "Tree colors"),
-                ro("TREE_COLORS_ACTIVE_NUM", "Active tree colors"),
-                ro("TREE_COLORS_TEXT", "Tree color tags")}};
+                ro("TREE_COLORS", "Tree colors")}};
     Section aliases{QStringLiteral("Path Aliases"), false, {}};
     aliases.fields.append({QStringLiteral("IMPORT*PATH_DEFAULT"), QStringLiteral("Default import path"), true});
     for (int i = 1; i <= 10; ++i)
@@ -32,19 +24,10 @@ QList<Section> sections()
         for (const char *f : {"ALIAS", "PATH"})
             aliases.fields.append({QStringLiteral("ARCHIVE*%1*%2").arg(i).arg(QLatin1String(f)),
                                    QStringLiteral("Archive %1 %2").arg(i).arg(QString::fromLatin1(f).toLower()), true});
-    Section scene{QStringLiteral("Scene Default Values"), false,
-                  {ro("SCENE_DEFAULTS*RENDERENGINE_VERSION", "Render engine"),
-                   ro("SCENE_DEFAULTS*ANIMATION_SPEED", "Animation speed"),
-                   ro("SCENE_DEFAULTS*CAMERA_NEAR", "Camera near"),
-                   ro("SCENE_DEFAULTS*CAMERA_FAR", "Camera far"),
-                   ro("SCENE_DEFAULTS*BACKGROUND_COLOR", "Background color"),
-                   ro("SCENE_DEFAULTS*SHOW_MERGE_STYLE_DIALOG", "Show merge style dialog")}};
-    Section import3d{QStringLiteral("Import 3D Options"), false,
-                     {ro("3DIMPORT_OPTIONS_OBJ*UNIFY", "OBJ unify"), ro("3DIMPORT_OPTIONS_DXF*UNIFY", "DXF unify"),
-                      ro("3DIMPORT_OPTIONS_3DS*UNIFY", "3DS unify")}};
+    // SCENE NEW takes its pipeline from this key (shown as Legacy / Modern by ConfigDialog).
+    Section scene{QStringLiteral("Scene Default Values"), false, {ro("SCENE_DEFAULTS*RENDERENGINE_VERSION", "Renderer")}};
     Section output{QStringLiteral("Output Formats"), false, {ro("VIDEO*OUTPUT", "Output format")}};
-    Section local{QStringLiteral("Local Settings"), false,
-                  {ro("CFG_FILE_PATH", "Configuration file"), ro("LOCAL_DATA*RENDER_TO_DISK_PATH", "Post render path")}};
+    Section local{QStringLiteral("Local Settings"), false, {ro("CFG_FILE_PATH", "Configuration file")}};
     // Pages that only some renderers have (ConfigDialog decides).
     Section render{QStringLiteral("Render Options"), true, {}};
     Section clipInput{QStringLiteral("Video Input: Clip Input"), true, {}};
@@ -56,7 +39,7 @@ QList<Section> sections()
     // The editor's asset server connection (DatabasePage), whatever the renderer.
     Section database{QStringLiteral("Database"), true, {}};
     // The original's order; its sections without a page in OBC are left out.
-    return {communication, database, import3d, local, aliases, output, render, scene, ui, clipInput, liveInput, videoOutput};
+    return {communication, database, local, aliases, output, render, scene, ui, clipInput, liveInput, videoOutput};
 }
 
 QString getCmd(const QString &key)

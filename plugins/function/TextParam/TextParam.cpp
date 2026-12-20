@@ -69,9 +69,9 @@ public:
             ctx.setCharFx(self, i, fx);
         }
         if (shadow)
-            ctx.approximate("TextParam: the drop shadow is stored in the records, not drawn (PB4D-Q4)");
+            ctx.approximate("TextParam: the drop shadow is stored in the records, not drawn");
         if (p.i(P_softShadowLevel) > 0)
-            ctx.approximate("TextParam: soft shadow levels are a draw-time blur the renderer does not draw (PB4D-Q4)");
+            ctx.approximate("TextParam: soft shadow levels are a draw-time blur the renderer does not draw");
         return OBC_OK;
     }
 };

@@ -1,4 +1,5 @@
 #include "AboutDialog.h"
+#include "help/HelpMenu.h"
 #include "UpdateCheck.h"
 #include "MainWindow.h"
 
@@ -129,6 +130,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     m_topBar = new TopBar(this);
     setMenuWidget(m_topBar);
+    help::setHelpId(this, help::id::Editor);
+    help::setHelpId(m_topBar, help::id::EditorTopBar);
 
     // Status bar
     m_statusInfo = new QLabel(this);
@@ -142,6 +145,7 @@ MainWindow::MainWindow(QWidget *parent)
     statusBar()->addPermanentWidget(m_statusHost);
     statusBar()->addPermanentWidget(m_statusConn);
     statusBar()->setSizeGripEnabled(false);
+    help::setHelpId(statusBar(), help::id::EditorStatusBar);
     // ui §2.8: scene load progress, left of the permanent indicators.
     m_loadStatus = new QWidget(this);
     auto *loadLayout = new QHBoxLayout(m_loadStatus);
@@ -210,6 +214,7 @@ ads::CDockWidget *MainWindow::makeDock(const QString &id, const QString &title, 
     d->setObjectName(id);
     d->setWidget(content, ads::CDockWidget::ForceNoScrollArea);
     d->setFeature(ads::CDockWidget::DockWidgetFocusable, false);
+    help::setHelpId(d, help::editorDockAnchor(id)); // F1 opens the dock's section of the manual
     m_docks.insert(id, d);
     return d;
 }
@@ -527,11 +532,13 @@ void MainWindow::buildWorkspaceMenu()
     // Ctrl+L is the Scene Tree's lock shortcut (ui §4.1).
     load->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L));
     addAction(load);
-    auto *log = menu->addAction(tr("Log Engine Commands"));
+    auto *log = menu->addAction(tr("Log Renderer Commands"));
     log->setCheckable(true);
     log->setChecked(m_engine.link()->loggingEnabled());
     connect(log, &QAction::toggled, this, [this](bool on) { m_engine.link()->setLoggingEnabled(on); });
     menu->addSeparator();
+    // The user manual (docs/manual): F1 anywhere opens the page of the focused panel.
+    help::addHelpActions(menu, help::id::Editor);
     menu->addAction(tr("About OBC Editor…"), this, &MainWindow::showAbout)->setObjectName(QStringLiteral("aboutAction"));
     auto *quit = menu->addAction(tr("Quit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Q));
@@ -700,12 +707,15 @@ void MainWindow::wireEngine()
         const S st = S(state);
         m_statusConn->setText(text);
         if (st == S::Running) {
-            m_sceneEditor->setNotice(QString());
+            if (!m_missingNotice) // the missing-plugins notice stays until dismissed
+                m_sceneEditor->setNotice(QString());
             if (!text.isEmpty() && text != tr("Connected"))
                 m_topBar->setConnectionState(true, text);
             return;
         }
         m_topBar->setConnectionState(false, text);
+        m_missingNotice = false; // a connection notice replaces the missing-plugins one
+        m_missingChecked.clear(); // a new renderer may have other plugins
         QList<SceneEditorDock::NoticeAction> actions;
         auto *eb = qobject_cast<EngineBackend *>(m_engine.backend());
         const bool owned = (eb && eb->ownsRenderer()) || EngineBackend::selection().mode != EngineSelection::Mode::Connect;
@@ -967,6 +977,9 @@ void MainWindow::wireEngine()
         requestOpenScene(uuid);
     });
     connect(m_assetView, &AssetViewDock::controlProjectOpenRequested, this, &MainWindow::openControlProject);
+    // A double-clicked geometry, image or font: added as a drop on the Scene Tree's empty space.
+    connect(m_assetView, &AssetViewDock::addToSceneRequested, this,
+            [this](const DraggedAsset &asset) { handleTreeAssetDrop(0, encodeDraggedAssets({asset})); });
     connect(m_assetView, &AssetViewDock::createSceneRequested, this, &MainWindow::createSceneInFolder);
     connect(m_assetView, &AssetViewDock::materialSaveRequested, this,
             [this](const gh::GhUuid &folder, const QString &path, const QString &scene, int handle, bool definition) {
@@ -1050,6 +1063,7 @@ void MainWindow::wireEngine()
     });
     connect(e, &EngineController::sceneChanged, this, [this](const QString &h) {
         m_sceneEditor->setSnapshotEnabled(!h.isEmpty());
+        checkMissingPlugins(h);
         m_scriptDock->setScene(h);
         if (!m_mainScene.isEmpty() && !m_engine.openScene(m_mainScene))
             m_mainScene.clear();
@@ -1317,7 +1331,7 @@ void MainWindow::exportImages(const QList<DraggedAsset> &items)
     if (items.isEmpty())
         return;
     if (!m_engine.link()->isConnected()) {
-        showError(tr("Images are exported by the engine, and no engine is connected."));
+        showError(tr("Images are exported by the Renderer, and no Renderer is connected."));
         return;
     }
     if (m_imageExporter && m_imageExporter->busy()) {
@@ -1494,13 +1508,14 @@ void MainWindow::promptConnectRenderer()
     QSettings settings;
     QDialog dlg(this);
     dlg.setWindowTitle(tr("Connect to Renderer"));
+    help::setHelpId(&dlg, help::id::EditorConnectRenderer);
     auto *form = new QFormLayout(&dlg);
     auto *host = new QLineEdit(settings.value(QStringLiteral("engine/host"), EngineBackend::endpointHost()).toString(), &dlg);
     host->setPlaceholderText(QStringLiteral("127.0.0.1"));
     auto *port = new QSpinBox(&dlg);
     port->setRange(1, 65535);
     port->setValue(settings.value(QStringLiteral("engine/port"), EngineBackend::endpointPort()).toInt());
-    auto *remember = new QCheckBox(tr("Use at the next start (engine/host, engine/port)"), &dlg);
+    auto *remember = new QCheckBox(tr("Use at the next start"), &dlg);
     remember->setChecked(true);
     auto *note = new QLabel(tr("A renderer on another machine must listen on the network (gui.listen) and allow this "
                                "machine (gui.allow). Its view arrives as an encoded stream; imports and archives are "
@@ -1779,6 +1794,53 @@ void MainWindow::saveWithWriterCheck(std::function<void(bool)> done)
     });
 }
 
+void MainWindow::checkMissingPlugins(const QString &scene)
+{
+    auto hide = [this] {
+        if (m_missingNotice) {
+            m_missingNotice = false;
+            m_sceneEditor->setNotice(QString());
+        }
+    };
+    if (scene.isEmpty() || m_missingChecked.contains(scene)) {
+        hide();
+        return;
+    }
+    m_missingChecked.insert(scene);
+    CommandBackend *link = m_engine.link();
+    if (!link || !link->isConnected())
+        return;
+    link->send(scene + QStringLiteral("*MISSING_PLUGINS GET"), this, [this, scene, hide](const EngineReply &r) {
+        if (scene != m_engine.sceneHandle())
+            return;
+        const QStringList items = r.ok() ? r.trimmed().split(u' ', Qt::SkipEmptyParts) : QStringList();
+        if (items.isEmpty()) {
+            hide(); // every plugin is there, or a renderer without the command
+            return;
+        }
+        QStringList names;
+        for (const QString &item : items) {
+            const QString kind = item.section(u'*', 0, 0);
+            const QString name = item.section(u'*', 1);
+            names << (kind == QLatin1String("GEOM") ? tr("%1 (geometry)").arg(name)
+                      : kind == QLatin1String("SHADER") ? tr("%1 (shader)").arg(name)
+                                                       : name);
+        }
+        qInfo().noquote() << "scene" << scene << "uses plugins the renderer does not have:" << items.join(u' ');
+        const QString text = (names.size() == 1 ? tr("This scene uses a plugin that the renderer does not have: %1. "
+                                                     "It is kept in the scene but not drawn.")
+                                                : tr("This scene uses plugins that the renderer does not have: %1. "
+                                                     "They are kept in the scene but not drawn."))
+                                 .arg(names.join(QStringLiteral(", ")));
+        QList<SceneEditorDock::NoticeAction> actions;
+        actions << SceneEditorDock::NoticeAction{tr("Help"), [] { help::open(QString::fromLatin1(help::id::TroubleshootingPlugins)); }}
+                << SceneEditorDock::NoticeAction{tr("Dismiss"), [hide] { hide(); }};
+        m_sceneEditor->setNotice(text, actions);
+        m_missingNotice = true;
+        statusBar()->showMessage(tr("Plugins missing: %1").arg(names.join(QStringLiteral(", "))), 8000);
+    });
+}
+
 void MainWindow::takeSnapshot()
 {
     if (m_engine.sceneHandle().isEmpty()) {
@@ -1794,7 +1856,7 @@ void MainWindow::takeSnapshot()
     showDockTab(QStringLiteral("AssetView"));
     const QString folder = m_assetView->currentFolderPath();
     if (folder.isEmpty()) {
-        showError(tr("Select a folder in the Server panel first; the snapshot is saved there."));
+        showError(tr("Select a folder in the Asset View first; the snapshot is saved there."));
         return;
     }
     QString name = m_engine.sceneName().section(u'/', -1);
@@ -1822,7 +1884,7 @@ void MainWindow::saveSnapshot(const QString &folder, const QString &name, QSize 
     const QImage frame = link->snapshotFrame(size);
     QGuiApplication::restoreOverrideCursor();
     if (frame.isNull()) {
-        showError(link->capabilities().hostsForeignWindow ? tr("Snapshots need the OBC Renderer; this engine's view cannot be captured.")
+        showError(link->capabilities().hostsForeignWindow ? tr("Snapshots need the OBC Renderer; this Renderer's view cannot be captured.")
                                                            : tr("The renderer did not deliver the snapshot."));
         return finish(false);
     }
@@ -1849,12 +1911,12 @@ void MainWindow::saveEngineSnapshot(const QString &folder, const QString &name, 
     // a suspect of the 2026-10-19 crash on a V3 scene) and only while OBC's own engine
     // view is the engine's one scene editor, so the engine cannot draw another GUI's view.
     if (m_engine.renderEngine() != QLatin1String("V4")) {
-        showError(tr("Snapshots of V3 scenes are not supported with this engine."));
+        showError(tr("Snapshots of Legacy scenes are not supported with this renderer."));
         return finish(false);
     }
     const QString ours = m_engine.editorLocation();
     if (ours.isEmpty()) {
-        showError(tr("The engine's scene editor view is not ready yet."));
+        showError(tr("The Renderer's scene editor view is not ready yet."));
         return finish(false);
     }
     m_engine.link()->send(QStringLiteral("EDITOR INFO"), this, [this, ours, folder, name, size, rgba, finish](const EngineReply &r) {
@@ -1863,8 +1925,8 @@ void MainWindow::saveEngineSnapshot(const QString &folder, const QString &name, 
             if (type == QLatin1String("SCENE_EDITOR"))
                 sceneEditors.append(nr);
         if (sceneEditors.size() != 1 || ours != QStringLiteral("EDITOR*%1").arg(sceneEditors.first())) {
-            showError(tr("Another scene editor is open in the engine (for example another Viz Artist); "
-                         "the engine could draw that view, so no snapshot was taken."));
+            showError(tr("Another scene editor is open in the Renderer (for example another editor); "
+                         "the Renderer could draw that view, so no snapshot was taken."));
             return finish(false);
         }
         fileimport::Job job;
@@ -1969,17 +2031,9 @@ void MainWindow::handleAssetDrop(const QByteArray &data)
 {
     if (handleControlProjectDrop(data))
         return;
-    const QList<DraggedAsset> items = decodeDraggedAssets(data);
-    for (const DraggedAsset &d : items) {
-        if (d.type == gh::ObjectType::Scene) {
-            requestOpenScene(d.id.toEngineString());
-            return;
-        }
-    }
-    if (!items.isEmpty())
-        statusBar()->showMessage(tr("Dropping %1 onto the scene is not implemented yet (milestone M3).")
-                                     .arg(gh::objectTypeName(items.first().type)),
-                                 5000);
+    // Dropped on the Scene Editor (or the Scene Tree outside its rows): what a drop on the
+    // empty space of the tree does: a scene opens, geometries, images and fonts get new containers.
+    handleTreeAssetDrop(0, data);
 }
 
 bool MainWindow::handleEditorViewDrag(QEvent *e)
@@ -2094,9 +2148,7 @@ void MainWindow::handleTreeAssetDrop(int targetHandle, const QByteArray &data)
         }
     }
     if (!handled && !items.isEmpty())
-        statusBar()->showMessage(tr("Dropping %1 onto the scene tree is not specified yet.")
-                                     .arg(gh::objectTypeName(items.first().type)),
-                                 5000);
+        statusBar()->showMessage(tr("%1 items cannot be added to the scene.").arg(gh::objectTypeName(items.first().type)), 5000);
 }
 
 // A material / material definition icon dragged from the Scene Tree onto an
@@ -2250,14 +2302,19 @@ void MainWindow::runAutomation()
 
 QPixmap MainWindow::grabWithSurfaces()
 {
-    QPixmap pm = grab();
+    return grabWidgetWithSurfaces(this);
+}
+
+QPixmap MainWindow::grabWidgetWithSurfaces(QWidget *w)
+{
+    QPixmap pm = w->grab();
     QPainter p(&pm);
-    for (viewclient::SurfaceView *v : findChildren<viewclient::SurfaceView *>()) {
+    for (viewclient::SurfaceView *v : w->findChildren<viewclient::SurfaceView *>()) {
         if (!v->isVisible())
             continue;
         const QImage img = v->grabFrame(true, 3000);
         if (!img.isNull())
-            p.drawImage(QRect(v->mapTo(this, QPoint(0, 0)), v->size()), img);
+            p.drawImage(QRect(v->mapTo(w, QPoint(0, 0)), v->size()), img);
     }
     return pm;
 }
@@ -2274,6 +2331,10 @@ void MainWindow::finishAutomation(const QString &result)
         if (m_auto.quitAfterMs > 0)
             QTimer::singleShot(m_auto.quitAfterMs, this, &QWidget::close);
     };
+    if (!m_auto.docShots.isEmpty()) {
+        QTimer::singleShot(m_auto.screenshotDelayMs, this, [this, shoot] { saveDocShots(m_auto.docShots, shoot); });
+        return;
+    }
     QTimer::singleShot(m_auto.screenshotDelayMs, this, shoot);
 }
 

@@ -120,7 +120,7 @@ QString Commands::helpText()
     return QStringLiteral(
         "console commands:\n"
         "  ?, help                         this list\n"
-        "  send <command>                  execute an engine command as the console client and print the answer\n"
+        "  send <command>                  send a renderer command as the console client, print the answer\n"
         "  send -1 <command>               fire and forget\n"
         "  log <file> | log off            copy all console output to a file / stop\n"
         "  clog [<path>]                   write a snapshot (banner, state, command trace, last lines)\n"
@@ -171,7 +171,7 @@ void Commands::execute(const QString &lineIn)
             command = command.mid(3).trimmed();
         }
         if (!m_hooks.send) {
-            print(QStringLiteral("send: no engine"), Level::Error);
+            print(QStringLiteral("send: no renderer"), Level::Error);
             return;
         }
         m_hooks.send(command, silent, [silent](const QString &answer, bool error) {
@@ -261,7 +261,7 @@ void Commands::execute(const QString &lineIn)
         if (m_hooks.quit)
             m_hooks.quit();
     } else {
-        print(QStringLiteral("unknown console command \"%1\" (? for help; use send <command> for engine commands)").arg(word), Level::Warning);
+        print(QStringLiteral("unknown console command \"%1\" (? for help; use send <command> for renderer commands)").arg(word), Level::Warning);
     }
 }
 

@@ -475,7 +475,7 @@ private slots:
                 const DrawItem *item = itemOf(f.scene, QStringLiteral("t"));
                 QVERIFY(item);
                 QCOMPARE(bool(item->sharp), sharp);
-                QVERIFY2(f.scene.approximations.filter(QStringLiteral("TV§8")).isEmpty(), qPrintable(f.scene.approximations.join(u'\n')));
+                QVERIFY2(f.scene.approximations.filter(QStringLiteral("variable-font coordinates")).isEmpty(), qPrintable(f.scene.approximations.join(u'\n')));
                 pictures[sharp ? 0 : 1] = f.image;
                 ink[sharp ? 0 : 1].insert(QLatin1String(c.name), drawn(f.image));
                 row[sharp ? 0 : 1].append(f.image);
@@ -640,7 +640,7 @@ private slots:
             const LiveScene::OffscreenText *off = s.live(sc).offscreenText(*s.node(sc, QStringLiteral("t")));
             QVERIFY(off);
             QCOMPARE(off->texelsPerUnit, 4.0);
-            QVERIFY2(!lod4.scene.approximations.filter(QStringLiteral("TV§7.1")).isEmpty(), qPrintable(lod4.scene.approximations.join(u'\n')));
+            QVERIFY2(!lod4.scene.approximations.filter(QStringLiteral("V4 text drawn as a texture")).isEmpty(), qPrintable(lod4.scene.approximations.join(u'\n')));
             // The same picture next frame: nothing is drawn anew.
             const QImage first = off->image;
             const Frame again = frame(s, sc);
@@ -906,7 +906,7 @@ private slots:
         EvalOptions eo;
         eo.animate = false;
         const EvaluatedScene e = SceneEvaluator::evaluate(s.live(sc), eo);
-        QVERIFY2(!e.approximations.filter(QStringLiteral("TV§7.2")).isEmpty(), qPrintable(e.approximations.join(u'\n')));
+        QVERIFY2(!e.approximations.filter(QStringLiteral("Cubic texture coordinates")).isEmpty(), qPrintable(e.approximations.join(u'\n')));
         // The Sharp method is flat and keeps the planar coordinates; the mode stays stored [V 14.1 A].
         QCOMPARE(s.run(g + QStringLiteral("RENDERING*METHOD SET RAZOR")), QString());
         QCOMPARE(s.payload(g + QStringLiteral("TEXGEN*MODE GET")), QStringLiteral("CUBIC"));

@@ -1,12 +1,11 @@
 #include "ScriptEditorDock.h"
+#include "help/HelpIds.h"
+#include "help/HelpMenu.h"
+#include "help/HelpViewer.h"
 
 #include "EngineController.h"
 #include "Theme.h"
 #include "Widgets.h"
-
-#if defined(Q_OS_LINUX)
-#include "platform/linux/LinuxEngineHost.h"
-#endif
 
 #include <QAbstractItemView>
 #include <QKeyEvent>
@@ -17,8 +16,6 @@
 #include <QWheelEvent>
 #include <QCheckBox>
 #include <QCompleter>
-#include <QDesktopServices>
-#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -40,7 +37,6 @@
 #include <QTime>
 #include <QToolButton>
 #include <QTreeWidget>
-#include <QUrl>
 #include <QVBoxLayout>
 
 namespace obc {
@@ -57,8 +53,9 @@ const QStringList kBaseKeywords = {
     QStringLiteral("while"), QStringLiteral("until"),  QStringLiteral("for"),    QStringLiteral("each"),     QStringLiteral("in"),
     QStringLiteral("next"),  QStringLiteral("step"),   QStringLiteral("exit"),   QStringLiteral("structure"), QStringLiteral("byval"),
     QStringLiteral("byref"), QStringLiteral("and"),    QStringLiteral("or"),     QStringLiteral("xor"),      QStringLiteral("not"),
-    QStringLiteral("mod"),   QStringLiteral("cross"),  QStringLiteral("true"),   QStringLiteral("false"),    QStringLiteral("null"),
-    QStringLiteral("me")};
+    QStringLiteral("mod"),   QStringLiteral("cross"),  QStringLiteral("true"),   QStringLiteral("false"),    QStringLiteral("null")};
+// `This` is a built-in object like Scene, Stage and System: coloured like them. (`Me` is not a
+// word of the language, VL§1: it gets no colour.)
 const QStringList kBaseTypes = {
     QStringLiteral("boolean"),  QStringLiteral("integer"),   QStringLiteral("double"),   QStringLiteral("string"),
     QStringLiteral("vertex"),   QStringLiteral("matrix"),    QStringLiteral("color"),    QStringLiteral("array"),
@@ -66,7 +63,7 @@ const QStringList kBaseTypes = {
     QStringLiteral("json"),     QStringLiteral("timecode"),  QStringLiteral("text"),     QStringLiteral("container"),
     QStringLiteral("scene"),    QStringLiteral("stage"),     QStringLiteral("director"), QStringLiteral("channel"),
     QStringLiteral("keyframe"), QStringLiteral("geometry"),  QStringLiteral("material"), QStringLiteral("image"),
-    QStringLiteral("plugininstance"), QStringLiteral("sharedmemory"), QStringLiteral("system")};
+    QStringLiteral("plugininstance"), QStringLiteral("sharedmemory"), QStringLiteral("system"), QStringLiteral("this")};
 } // namespace
 
 VizScriptHighlighter::VizScriptHighlighter(QTextDocument *doc)
@@ -444,6 +441,7 @@ ScriptEditorDock::ScriptEditorDock(ui::PanelContext ctx, QWidget *parent)
     : QWidget(parent)
     , m_ctx(ctx)
 {
+    help::setHelpId(this, help::id::EditorScriptsEditor); // F1: the Script Editor section
     m_script = new ScriptSession(ctx.engine->link(), this);
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
@@ -462,7 +460,7 @@ ScriptEditorDock::ScriptEditorDock(ui::PanelContext ctx, QWidget *parent)
     m_run = ui::toolButton(head, QStringLiteral("play"), tr("Compile and Run (Ctrl+R)"));
     m_check = ui::toolButton(head, QStringLiteral("check"), tr("Check: compile without running"));
     m_find = ui::toolButton(head, QStringLiteral("search"), tr("Search and Replace"), true);
-    m_revert = ui::toolButton(head, QStringLiteral("restore"), tr("Revert: reload the source from the engine"));
+    m_revert = ui::toolButton(head, QStringLiteral("restore"), tr("Revert: reload the source from the Renderer"));
     for (QToolButton *b : {m_run, m_check, m_find, m_revert})
         hl->addWidget(b);
     hl->addWidget(ui::separator(head));
@@ -609,6 +607,7 @@ ScriptEditorDock::ScriptEditorDock(ui::PanelContext ctx, QWidget *parent)
     sl->addWidget(m_symbolFilter);
     sl->addWidget(m_symbols, 1);
     m_side->addTab(symHost, tr("Symbols"));
+    help::setHelpId(symHost, help::id::EditorScriptsLanguage); // F1: the language reference
     auto *dbgHost = new QWidget(m_side);
     auto *dl = new QVBoxLayout(dbgHost);
     dl->setContentsMargins(0, 0, 0, 0);
@@ -624,16 +623,23 @@ ScriptEditorDock::ScriptEditorDock(ui::PanelContext ctx, QWidget *parent)
     dbgButtons->addWidget(clrTr);
     dl->addLayout(dbgButtons);
     m_side->addTab(dbgHost, tr("Debug"));
-    auto *helpHost = new QWidget(m_side);
-    auto *hpl = new QVBoxLayout(helpHost);
-    auto *helpWord = new QToolButton(helpHost);
-    helpWord->setText(tr("Help for the word under the cursor"));
-    auto *helpRef = new QToolButton(helpHost);
-    helpRef->setText(tr("Open Script Reference"));
-    hpl->addWidget(helpWord);
-    hpl->addWidget(helpRef);
-    hpl->addStretch(1);
-    m_side->addTab(helpHost, tr("Help"));
+    // Help: the script language reference of the OBC manual (only when a manual is installed).
+    QToolButton *helpWord = nullptr, *helpRef = nullptr;
+    if (help::manualAvailable()) {
+        auto *helpHost = new QWidget(m_side);
+        auto *hpl = new QVBoxLayout(helpHost);
+        helpWord = new QToolButton(helpHost);
+        helpWord->setText(tr("Help for the word under the cursor"));
+        helpWord->setToolTip(tr("Opens the script language reference of the manual and searches it for the word"));
+        helpRef = new QToolButton(helpHost);
+        helpRef->setText(tr("Open Script Reference"));
+        helpRef->setToolTip(tr("Opens the script language reference of the manual"));
+        hpl->addWidget(helpWord);
+        hpl->addWidget(helpRef);
+        hpl->addStretch(1);
+        help::setHelpId(helpHost, help::id::EditorScriptsLanguage);
+        m_side->addTab(helpHost, tr("Help"));
+    }
     split->addWidget(left);
     split->addWidget(m_side);
     split->setStretchFactor(0, 4);
@@ -644,12 +650,14 @@ ScriptEditorDock::ScriptEditorDock(ui::PanelContext ctx, QWidget *parent)
 
     connect(delTp, &QToolButton::clicked, m_script, &ScriptSession::clearAllTracepoints);
     connect(clrTr, &QToolButton::clicked, m_debug, &QTreeWidget::clear);
-    connect(helpWord, &QToolButton::clicked, this, [this] {
-        QTextCursor c = m_edit->textCursor();
-        c.select(QTextCursor::WordUnderCursor);
-        openHelp(c.selectedText());
-    });
-    connect(helpRef, &QToolButton::clicked, this, [this] { openHelp(QString()); });
+    if (helpWord) {
+        connect(helpWord, &QToolButton::clicked, this, [this] {
+            QTextCursor c = m_edit->textCursor();
+            c.select(QTextCursor::WordUnderCursor);
+            openHelp(c.selectedText());
+        });
+        connect(helpRef, &QToolButton::clicked, this, [this] { openHelp(QString()); });
+    }
     connect(m_symbolFilter, &QLineEdit::textChanged, this, [this](const QString &t) {
         for (int i = 0; i < m_symbols->count(); ++i)
             m_symbols->item(i)->setHidden(!m_symbols->item(i)->text().contains(t, Qt::CaseInsensitive));
@@ -738,26 +746,14 @@ ScriptEditorDock::ScriptEditorDock(ui::PanelContext ctx, QWidget *parent)
 
 void ScriptEditorDock::openHelp(const QString &word)
 {
-    QString root = qEnvironmentVariable("OBC_DOC_DIR");
-#if defined(Q_OS_LINUX)
-    if (root.isEmpty())
-        root = LinuxEngineHost::defaultWinePrefix() + QStringLiteral("/drive_c/Program Files/Vizrt/VizEngine/Documentation");
-#endif
-    QString dir = root + QStringLiteral("/viz-script-doc-webhelp");
-    if (!QFileInfo::exists(dir))
-        dir = root;
-    QString page = dir + QStringLiteral("/ScriptMain.html");
-    if (!word.isEmpty()) {
-        QString w = word;
-        w[0] = w[0].toUpper();
-        const QString typePage = dir + QStringLiteral("/DataType%1.html").arg(w);
-        if (QFileInfo::exists(typePage))
-            page = typePage;
+    // The OBC manual's script language reference; a word is then searched in the manual.
+    if (!help::open(QString::fromLatin1(help::id::EditorScriptsLanguage))) {
+        emit statusMessage(tr("The OBC manual is not installed."));
+        return;
     }
-    if (QFileInfo::exists(page))
-        QDesktopServices::openUrl(QUrl::fromLocalFile(page));
-    else
-        emit statusMessage(tr("Script reference not found (%1). Set OBC_DOC_DIR.").arg(page));
+    const QString w = word.trimmed();
+    if (!w.isEmpty() && help::viewer())
+        help::viewer()->search(w);
 }
 
 bool ScriptEditorDock::hasLocalEdits() const
@@ -770,7 +766,7 @@ bool ScriptEditorDock::confirmLeave()
     if (!hasLocalEdits())
         return true;
     QMessageBox box(QMessageBox::Question, tr("Apply script changes?"),
-                    tr("The script has changes that were not sent to the engine."), QMessageBox::NoButton, this);
+                    tr("The script has changes that were not sent to the Renderer."), QMessageBox::NoButton, this);
     auto *apply = box.addButton(tr("Apply"), QMessageBox::AcceptRole);
     auto *discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
     box.addButton(QMessageBox::Cancel);

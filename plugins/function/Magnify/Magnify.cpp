@@ -29,7 +29,7 @@ public:
     {
         const obc::Params p = ctx.params();
         m_scale = p.f(P_scale) > 0 ? p.f(P_scale) : 1;
-        ctx.approximate("Magnify: a texture-matrix magnification about the centre; effects / alpha not drawn (PB4E§14)");
+        ctx.approximate("Magnify: a texture-matrix magnification about the centre; effects / alpha not drawn");
         return OBC_OK;
     }
 

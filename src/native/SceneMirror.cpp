@@ -44,6 +44,7 @@ SceneMirror::SceneMirror(std::shared_ptr<const SceneSource> source, const render
         return;
     m_doc = std::make_unique<codec::SceneDocument>(std::move(*doc));
     m_doc->channelImages = m_source->channelImages;
+    m_doc->vizVersion = m_source->vizVersion;
     indexContainers();
 }
 

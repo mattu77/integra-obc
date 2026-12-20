@@ -1,4 +1,5 @@
 #include "OnAirPage.h"
+#include "help/HelpMenu.h"
 
 #include "EngineBackend.h"
 #include "Theme.h"
@@ -222,6 +223,7 @@ private:
 
 OnAirPage::OnAirPage(EngineBackend *engine, QWidget *parent) : QWidget(parent), m_engine(engine)
 {
+    help::setHelpId(this, help::id::EditorOnAir);
     setObjectName(QStringLiteral("onAirPage"));
     setAutoFillBackground(true);
     QPalette pal = palette();
@@ -507,7 +509,6 @@ QWidget *OnAirPage::buildOutputs()
     m_outputDetail->setReadOnly(true);
     m_outputDetail->setMaximumHeight(160);
     v->addWidget(m_outputDetail);
-    // OO§4.4 (NDI rows): the trademark line is shown with the NDI output (O3); none exists yet.
     return w;
 }
 
@@ -1002,7 +1003,7 @@ void OnAirPage::addOutput()
     const QString id = QInputDialog::getText(this, tr("Add output"), tr("Output id (letters, digits, - and _):"), QLineEdit::Normal, QStringLiteral("window2"), &ok);
     if (!ok || id.trimmed().isEmpty())
         return;
-    const QString type = QInputDialog::getItem(this, tr("Add output"), tr("Kind:"), {QStringLiteral("window"), QStringLiteral("ndi"), QStringLiteral("srt"), QStringLiteral("rtmp")}, 0, false, &ok);
+    const QString type = QInputDialog::getItem(this, tr("Add output"), tr("Kind:"), {QStringLiteral("window"), QStringLiteral("srt"), QStringLiteral("rtmp")}, 0, false, &ok);
     if (!ok)
         return;
     m_engine->send(QStringLiteral("MAIN*OBC_OUTPUTS ADD %1 %2").arg(id.trimmed(), type), this, [this](const EngineReply &r) {

@@ -5,6 +5,8 @@
 #include "Props.h"
 #include "Templates.h"
 
+#include <QLocale>
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -362,6 +364,119 @@ Reply invisibleProperty(const Element *m, const std::function<Element *()> &writ
         }
     }
     return fail(why::invalidCommand(v));
+}
+
+// The multitexturing fields of a classic texture (render/multitexture.md MTX§2, format/scene-data.md
+// S§9.2): 0783 unit − 1, 0784 inheritable, 0785 blend factor / 100, 0786 source unit − 1 (−1 ALL).
+// A missing field is added after the fields that precede it in this order (after 078E).
+Element *multitextureField(Element *t, quint16 id, const QByteArray &payload)
+{
+    if (Element *e = kid(t, id))
+        return e;
+    static const quint16 order[] = {0x078B, 0x078E, 0x0783, 0x0784, 0x0785, 0x0786};
+    int after = -1;
+    for (quint16 o : order) {
+        if (o == id)
+            break;
+        after = std::max(after, t->childIndex(o));
+    }
+    int part = after >= 0 ? t->partOfChild(after) + 1 : -1;
+    if (after < 0)
+        if (const int trailer = t->childIndex(0x2101); trailer >= 0)
+            part = t->partOfChild(trailer);
+    return &t->insertChild(part, Element::leaf(id, payload));
+}
+
+// TEXTURE_UNIT / UNIT, INHERITABLE, BLEND_FACTOR, SOURCE_UNIT with the parsing of MTX§2; held in
+// the side table while the container has no texture object. Empty: not one of them.
+template<typename Writable>
+std::optional<Reply> multitextureProperty(Container &k, const QString &prop, const ParsedCommand &c, const Element *t, Writable w, bool *changed)
+{
+    enum Kind { Unit, Inheritable, Factor, Source };
+    Kind kind;
+    quint16 id;
+    if (prop == QLatin1String("TEXTURE_UNIT") || prop == QLatin1String("UNIT"))
+        kind = Unit, id = 0x0783;
+    else if (prop == QLatin1String("INHERITABLE"))
+        kind = Inheritable, id = 0x0784;
+    else if (prop == QLatin1String("BLEND_FACTOR"))
+        kind = Factor, id = 0x0785;
+    else if (prop == QLatin1String("SOURCE_UNIT"))
+        kind = Source, id = 0x0786;
+    else
+        return std::nullopt;
+    const bool get = c.verb == QLatin1String("GET"), set = c.verb == QLatin1String("SET");
+    if (!get && !set)
+        return fail(why::invalidCommand(c.verb));
+    const QString sideKey = QStringLiteral("TEXTURE*") + (kind == Unit ? QStringLiteral("TEXTURE_UNIT") : prop);
+    const Element *e = kid(t, id);
+    // The current value in its stored form (unit − 1, 0 / 1, factor / 100, source − 1).
+    double cur = kind == Source ? -1 : 0;
+    if (e && kind == Unit)
+        cur = getU32(e);
+    else if (e && kind == Inheritable)
+        cur = getU8(e);
+    else if (e && kind == Factor)
+        cur = getF32(e);
+    else if (e && kind == Source)
+        cur = qint32(getU32(e, 0xFFFFFFFF));
+    else if (!t && k.get().side.contains(sideKey))
+        cur = k.get().side.value(sideKey).toDouble();
+    if (get) {
+        switch (kind) {
+        case Unit: return ok(QString::number(qint64(cur) + 1));
+        case Inheritable: return ok(cur != 0 ? QStringLiteral("1") : QStringLiteral("0"));
+        // The f32 as a double (33.3 → 33.30000042915344).
+        case Factor: return ok(QString::number(double(float(cur)) * 100.0, 'g', QLocale::FloatingPointShortest));
+        case Source: return ok(cur < 0 ? QStringLiteral("ALL") : QString::number(qint64(cur) + 1));
+        }
+    }
+    const QString a = c.args.value(0);
+    if (a.isEmpty())
+        return fail(why::arguments());
+    bool num = false;
+    const double x = a.toDouble(&num);
+    double value = cur;
+    switch (kind) {
+    case Unit:
+        if (!num)
+            return fail(why::internal());
+        if (const double u = std::trunc(x); u >= 1 && u <= 4)
+            value = u - 1;
+        break; // 0, 5, −1: kept, empty reply
+    case Inheritable:
+        value = a == QLatin1String("1") || a.compare(QLatin1String("ON"), Qt::CaseInsensitive) == 0
+                        || a.compare(QLatin1String("TRUE"), Qt::CaseInsensitive) == 0
+                    ? 1
+                    : 0;
+        break;
+    case Factor:
+        if (!num)
+            return fail(why::internal());
+        value = double(float(std::clamp(x, 0.0, 100.0) / 100.0));
+        break;
+    case Source:
+        if (a == QLatin1String("ALL"))
+            value = -1;
+        else if (const double u = std::trunc(x); num && u >= 1 && u <= 4)
+            value = u - 1;
+        break; // 0, 5, `all`, a word: kept
+    }
+    if (value == cur && (t ? e != nullptr : k.get().side.contains(sideKey)))
+        return ok();
+    if (!t) {
+        k.mut().side.insert(sideKey, QString::number(value, 'g', 17));
+        *changed = true;
+        return ok();
+    }
+    Element *tw = w();
+    switch (kind) {
+    case Unit: setU32(multitextureField(tw, id, u32Bytes(0)), quint32(value)); break;
+    case Inheritable: setU8(multitextureField(tw, id, QByteArray(1, '\0')), quint8(value)); break;
+    case Factor: setF32(multitextureField(tw, id, f32Bytes({0})), float(value)); break;
+    case Source: setU32(multitextureField(tw, id, u32Bytes(0xFFFFFFFF)), quint32(qint32(value))); break;
+    }
+    return ok();
 }
 
 } // namespace
@@ -895,13 +1010,14 @@ Reply Commands::classicTexture(Container &k, ParsedCommand &c, int first)
         if (prop != QLatin1String(f.name))
             continue;
         if (get) {
+            // An unknown value SET since the last known one: ENVIRONMENT answers -1 (RT§2.1,
+            // MTX§2 [V]: INTERPOLATE then INTERPOL reads back -1).
+            if (prop == QLatin1String("ENVIRONMENT") && k.get().side.contains(QStringLiteral("TEXTURE*") + prop))
+                return ok(QStringLiteral("-1"));
             const quint32 x = getU32(kid(t, f.id), 0);
             for (const auto &p : f.values)
                 if (p.second == x)
                     return ok(p.first);
-            // An unknown value SET before: ENVIRONMENT answers -1 (RT§2.1 [V]).
-            if (prop == QLatin1String("ENVIRONMENT") && k.get().side.contains(QStringLiteral("TEXTURE*") + prop))
-                return ok(QStringLiteral("-1"));
             return ok(k.get().side.value(QStringLiteral("TEXTURE*") + prop, QString::fromLatin1(f.def)));
         }
         if (set) {
@@ -979,23 +1095,20 @@ Reply Commands::classicTexture(Container &k, ParsedCommand &c, int first)
             return done(ok());
         }
     }
+    if (std::optional<Reply> r = multitextureProperty(k, prop, c, t, w, &changed)) // MTX§2
+        return done(*r);
     static const Prop texProps[] = {
         {"COMBINE", Prop::Enum, "ALPHA", -1e300, 1e300, "ALPHA BLEND"},
         {"BLEND_VALUE", Prop::Float, "100"},
         {"DISPLAY_COMPONENT", Prop::Enum, "COLOR_ALPHA", -1e300, 1e300, "COLOR_ALPHA COLOR ALPHA"},
         {"GENMAP_POSITION", Prop::Vec3Short, "0 0 0"},
         {"GENMAP_ROTATION", Prop::Vec3Short, "0 0 0"},
-        {"TEXTURE_UNIT", Prop::Int, "1"},
-        {"UNIT", Prop::Int, "1"},
-        {"INHERITABLE", Prop::Bool, "0"},
         {"EFFECT_TYPE", Prop::Enum, "BLUR", -1e300, 1e300, "BLUR MOSAIC"},
         {"EFFECT_VALUE", Prop::Float, "0"},
         {"SHARPEN_VALUE", Prop::Float, "0"},
         {"ANISOTROPY", Prop::Float, "0"},
         {"COMPRESSION", Prop::Enum, "NONE", -1e300, 1e300, "NONE DXT1 DXT3 DXT5 DXTSMART"},
         {"OPTIMIZE", Prop::Enum, "QUALITY", -1e300, 1e300, "QUALITY SPEED"},
-        {"BLEND_FACTOR", Prop::Float, "0"},
-        {"SOURCE_UNIT", Prop::String, "ALL"},
         {"STEREO_MODE", Prop::Enum, "NONE", -1e300, 1e300,
          "NONE CONFIG OVER_UNDER_LEFT_TOP OVER_UNDER_RIGHT_TOP SIDE_BY_SIDE_LEFT_FIRST SIDE_BY_SIDE_RIGHT_FIRST"},
         {"INVALID_BUTTONS", Prop::Text, ""},

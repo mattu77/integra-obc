@@ -162,6 +162,13 @@ private:
     bool m_relative = false;
     double m_relStart = 0;
     QString m_dragKey;
+    // The row labels: their column grows with the form's width (wider docks show the
+    // long labels whole), from kLabelWidth up.
+    QList<QPair<QPointer<QWidget>, QPointer<FieldLabel>>> m_rowLabels; // row, its label
+    int labelWidth() const;
+
+protected:
+    void resizeEvent(QResizeEvent *e) override;
 };
 
 // Plain text of an asset reference ("bleu1", "512 x 512").

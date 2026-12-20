@@ -731,8 +731,6 @@ void StageTreePane::paintEvent(QPaintEvent *)
                 p.setFont(dim);
                 p.setPen(theme::kTextDim);
             }
-            if (c && c->isAction())
-                text += tr(" (read-only)");
         }
         p.drawText(QRect(indent + 12 + rh - 4, y, width() - indent - rh - 8, rh), Qt::AlignVCenter | Qt::AlignLeft,
                    p.fontMetrics().elidedText(text, Qt::ElideRight, width() - indent - rh - 10));
@@ -1901,7 +1899,7 @@ void SplinePane::paintEvent(QPaintEvent *)
     // Current spline label (lower left) and the curve shape note (M5-Q8).
     p.setPen(theme::kText);
     p.drawText(QPointF(6, height() - 6),
-               curveLabel(c->name, c->keys.first().data.cls, cur) + tr("   (curve shape approximated, see M5-Q8)"));
+               curveLabel(c->name, c->keys.first().data.cls, cur) + tr("   (curve shape approximated)"));
 }
 
 void SplinePane::beginHandleDrag(const HandleHit &h)

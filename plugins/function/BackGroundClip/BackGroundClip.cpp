@@ -27,7 +27,7 @@ public:
     void onButton(obc::Context &ctx, uint32_t index)
     {
         if (index == P_play || index == P_stop || index == P_init)
-            ctx.approximate("BackGroundClip: no image-sequence loader in OBC; nothing is loaded or played (PB4H§12) [D]");
+            ctx.approximate("BackGroundClip: no image-sequence loader in OBC; nothing is loaded or played");
     }
 };
 

@@ -53,7 +53,7 @@ public:
             fx.hasAlpha = true;
         }
         if (r > 0 || approx)
-            ctx.approximate("CFxJitterAlpha: own random generator (PB4A-Q7)");
+            ctx.approximate("CFxJitterAlpha: own random generator");
         return OBC_OK;
     }
 

@@ -58,9 +58,9 @@ public:
             ctx.setCharFx(self, uint32_t(i), f);
         }
         if (approx)
-            ctx.approximate("TFxArrange: wave / scale / damping / justify / rotation inferred (PB4A-Q8)");
+            ctx.approximate("TFxArrange: wave / scale / damping / justify / rotation inferred");
         if (ctx.renderEngine() == OBC_ENGINE_V4)
-            ctx.approximate("TFxArrange in a V4 text: the V3 model at draw time (PB4A-Q4)");
+            ctx.approximate("TFxArrange in a V4 text: the V3 model at draw time");
         return OBC_OK;
     }
 };

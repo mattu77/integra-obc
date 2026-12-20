@@ -34,7 +34,7 @@ QList<ImportableFile> parseImportable(const QString &payload);
 QList<ImportableFile> localImportable(const QString &dir, const QString &type);
 
 // The Import panel's type selector (UI §7.1) -> GET_IMPORTABLE_FILES type word.
-QStringList panelTypes();                    // Fonts, Images, Geometries, Scenes, Audio, Substances, Archives
+QStringList panelTypes();                    // Fonts, Images, Geometries, Scenes, Archives
 QString typeWordForPanel(const QString &panelType);
 // Kinds OBC imports (UI §7.2): images, geometry, FBX scenes and classic fonts (archives go through §5).
 bool supported(const QString &type);

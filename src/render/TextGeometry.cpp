@@ -1473,11 +1473,11 @@ std::optional<TextGeometry> buildText(const TextLayoutOptions &o)
     if (g.approximate)
         m.note = QStringLiteral("text drawn with the stand-in font %1 (no font file for the text's font)").arg(g.fontName);
     else if (g.missingGlyphs > 0)
-        m.note = QStringLiteral("text with %1 character(s) the font face %2 lacks, drawn as its .notdef glyph (TV§4.4)").arg(g.missingGlyphs).arg(g.fontName);
+        m.note = QStringLiteral("text with %1 character(s) the font face %2 lacks, drawn as its .notdef glyph").arg(g.missingGlyphs).arg(g.fontName);
     else if (double a = 0, x = 0, y = 0; o.v4Vertical > 0 && o.v4Columns && L->font->verticalMetrics(0, &a, &x, &y))
-        m.note = QStringLiteral("V4 vertical text with a font that has vertical metrics: laid out by a rule that is not measured (TV§5.8)");
+        m.note = QStringLiteral("V4 vertical text with a font that has vertical metrics: laid out by a rule that is not measured");
     else if (g.unshaped)
-        m.note = QStringLiteral("V4 text laid out without OpenType shaping: no GPOS kerning, no ligatures (TV§5.1; %1)")
+        m.note = QStringLiteral("V4 text laid out without OpenType shaping: no GPOS kerning, no ligatures (%1)")
                      .arg(Font::shaperAvailable() ? QStringLiteral("the font %1 has no file to shape from").arg(g.fontName)
                                                   : QStringLiteral("this build has no shaper"));
     return g;

@@ -485,7 +485,7 @@ void buildShadowCaster(FormPage *page)
     f->addBool(QStringLiteral("AUTO_FADING"));
     f->addLayerSet(QStringLiteral("LAYER"));
     f->addLayerSet(QStringLiteral("LIGHTS"));
-    f->addNote(QObject::tr("V4 shadow maps use only Lights (QUESTIONS.md R2-7)."));
+    f->addNote(QObject::tr("In Modern scenes the shadow maps use only Lights."));
 }
 
 void buildShadowReceiver(FormPage *page)
@@ -526,7 +526,7 @@ void buildGlow(FormPage *page)
     f->addBool(QStringLiteral("DRAW_TEXTURE"));
     f->addNumber(QStringLiteral("TEXTURE_UNIT"));
     f->addBool(QStringLiteral("TEXTURED"));
-    f->addNote(QObject::tr("Drawn in the Legacy (V3) pipeline only; the halo is an approximation (PB4F-Q3)."));
+    f->addNote(QObject::tr("Drawn in Legacy scenes only."));
 }
 
 void buildClipperTarget(FormPage *page)
@@ -565,12 +565,12 @@ void buildInstancing(FormPage *page)
     EditorForm *f = page->form();
     f->addSlot(QStringLiteral("PRODUCER*TRACK*OBJECT"), AssetSlot::Accept::Container);
     f->addBool(QStringLiteral("PRODUCER*TRACK*OBJECT*ACTIVE"));
-    f->addNote(QObject::tr("Stored only: OBC draws no instances yet (PB4F-Q6)."));
+    f->addNote(QObject::tr("Stored only: OBC draws no instances yet."));
 }
 
 void buildInstancingProducer(FormPage *page)
 {
-    page->form()->addNote(QObject::tr("Stored only: OBC draws no instances yet (PB4F-Q6)."));
+    page->form()->addNote(QObject::tr("Stored only: OBC draws no instances yet."));
 }
 
 void buildProjector(FormPage *page)
@@ -581,7 +581,7 @@ void buildProjector(FormPage *page)
     f->addBool(QStringLiteral("SHOW"));
     f->addFloats(QStringLiteral("TEX_BIAS"), {QStringLiteral("S"), QStringLiteral("T"), QStringLiteral("R"), QStringLiteral("Q")});
     f->addFloats(QStringLiteral("TEX_SCALE"), {QStringLiteral("S"), QStringLiteral("T"), QStringLiteral("R"), QStringLiteral("Q")});
-    f->addNote(QObject::tr("Projects the container's texture onto Projector Targets (classic pipeline)."));
+    f->addNote(QObject::tr("Projects the container's texture onto Projector Targets (Legacy scenes)."));
 }
 
 void buildProjectionTarget(FormPage *page)
@@ -603,7 +603,7 @@ void buildVirtualWindow(FormPage *page)
                           "FALLBACK_TEXTURE*WRAP_U", "FALLBACK_TEXTURE*WRAP_V"})
         f->addCombo(QString::fromLatin1(k));
     f->addNumber(QStringLiteral("FALLBACK_TEXTURE*ANISOTROPIC"));
-    f->addNote(QObject::tr("Stored only: GFX channels are not rendered by OBC (PB4F§10)."));
+    f->addNote(QObject::tr("Kept with the scene: OBC does not render GFX channels, so the window shows nothing yet."));
 }
 
 // Texture Slot (specs/plugins/ts.md PTS§8.4): a name field with "+", then the
@@ -797,7 +797,7 @@ void buildExtrusion(FormPage *page, bool classic)
 {
     EditorForm *f = page->form();
     if (!classic)
-        f->addNote(QObject::tr("OBC extension: the original engine draws this container flat in V4 scenes (PB4A§1.4)."));
+        f->addNote(QObject::tr("OBC extension: Extrusion also works in Modern scenes."));
     f->beginSection(QObject::tr("Extrusion"));
     f->addNumber(QStringLiteral("PATH*DEPTH"));
     f->addBool(QStringLiteral("BACKFACE"));
@@ -1121,7 +1121,7 @@ void buildTexture(FormPage *page)
     f->addCombo(QStringLiteral("ENVIRONMENT"), QObject::tr("Mode"));
     auto interp = [page] { return page->enumValue(QStringLiteral("ENVIRONMENT")) == QLatin1String("INTERPOLATE"); };
     f->enableWhen(f->addNumber(QStringLiteral("BLEND_FACTOR")), interp);
-    f->enableWhen(f->addReadOnly(QStringLiteral("SOURCE_UNIT")), interp);
+    f->enableWhen(f->addCombo(QStringLiteral("SOURCE_UNIT")), interp);
     f->endSection();
 
     f->beginSection(QObject::tr("Stereo"), true);
@@ -1313,7 +1313,7 @@ void PluginPage::init(const QString &container, const QString &instance, const Q
         connect(m_activeBox, &QCheckBox::clicked, this, [this](bool on) { m_pm->setActive(on); });
     }
     lay->addWidget(m_header);
-    m_note = new QLabel(tr("Simplified editor: the original uses a custom page for this plugin."), this);
+    m_note = new QLabel(tr("Simplified editor: this plugin's own page is not available, its parameters are listed instead."), this);
     m_note->setObjectName(QStringLiteral("editorNote"));
     m_note->setWordWrap(true);
     m_note->hide();
@@ -1674,11 +1674,14 @@ QWidget *PluginPage::makeParamRow(int index)
         auto *le = new QLineEdit(row);
         if (d.maxLength > 0)
             le->setMaxLength(d.maxLength);
-        if (d.type == plugin::ParamType::String && d.width > 0)
+        const bool narrow = d.type == plugin::ParamType::String && d.width > 0;
+        if (narrow)
             le->setMaximumWidth(std::max(le->fontMetrics().horizontalAdvance(QString(std::min(d.width, 120), u'x')) + 12, 40));
         if (d.type != plugin::ParamType::String && !d.fileFilter.isEmpty())
             le->setToolTip(tr("Filter: %1").arg(d.fileFilter));
-        h->addWidget(le, 1);
+        h->addWidget(le, narrow ? 4 : 1);
+        if (narrow)
+            h->addStretch(1); // the field (up to its width) stays beside its label; the rest of the row is after it
         connect(le, &QLineEdit::editingFinished, this, [pm, name, le, d] {
             const QString t = plugin::filterString(d, le->text());
             if (t != pm->value(name).toString())

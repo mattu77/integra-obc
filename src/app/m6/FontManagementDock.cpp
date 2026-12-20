@@ -1,6 +1,10 @@
 #include "FontManagementDock.h"
+#include "help/HelpIds.h"
+#include "help/HelpMenu.h"
 
 #include "Widgets.h"
+#include "assets/ServerTreeModel.h"
+#include "gh/GhRecords.h"
 #include "model/FontManagement.h"
 
 #include <QDragEnterEvent>
@@ -53,12 +57,39 @@ QString stateText(const fontmgmt::ImportEntry &e)
     return {};
 }
 
+// Browse Fonts: the faces can be dragged like the font faces of the Asset View (onto a
+// container's row, the empty space of the Scene Tree or a Font slot).
+class FaceList : public QTreeWidget
+{
+public:
+    using QTreeWidget::QTreeWidget;
+
+protected:
+    QStringList mimeTypes() const override { return {QString::fromLatin1(kAssetMimeType)}; }
+    QMimeData *mimeData(const QList<QTreeWidgetItem *> &items) const override
+    {
+        QList<DraggedAsset> faces;
+        for (const QTreeWidgetItem *it : items) {
+            bool ok = false;
+            const gh::GhUuid id = gh::GhUuid::parse(it->data(0, Qt::UserRole).toString(), &ok);
+            if (ok && !id.isNull())
+                faces.append({id, gh::ObjectType::FontFace, QStringLiteral("%1 %2").arg(it->text(0), it->text(1)).trimmed(), {}});
+        }
+        if (faces.isEmpty())
+            return nullptr;
+        auto *md = new QMimeData;
+        md->setData(QString::fromLatin1(kAssetMimeType), encodeDraggedAssets(faces));
+        return md;
+    }
+};
+
 } // namespace
 
 FontManagementDock::FontManagementDock(CommandBackend *link, QWidget *parent)
     : QWidget(parent)
     , m_manager(new fontmgmt::FontManager(link, this))
 {
+    help::setHelpId(this, help::id::EditorAssetsFonts); // F1: the Font Management section
     setAcceptDrops(true);
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
@@ -104,8 +135,12 @@ FontManagementDock::FontManagementDock(CommandBackend *link, QWidget *parent)
     tl->addWidget(refresh);
     tl->addStretch(1);
     bl->addWidget(top);
-    m_library = new QTreeWidget(browsePage);
+    m_library = new FaceList(browsePage);
     m_library->setObjectName(QStringLiteral("fontLibraryList"));
+    m_library->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_library->setDragEnabled(true);
+    m_library->setDragDropMode(QAbstractItemView::DragOnly);
+    m_library->setToolTip(tr("Drag a font face onto a container, the Scene Tree or a Font slot"));
     m_library->setHeaderLabels({tr("Family"), tr("Style"), tr("File")});
     m_library->setRootIsDecorated(false);
     m_library->setSortingEnabled(true);

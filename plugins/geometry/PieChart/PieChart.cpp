@@ -157,7 +157,7 @@ public:
             sector(m, q.from, q.to, r0, R, h, q.offset * std::cos(t), q.offset * std::sin(t), segs);
         }
         if (approximate || !p.b(P_KeepProportions) || p.b(P_Bevel) || p.i(P_Corners) < 12)
-            m.note = "PieChart: PieceSize < 100 %, KeepProportions 0, bevel and few corners are approximate (PB4M-Q6)";
+            m.note = "PieChart: PieceSize < 100 %, KeepProportions 0, bevel and few corners are approximate";
         m.finish();
         return OBC_OK;
     }

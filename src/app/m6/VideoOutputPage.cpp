@@ -300,7 +300,9 @@ VideoOutputPage::VideoOutputPage(CommandBackend *link, QWidget *parent) : QWidge
     connect(remove, &QPushButton::clicked, this, [this] {
         if (m_selected.isEmpty())
             return;
-        if (QMessageBox::question(this, tr("Video Output"), tr("Remove the stream %1?").arg(m_selected)) == QMessageBox::Yes)
+        // A display output is removed at once; a stream is removed after asking.
+        const QString question = removeQuestion();
+        if (question.isEmpty() || QMessageBox::question(this, tr("Video Output"), question) == QMessageBox::Yes)
             removeSelected();
     });
     connect(applyButton, &QPushButton::clicked, this, &VideoOutputPage::apply);
@@ -362,6 +364,17 @@ void VideoOutputPage::reload()
         }
         emit listed();
     });
+}
+
+QString VideoOutputPage::removeQuestion() const
+{
+    // A display output is not a stream: the Kind column of its row (or its values) says which.
+    // A display is removed without a question (empty text).
+    const int row = int(m_ids.indexOf(m_selected));
+    const QTableWidgetItem *kind = row >= 0 ? m_table->item(row, 1) : nullptr;
+    if ((kind && kind->text() == tr("Display")) || (!kind && m_type == QLatin1String("display")))
+        return QString();
+    return tr("Remove the stream %1?").arg(m_selected);
 }
 
 void VideoOutputPage::select(const QString &id)

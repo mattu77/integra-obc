@@ -40,6 +40,8 @@ public:
     // Adds one stream: `protocol` srt | rtmp, `signal` fill | key.
     void addStream(const QString &id, const QString &protocol, const QString &signal, const QString &url);
     void removeSelected();
+    // The question Remove asks for the selected output (a stream or a display output).
+    QString removeQuestion() const;
     // Sends the edited settings of the selected stream.
     void apply();
     void reload();

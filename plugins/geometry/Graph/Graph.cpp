@@ -49,7 +49,7 @@ public:
             for (size_t k = 1; k < pts.size(); ++k)
                 back = back || pts[k].x < pts[k - 1].x;
             if (back)
-                m.note = "Graph: the joins of a line going back in x are approximate (PB4M§9)";
+                m.note = "Graph: the joins of a line going back in x are approximate";
             const std::vector<Pt> line = clipX(pts, p.f(P_startX), p.f(P_endX));
             ribbon(m, line, std::max(0.0, p.f(P_lineWidth)), true, 0);
         }

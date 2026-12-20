@@ -67,8 +67,8 @@ public:
             ctx.approximate("BumpMap normal map not resolved (C-S4)");
         }
         if (p.b(P_ParallaxMapping))
-            ctx.approximate("BumpMap: parallax mapping not drawn (PB4G-Q5)");
-        ctx.approximate("BumpMap: inferred lighting model (PB4G-Q5)");
+            ctx.approximate("BumpMap: parallax mapping not drawn");
+        ctx.approximate("BumpMap: inferred lighting model");
         return true;
     }
 

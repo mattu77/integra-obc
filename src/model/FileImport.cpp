@@ -26,8 +26,9 @@ QList<ImportableFile> parseImportable(const QString &payload)
 
 QStringList panelTypes()
 {
-    return {QStringLiteral("Fonts"),  QStringLiteral("Images"),     QStringLiteral("Geometries"), QStringLiteral("Scenes"),
-            QStringLiteral("Audio"),  QStringLiteral("Substances"), QStringLiteral("Archives")};
+    // The original's Audio and Substances types are left out: OBC imports neither (no dead GUI).
+    return {QStringLiteral("Fonts"), QStringLiteral("Images"), QStringLiteral("Geometries"), QStringLiteral("Scenes"),
+            QStringLiteral("Archives")};
 }
 
 QString typeWordForPanel(const QString &t)

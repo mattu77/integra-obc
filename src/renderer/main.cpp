@@ -4,6 +4,7 @@
 // GUI channel 6999 / 6998 for OBC Editor and the renderer console (SC). Runs
 // without the editor, without Wine and without a display (--headless).
 #include "RendererApp.h"
+#include "help/HelpMenu.h"
 #include "RendererConfig.h"
 
 #include "console/Console.h"
@@ -12,6 +13,7 @@
 #include "program/VideoFormat.h"
 
 #include <QApplication>
+#include <QFont>
 #include <QIcon>
 #include <QDir>
 #include <QFileInfo>
@@ -55,29 +57,28 @@ namespace {
 
 const char *kHelp = R"(Usage: obc-renderer [options]
 OBC's renderer: the program channel (back, main, front layer) at the program
-format's rate, sent to its outputs, controlled over TCP 6100 with the original
-engine's external command language (specs/output/), and the GUI channel on
-6999 / 6998 for OBC Editor (specs/native/split/).
+format's rate, sent to its outputs, controlled over TCP 6100 with the
+external command language, and the editor ports 6999 / 6998 for OBC Editor.
 
 Configuration (every option overrides the file):
   --config <file>            configuration file (default ~/.config/Integra/obc-renderer[-<n>].conf)
-  --instance <n>             instance number (default 1): config file, log and NDI names
+  --instance <n>             instance number (default 1): config file, log names and the default ports
   --set <section.key>=<v>    any key (repeatable), e.g. --set program.format=1080P_6000_SMPTE424M
   --print-config             print the effective configuration and exit
   --help-config              list every key with its default
 Program and port:
   --format <id>              video format (default 1080I_5000_SMPTE274); --list-formats
-  --clock auto|internal|window:<id>
-  --port <n>                 command port (default 6100; 0: any free port)
+  --clock auto|internal|window:<id>|display:<id>
+  --port <n>                 command port (default 6100, instance n: 6100 + 10(n-1); 0: any free port)
   --listen <addr>            listen address (default 0.0.0.0)
   --no-mux                   close the MUX ports 50007-50009, the still-preview port 50010
                              and the GFX ports (communication.gfxPort, 60000-60031)
   --feedback-port <n>        command feedback UDP port (default 7476; 0: any free port; none: off)
-GUI channel and lifecycle (specs/native/split/):
+Editor ports and lifecycle:
   --mode edit|onair          start mode (default onair; the editor starts its renderer in edit)
-  --gui-port <n>             GUI text channel (default 6999; 0: any free port)
-  --gui-binary-port <n>      GUI binary channel (default 6998; 0: any free port)
-  --gui-listen <addr>        GUI listen address (default 127.0.0.1)
+  --gui-port <n>             editor port, text (default 6999; 0: any free port)
+  --gui-binary-port <n>      editor port, binary (default 6998; 0: any free port)
+  --gui-listen <addr>        editor ports' listen address (default 127.0.0.1)
   --ready-fd <fd>            write "READY gui=<port> binary=<port> view=<…> pid=<pid>" to this fd (else stdout)
   --owner-pid <pid>          the editor process that may claim ownership (MAIN*GUI*PID SET)
   --hub-password-fd <fd>     read the hub password (the first line) from this inherited descriptor
@@ -95,11 +96,9 @@ Outputs:
   --fullscreen[=<monitor>]   the same in full screen
   --srt <url>                an SRT stream output (output.srt1; srt://host:port[?mode=caller|listener&latency=<us>])
   --rtmp <url>               an RTMP / RTMPS stream output (output.rtmp1; rtmp://host/app/key)
-  --ndi[=<name>]             an NDI output (milestone O3)
   --no-outputs               no outputs from the file or the command line
   --list-monitors            the monitors (connector names, sizes, refresh rates)
   --list-encoders            probe NVENC / VAAPI / software encoders at the program format; what auto picks
-  --check-ndi                (milestone O3)
 Assets:
   --hub <user>@<host>[:<port>][/<server>]     asset server (password: OBC_GH_PASSWORD or hub.passwordFile)
   --offline                  no asset server
@@ -109,8 +108,9 @@ Assets:
 Process:
   --headless                 no display (QT_QPA_PLATFORM=offscreen; window outputs off)
   --log-level debug|info|warning|error, --log-file <file>, --stats <seconds>
+  --doc-shots <dir>          save the manual's pictures of the console window into <dir>, then quit
   --version, --help
-Benchmark (specs/output/testing.md OX§5.5):
+Benchmark:
   --bench --bench-scene <scene> [--bench-phase P1|P2] [--bench-seconds <n>] [--bench-warmup <s>] [--bench-out <dir>]
 Exit codes: 0 clean shutdown, 2 configuration error, 3 port cannot be bound,
 4 no usable GPU / renderer, 5 is no longer used (a failed hub login is retried in the background).
@@ -253,8 +253,6 @@ int main(int argc, char **argv)
             listEncoders = true;
             continue;
         }
-        if (arg == QLatin1String("--check-ndi"))
-            return fail(QStringLiteral("the NDI output (runtime search) comes with milestone O3"), 0);
         if (a.option(QStringLiteral("--config"), &v))
             configPath = v;
         else if (a.option(QStringLiteral("--instance"), &v))
@@ -320,10 +318,6 @@ int main(int argc, char **argv)
             sets << qMakePair(QStringLiteral("output.window1.fullscreen"), full ? QStringLiteral("true") : QStringLiteral("false"));
             if (arg.contains(u'='))
                 sets << qMakePair(QStringLiteral("output.window1.monitor"), arg.section(u'=', 1));
-        } else if (arg == QLatin1String("--ndi") || arg.startsWith(QLatin1String("--ndi="))) {
-            sets << qMakePair(QStringLiteral("output.ndi.type"), QStringLiteral("ndi"));
-            if (arg.contains(u'='))
-                sets << qMakePair(QStringLiteral("output.ndi.name"), arg.section(u'=', 1));
         } else if (a.option(QStringLiteral("--srt"), &v)) {
             sets << qMakePair(QStringLiteral("output.srt1.type"), QStringLiteral("srt")) << qMakePair(QStringLiteral("output.srt1.url"), v);
         } else if (a.option(QStringLiteral("--rtmp"), &v)) {
@@ -375,6 +369,8 @@ int main(int argc, char **argv)
             launch.benchWarmup = v.toInt();
         else if (a.option(QStringLiteral("--bench-out"), &v))
             launch.benchOut = v;
+        else if (a.option(QStringLiteral("--doc-shots"), &v))
+            launch.docShots = v;
         else if (a.option(QStringLiteral("--capture-frames"), &v))
             launch.captureFrames = v.toInt();
         else
@@ -416,6 +412,12 @@ int main(int argc, char **argv)
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/obc-renderer.svg")));
     if (QGuiApplication::platformName() == QLatin1String("offscreen"))
         headless = true;
+    // The manual's pictures (--doc-shots) are made with one font on every machine.
+    if (!launch.docShots.isEmpty())
+        QApplication::setFont(QFont(QStringLiteral("DejaVu Sans")));
+    // F1 in the console window opens the manual (never in the output windows: no fallback).
+    if (!headless)
+        obc::help::installF1(QString());
 
     if (listMonitors) {
         std::fputs(qPrintable(obc::output::describeScreens()), stdout);

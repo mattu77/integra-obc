@@ -1,4 +1,5 @@
 #include "TrayApp.h"
+#include "help/HelpMenu.h"
 
 #include "DbConfig.h"
 #include "DbControl.h"
@@ -8,6 +9,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -17,7 +19,9 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QHostInfo>
+#include <QInputDialog>
 #include <QJsonDocument>
+#include <QLineEdit>
 #include <QLockFile>
 #include <QMenu>
 #include <QMessageBox>
@@ -88,6 +92,43 @@ bool spawnDetached(const QString &program, const QStringList &args, const QStrin
 }
 
 } // namespace
+
+std::unique_ptr<QMessageBox> newFirstRunQuestion(const QString &dataDir, QCheckBox **demo)
+{
+    auto ask = std::make_unique<QMessageBox>(QMessageBox::Question, QStringLiteral("OBC Database"),
+                                             QStringLiteral("There is no database in %1 yet. Create it now?").arg(dataDir),
+                                             QMessageBox::Yes | QMessageBox::No);
+    auto *box = new QCheckBox(QStringLiteral("Add the demo content (a Demo folder with a sample scene)"), ask.get());
+    box->setObjectName(QStringLiteral("addDemoContent"));
+    box->setChecked(true);
+    ask->setCheckBox(box);
+    help::setHelpId(ask.get(), help::id::DatabaseInit);
+    if (demo)
+        *demo = box;
+    return ask;
+}
+
+std::unique_ptr<QInputDialog> newPasswordDialog(const QString &label)
+{
+    auto d = std::make_unique<QInputDialog>();
+    d->setWindowTitle(QStringLiteral("OBC Database"));
+    d->setInputMode(QInputDialog::TextInput);
+    d->setLabelText(label);
+    d->setTextEchoMode(QLineEdit::Password);
+    help::setHelpId(d.get(), help::id::DatabaseInit);
+    return d;
+}
+
+std::unique_ptr<QMessageBox> newStopQuestion(int n)
+{
+    auto box = std::make_unique<QMessageBox>(QMessageBox::Question, QStringLiteral("Stop OBC Database"),
+                                             QStringLiteral("%1 client%2 connected. Stop the server anyway?")
+                                                 .arg(n)
+                                                 .arg(n == 1 ? QStringLiteral(" is") : QStringLiteral("s are")),
+                                             QMessageBox::Yes | QMessageBox::No);
+    help::setHelpId(box.get(), help::id::DatabaseTray);
+    return box;
+}
 
 TrayApp::TrayApp(TrayOptions opt, QObject *parent)
     : QObject(parent)
@@ -520,12 +561,8 @@ void TrayApp::startServer()
 void TrayApp::stopServer(bool confirm)
 {
     const int n = m_sm.lastAnswer().sessions;
-    if (confirm && !m_opt.headless && n > 0) {
-        const auto r = QMessageBox::question(nullptr, QStringLiteral("Stop OBC Database"),
-                                             QStringLiteral("%1 client%2 connected. Stop the server anyway?").arg(n).arg(n == 1 ? QStringLiteral(" is") : QStringLiteral("s are")));
-        if (r != QMessageBox::Yes)
-            return;
-    }
+    if (confirm && !m_opt.headless && n > 0 && newStopQuestion(n)->exec() != QMessageBox::Yes)
+        return;
     perform(Action::Stop);
 }
 
@@ -714,12 +751,17 @@ void TrayApp::buildMenu()
     m_autostart->setCheckable(true);
     // `triggered` fires only for a user's click (setChecked below does not).
     connect(m_autostart, &QAction::triggered, this, &TrayApp::setAutostartFromUser);
+#ifdef Q_OS_MACOS
+    m_autostart->setVisible(false); // no login entry of this kind on macOS (Login Items are set in System Settings)
+#endif
     m_withTray = m_menu->addAction(QStringLiteral("Start server with the tray"));
     m_withTray->setCheckable(true);
     connect(m_withTray, &QAction::triggered, this, &TrayApp::setStartServerWithTray);
     m_settings = m_menu->addAction(QStringLiteral("Settings…"), this, [this] { openWeb(QStringLiteral("settings")); });
     m_log = m_menu->addAction(QStringLiteral("Show log…"), this, &TrayApp::showLog);
     m_data = m_menu->addAction(QStringLiteral("Open data folder"), this, &TrayApp::openDataFolder);
+    // The user manual (docs/manual), when it is installed.
+    help::addHelpActions(m_menu.get(), help::id::DatabaseTray);
     m_menu->addAction(QStringLiteral("About"), this, [] {
         QMessageBox::about(nullptr, QStringLiteral("OBC Database Tray"),
                            QStringLiteral("<b>OBC Database Tray</b> %1<br>Integra OBC — status and control of the OBC Database server "

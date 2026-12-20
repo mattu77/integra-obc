@@ -84,6 +84,9 @@ public:
     void refreshDirectors();
     const DirectorList &directorList() const { return m_dirList; }
     QComboBox *directorCombo() const { return m_director; }
+    // The Template's director list (its Refresh button reads the template scene's directors).
+    void refreshTemplateDirectors();
+    QComboBox *templateDirectorCombo() const { return m_tDirector; }
     QComboBox *gotoFromCombo() const { return m_from; }
     ScenePathEdit *sceneEdit() const { return m_scene; }
     ScenePathEdit *directorSceneEdit() const { return m_dirScene; }
@@ -141,6 +144,8 @@ private:
     void fillDirectors();
     void fillStops();
     QString directorKey() const;
+    QString templateDirectorKey() const;
+    void fillTemplateDirectors();
     void loadTemplateFields();
     void onFieldValue(const QString &id, const QString &value);
     void onFieldLabel(const QString &id, const QString &label);
@@ -241,7 +246,9 @@ private:
     QComboBox *m_tLayer = nullptr;
     ContainerPathEdit *m_coPath = nullptr;
     QCheckBox *m_loadScene = nullptr;
-    QLineEdit *m_tDirector = nullptr;
+    QComboBox *m_tDirector = nullptr;
+    QPushButton *m_tRefresh = nullptr;
+    int m_tDirGeneration = 0;
     QComboBox *m_execOp = nullptr;
     QComboBox *m_contOp = nullptr;
     QPushButton *m_readFields = nullptr;

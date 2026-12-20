@@ -50,7 +50,7 @@ public:
             }
             m.endPrimitive();
         }
-        m.note = "Globe: not installed in the recorded engine; sphere inferred (PB2G§5)";
+        m.note = "Globe: not installed in the recorded engine; sphere inferred";
         m.finish();
         return OBC_OK;
     }

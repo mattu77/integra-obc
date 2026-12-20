@@ -91,7 +91,7 @@ public:
             m_alpha.push_back({kids[i].second.h, (b + s * (e - b)) / 100.0});
         }
         if (dir == 4 || dir == 2)
-            ctx.approximate("CFxAlpha: wave / random sequence inferred (PB2-Q3)");
+            ctx.approximate("CFxAlpha: wave / random sequence inferred");
         return OBC_OK;
     }
 

@@ -1,0 +1,23 @@
+# The chapters of the user manual, in order (one Markdown file each, pandoc's dialect).
+# The HTML manual makes one page of each (<name>.html); tools/manual/build-pdf.sh makes
+# one PDF of all of them.
+introduction.md
+installation.md
+concepts.md
+editor-ui.md
+editor-scene-tree.md
+editor-properties.md
+editor-stage.md
+editor-plugins.md
+editor-scripts.md
+editor-assets.md
+editor-asset-view.md
+editor-configuration.md
+editor-onair-post.md
+renderer.md
+database.md
+control.md
+plugin-reference.md
+command-line.md
+troubleshooting.md
+glossary.md

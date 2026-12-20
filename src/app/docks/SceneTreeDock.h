@@ -186,6 +186,8 @@ public:
     void setOpenScenes(const QList<QPair<QString, QString>> &scenes, const QString &current, bool currentDirty,
                        bool currentReadOnly);
     QComboBox *openScenesCombo() const { return m_scenes; }
+    // Opens the search bar with this text and finds the first hit (as Ctrl+F, typing, Enter).
+    void openSearch(const QString &text);
     // The menu of a property icon: "Delete <name>" (`#c*<KIND> DELETE`).
     void propertyMenu(class QMenu *menu, int handle, const TreeItem &item);
 

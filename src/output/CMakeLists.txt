@@ -2,8 +2,8 @@
 # O1: the window output (windowed / full screen on a chosen monitor, its own
 # swapchain on the program render thread's QRhi). O4: the SRT and RTMP stream
 # outputs (FFmpeg, linked dynamically from the system; without its development
-# files the stream output is built disabled and says so at run time). NDI (O3)
-# plugs in here on the same program::Output interface.
+# files the stream output is built disabled and says so at run time).
+# Other outputs plug in here on the same program::Output interface.
 find_package(Qt6 REQUIRED COMPONENTS Gui GuiPrivate ShaderTools)
 
 add_library(obcoutput STATIC

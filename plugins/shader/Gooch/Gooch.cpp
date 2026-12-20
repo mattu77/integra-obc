@@ -45,7 +45,7 @@ public:
         put4(out.uniforms + 4, c.r, c.g, c.b, c.a);
         put4(out.uniforms + 8, w.r, w.g, w.b, w.a);
         put4(out.uniforms + 12, p.f(P_Highlight), p.f(P_HighlightAlpha) / 100, p.f(P_TextureAlpha) / 100, 0);
-        ctx.approximate("Gooch: inferred standard Gooch weights (PB4G-Q6)");
+        ctx.approximate("Gooch: inferred standard Gooch weights");
         return true;
     }
 };

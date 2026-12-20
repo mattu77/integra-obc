@@ -107,7 +107,7 @@ void build(const Values &p, MeshOut &m)
         emit(t);
     for (size_t i = 0; i < extra; ++i)
         emit(tris[i % tris.size()]);
-    m.note = "Icosahedron: the 2^(L+3)+4 extra primitives repeat faces (PB4B-Q2)";
+    m.note = "Icosahedron: the 2^(L+3)+4 extra primitives repeat faces";
 }
 
 } // namespace

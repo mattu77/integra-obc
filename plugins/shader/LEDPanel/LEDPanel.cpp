@@ -68,7 +68,7 @@ public:
             out.images[0] = m_image;
             out.samplers[0] = p.i(P_Wrap) == 1 ? OBC_SAMPLER_NEAREST_CLAMP : OBC_SAMPLER_NEAREST_REPEAT;
         }
-        ctx.approximate("LEDPanel: inferred cell maths (PB4G-Q8)");
+        ctx.approximate("LEDPanel: inferred cell maths");
         return true;
     }
 

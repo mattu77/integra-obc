@@ -29,6 +29,8 @@ public:
     // The OBC page (sources) or the original's read-only mirror.
     bool obcSources() const { return m_obc; }
     QTableWidget *table() const { return m_table; }
+    // The line beside Apply: the renderer's answer to the last Apply or Options change.
+    QLabel *resultLabel() const { return m_result; }
     QLineEdit *sourceEdit(int channel) const;
     // Applies the rows whose source was edited (SET, then a GET of the value and the status).
     void apply();
@@ -38,6 +40,7 @@ public:
     const QList<QPair<QString, QString>> &devices() const { return m_devices; }
 
 signals:
+    // channel 0: about no channel ("Nothing changed").
     void applied(int channel, bool ok, const QString &message);
 
 protected:
@@ -56,6 +59,7 @@ private:
     bool m_obc = false;
     QTableWidget *m_table = nullptr;
     QComboBox *m_inactive = nullptr;
+    QLabel *m_result = nullptr;
     QTimer *m_poll = nullptr;
     QList<QPair<QString, QString>> m_devices;
     QHash<int, QString> m_applied; // the value the renderer has

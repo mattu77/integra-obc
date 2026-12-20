@@ -231,9 +231,10 @@ public:
         LiveNode *n = ok(c) ? node(c, nh) : nullptr;
         if (!n)
             return OBCBox{};
-        bool measured = false;
-        const BoundingBox b = hc(c).scene->geometryBox(*n, &measured);
+        bool measured = false, standIn = false;
+        const BoundingBox b = hc(c).scene->geometryBox(*n, &measured, &standIn);
         c->textMeasured |= measured;
+        c->textStandIn |= standIn;
         return toBox(c, b);
     }
 
@@ -242,9 +243,10 @@ public:
         LiveNode *n = ok(c) ? node(c, nh) : nullptr;
         if (!n)
             return OBCBox{};
-        bool measured = false;
-        const BoundingBox b = hc(c).scene->box(*n, exclude.h ? node(c, exclude) : nullptr, &measured);
+        bool measured = false, standIn = false;
+        const BoundingBox b = hc(c).scene->box(*n, exclude.h ? node(c, exclude) : nullptr, &measured, &standIn);
         c->textMeasured |= measured;
+        c->textStandIn |= standIn;
         return toBox(c, b);
     }
 

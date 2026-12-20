@@ -41,7 +41,7 @@ public:
             return;
         }
         if (index >= P_ButtonEject && index <= P_ButtonPlayFromStart)
-            ctx.approximate("MoViz: no clip backend in OBC; nothing is loaded or played (PB4H§3) [D]");
+            ctx.approximate("MoViz: no clip backend in OBC; nothing is loaded or played");
     }
 
 private:

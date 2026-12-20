@@ -41,7 +41,7 @@ public:
     {
         const obc::Params p = ctx.params();
         put4(out.uniforms, p.f(P_Range) / 100 * 0.5, double(p.i(P_Quality)), p.f(P_Scale) / 100, 0);
-        ctx.approximate("FilterSharpen: inferred unsharp mask (PB4G-Q1)");
+        ctx.approximate("FilterSharpen: inferred unsharp mask");
         return true;
     }
 };

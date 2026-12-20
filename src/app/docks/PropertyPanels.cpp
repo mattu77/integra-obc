@@ -9,6 +9,9 @@
 #include "engine/CommandBackend.h"
 #include "gh/GhRecords.h"
 #include "model/MediaAssets.h"
+#include "props/EditorForm.h"
+#include "help/HelpIds.h"
+#include "help/HelpMenu.h"
 #include "model/TreeCommands.h"
 #include "props/PropWidgets.h"
 
@@ -547,6 +550,28 @@ bool ContainerPanel::openProperty(const QString &path)
     return true;
 }
 
+bool ContainerPanel::showPageForPicture(const QString &path, EditorKind kind, const QString &typeId)
+{
+    if (m_selection.isEmpty())
+        return false;
+    releaseSubscenePage();
+    const QString c = cmd::loc(m_selection.first());
+    const QList<Target> targets{{m_ctx.engine->sceneHandle(), c, c + u'*' + path}};
+    ui::EditorPage *page = ui::createEditorPage(m_ctx, kind, targets, typeId);
+    if (page->model()) {
+        page->model()->setPictureMode(true);
+        if (page->form())
+            page->form()->updateFromModel();
+    }
+    m_placeholder->hide();
+    m_scroll->show();
+    m_scroll->setWidget(page); // deletes the previous page
+    m_page = page;
+    m_pageKey.clear(); // the next buildPage() makes the real page again
+    emit editorChanged();
+    return true;
+}
+
 void ContainerPanel::choosePage()
 {
     // Keep the editor kind when the new primary has it, else Transformation (ui §1.2).
@@ -622,6 +647,10 @@ void ContainerPanel::buildPage()
         return;
     }
     page = ui::createEditorPage(m_ctx, kind, targets, plugin ? pluginIdOf(primary) : primary.typeId);
+    if (plugin)
+        help::setHelpId(page, help::pluginAnchor(pluginIdOf(primary))); // its entry of the plugin reference
+    else if (const QString anchor = help::propertyPageAnchor(editorKindName(kind)); !anchor.isEmpty())
+        help::setHelpId(page, anchor); // F1 on the page opens its section of the manual
     connect(page, &ui::EditorPage::statusMessage, this, &ContainerPanel::statusMessage);
     m_scroll->setWidget(page); // deletes the previous page
     m_page = page;
@@ -664,6 +693,7 @@ CameraPanel::CameraPanel(ui::PanelContext ctx, QWidget *parent)
 {
     setObjectName(QStringLiteral("propertyBody"));
     setAttribute(Qt::WA_StyledBackground, true);
+    help::setHelpId(this, help::id::EditorPropsCamera);
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(4, 4, 4, 4);
     auto *scroll = makeScroll(this);
@@ -981,7 +1011,8 @@ LightPanel::LightPanel(ui::PanelContext ctx, QWidget *parent)
     setAttribute(Qt::WA_StyledBackground, true);
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(4, 4, 4, 4);
-    m_note = new QLabel(tr("Viz Engine scenes use Light plugins on containers."), this);
+    help::setHelpId(this, help::id::EditorPropsLight);
+    m_note = new QLabel(tr("Modern scenes use Light plugins on containers."), this);
     m_note->setObjectName(QStringLiteral("editorNote"));
     m_note->setWordWrap(true);
     m_note->hide();
@@ -1214,6 +1245,7 @@ ScenePanel::ScenePanel(ui::PanelContext ctx, QWidget *parent)
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(4, 4, 4, 4);
     lay->setSpacing(4);
+    help::setHelpId(this, help::id::EditorPropsScene);
     // The former scene information, as a small header (ui §10).
     m_name = new QLabel(QStringLiteral("–"), this);
     m_name->setObjectName(QStringLiteral("sceneTitle"));
@@ -1273,6 +1305,7 @@ void ScenePanel::rebuildScriptPage()
         return;
     }
     m_scriptPage = new ui::PluginPage(m_ctx, ui::PluginPage::ScriptParameters{true}, m_scene);
+    help::setHelpId(m_scriptPage, help::id::EditorScriptsParameters);
     m_scriptScroll->setWidget(m_scriptPage); // deletes the previous widget
 }
 
@@ -1362,7 +1395,7 @@ void ScenePanel::buildPanels()
         // Renderer Version/Conversion (ui/property-editors.md §10.1): the pipeline switch. The
         // original's Convert Classic Features buttons are left out (OBC: removed, user decision 2026-11-20).
         f->beginSection(tr("Renderer Version/Conversion"));
-        f->addSegmented(QStringLiteral("RENDERENGINE_VERSION"), tr("Render Engine"));
+        f->addSegmented(QStringLiteral("RENDERENGINE_VERSION"), tr("Renderer")); // the undo step keeps the field's name, Render Engine
         f->endSection();
         f->onUpdate([this, m] {
             const QString v = m->value(QStringLiteral("RENDERENGINE_VERSION")).value.toString().trimmed();
@@ -1518,11 +1551,21 @@ void ScenePanel::buildPanels()
     m_stack->addWidget(m_scriptScroll);
 }
 
+// The pipeline as the GUI names it (Legacy / Modern).
+static QString pipelineName(const QString &renderEngine)
+{
+    if (renderEngine == QLatin1String("V3"))
+        return QObject::tr("Legacy");
+    if (renderEngine == QLatin1String("V4"))
+        return QObject::tr("Modern");
+    return renderEngine.isEmpty() ? QStringLiteral("–") : renderEngine;
+}
+
 void ScenePanel::setScene(const QString &handle, const QString &name, const QString &renderEngine, const QString &editor)
 {
     m_name->setText(name.isEmpty() ? QStringLiteral("–") : name);
     m_info->setText(handle.isEmpty() ? QString()
-                                     : tr("%1  ·  %2  ·  %3").arg(handle, renderEngine.isEmpty() ? QStringLiteral("–") : renderEngine,
+                                     : tr("%1  ·  %2  ·  %3").arg(handle, pipelineName(renderEngine),
                                                                   editor.isEmpty() ? QStringLiteral("–") : editor));
     m_renderEngine = renderEngine;
     m_editor = editor;
@@ -1552,7 +1595,7 @@ void ScenePanel::setRenderEngine(const QString &renderEngine)
         return;
     m_renderEngine = renderEngine;
     if (!m_scene.isEmpty())
-        m_info->setText(tr("%1  ·  %2  ·  %3").arg(m_scene, renderEngine, m_editor.isEmpty() ? QStringLiteral("–") : m_editor));
+        m_info->setText(tr("%1  ·  %2  ·  %3").arg(m_scene, pipelineName(renderEngine), m_editor.isEmpty() ? QStringLiteral("–") : m_editor));
     // The pipeline-dependent rows (Key Render Mode, …) follow the new value.
     if (!m_scene.isEmpty())
         refreshVisible(false);

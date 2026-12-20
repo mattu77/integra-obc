@@ -38,7 +38,7 @@ public:
     void onButton(obc::Context &ctx, uint32_t index)
     {
         if (index == P_Connect && ctx.params().i(P_type) == 1)
-            ctx.approximate("DataFeedback: Connect opens no TCP connection in OBC (PB4K-Q3)");
+            ctx.approximate("DataFeedback: Connect opens no TCP connection in OBC");
     }
 };
 

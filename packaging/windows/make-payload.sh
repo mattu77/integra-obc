@@ -13,6 +13,10 @@ for c in obc-renderer obc-editor obc-db obc-control plugins; do
 done
 cp packaging/windows/*.ico "$OUT/"
 rm -rf "$OUT/share/applications" "$OUT/share/icons" "$OUT/share/obc/systemd"
+# share/obc/manual stays: the user manual (configure the build with -DOBC_BUILD_MANUAL=ON, pandoc
+# from MSYS2: pacman -S mingw-w64-ucrt-x86_64-pandoc, or any pandoc on PATH; the programs find it
+# as <bin>/../share/obc/manual).
+[ -f "$OUT/share/obc/manual/index.html" ] || echo "make-payload: warning: no user manual in the payload (pandoc missing?)" >&2
 bin=$OUT/bin
 for e in obc-editor obc-renderer obc-db obc-db-tray obc-control; do
     windeployqt6 --release --no-translations --dir "$bin" "$bin/$e.exe" >/dev/null

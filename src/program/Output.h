@@ -1,6 +1,6 @@
 // The output interface of the program channel (specs/output/outputs.md OO§1):
 // what an output asks from the render thread each frame, the frame it gets,
-// its status. Implementations live in obcoutput (window; NDI, SRT/RTMP in
+// its status. Implementations live in obcoutput (window; SRT/RTMP in
 // O3/O4; SDI later) and here (the capture consumer).
 #pragma once
 
@@ -21,7 +21,7 @@ class QRhiTexture;
 namespace obc::program {
 
 enum class Clocking {
-    Paced,        // consumes frames at the program clock (NDI, streams, a window that is not master)
+    Paced,        // consumes frames at the program clock (streams, a window that is not master)
     ProvidesClock // can be the master clock (a vsync'd window, later an SDI board)
 };
 
@@ -82,8 +82,8 @@ class Output
 {
 public:
     virtual ~Output() = default;
-    virtual QString id() const = 0;   // "window1", "ndi", "srt1" (the configuration section)
-    virtual QString kind() const = 0; // "window", "ndi", "srt", "rtmp", "capture"
+    virtual QString id() const = 0;   // "window1", "srt1" (the configuration section)
+    virtual QString kind() const = 0; // "window", "srt", "rtmp", "capture"
     virtual Clocking clocking() const = 0;
     virtual OutputRequest request(const VideoFormat &) const = 0;
 

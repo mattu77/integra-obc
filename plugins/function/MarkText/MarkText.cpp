@@ -69,12 +69,12 @@ public:
         }
         if (any) {
             m_bars = tt::markBars(chars, marks, p.b(P_m_iSpace));
-            ctx.approximate("MarkText: the highlight bar is not drawn (no draw hook for extra geometry, SK-Q23)");
+            ctx.approximate("MarkText: the highlight bar is not drawn (no draw hook for extra geometry)");
         } else {
             m_bars.clear();
         }
         if (p.b(P_m_iCase))
-            ctx.approximate("MarkText: Case Insensitive has no effect, as measured (PB4D-Q7)");
+            ctx.approximate("MarkText: Case Insensitive has no effect, as measured");
         return OBC_OK;
     }
 

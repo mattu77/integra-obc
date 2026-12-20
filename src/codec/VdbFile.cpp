@@ -41,6 +41,31 @@ std::optional<VersionUnit> VersionUnit::parse(QByteArrayView bytes)
     return v;
 }
 
+QString VersionUnit::lastVizVersion() const
+{
+    for (const Note &n : notes) {
+        if (n.text.contains(";archive="))
+            continue;
+        QByteArray app, ver;
+        for (const QByteArray &part : n.text.split(';')) {
+            const QByteArray t = part.trimmed();
+            if (t.startsWith("app="))
+                app = t.mid(4).trimmed();
+            else if (t.startsWith("ver="))
+                ver = t.mid(4).trimmed();
+        }
+        if (app.compare("viz", Qt::CaseInsensitive) == 0 && !ver.isEmpty())
+            return QString::fromLatin1(ver);
+    }
+    return {};
+}
+
+QString VersionUnit::lastVizVersion(QByteArrayView unitBytes)
+{
+    const auto v = parse(unitBytes);
+    return v ? v->lastVizVersion() : QString();
+}
+
 QByteArray VersionUnit::serialize() const
 {
     ByteWriter w;

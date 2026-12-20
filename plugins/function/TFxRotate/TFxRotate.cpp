@@ -55,9 +55,9 @@ public:
             ctx.setCharFx(self, uint32_t(i), fx);
         }
         if (approx)
-            ctx.approximate("TFxRotate: Random order / sorted text order (PB4A-Q7, Q8)");
+            ctx.approximate("TFxRotate: Random order / sorted text order");
         if (ctx.renderEngine() == OBC_ENGINE_V4)
-            ctx.approximate("TFxRotate in a V4 text: the V3 model at draw time (PB4A-Q4)");
+            ctx.approximate("TFxRotate in a V4 text: the V3 model at draw time");
         return OBC_OK;
     }
 };

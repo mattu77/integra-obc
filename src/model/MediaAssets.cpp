@@ -1,10 +1,13 @@
 #include "MediaAssets.h"
 
+#include <QHash>
+
 #include "TreeCommands.h"
 
 #include "engine/CommandBackend.h"
 #include "engine/ReplyParser.h"
 
+#include <QHash>
 #include <QRegularExpression>
 
 namespace obc {
@@ -179,6 +182,27 @@ QString imageDisplayName(const QString &image)
     return image.startsWith(QLatin1String("IMAGE*")) ? image.mid(6) : image;
 }
 
+QString enumLabel(const QString &value)
+{
+    static const QHash<QString, QString> labels{
+        {QStringLiteral("DVE_FOLLOWS_OBJECT"), QStringLiteral("DVE follows object")},
+        {QStringLiteral("OBJECT_FOLLOWS_DVE"), QStringLiteral("Object follows DVE")},
+        {QStringLiteral("SCALE_TO_FIT_MAX"), QStringLiteral("Scale to fit (whole picture)")},
+        {QStringLiteral("SCALE_TO_FIT_MIN"), QStringLiteral("Scale to fit (cover)")},
+        {QStringLiteral("MZONE"), QStringLiteral("MZone")},
+        {QStringLiteral("LV"), QStringLiteral("LV")},
+        {QStringLiteral("GREENSCREEN"), QStringLiteral("Green screen")},
+        {QStringLiteral("BLUESCREEN"), QStringLiteral("Blue screen")},
+    };
+    if (const auto it = labels.constFind(value); it != labels.cend())
+        return *it;
+    // SCALE_TO_FILL → "Scale to fill"
+    QString out = value.toLower().replace(u'_', u' ');
+    if (!out.isEmpty())
+        out[0] = out[0].toUpper();
+    return out;
+}
+
 const QList<PanelField> &panelFields()
 {
     static const QList<PanelField> f{
@@ -211,10 +235,10 @@ const QList<PanelField> &panelFields()
         {"CONTENT*CROP_TOP", "Crop top", "Content", PanelField::Float, nullptr, "0"},
         {"CONTENT*CROP_BOTTOM", "Crop bottom", "Content", PanelField::Float, nullptr, "0"},
         {"CONTENT*ZOOM_MODE", "Zoom mode", "Content", PanelField::Enum, "ORIGINAL SCALE_TO_FILL SCALE_TO_FIT_MAX SCALE_TO_FIT_MIN"},
-        {"CONTENT*BORDER*COLOR", "Border colour", "Content", PanelField::Color},
+        {"CONTENT*BORDER*COLOR", "Border Color", "Content", PanelField::Color},
         {"CONTENT*BORDER*ALPHA", "Border alpha", "Content", PanelField::Float, nullptr, "100"},
         {"KEYING_MODE", "Keying mode", "Keyer", PanelField::Enum, "INACTIVE CHROMA LUMA MZONE LV EXTERNAL COLOR_DIFFERENCE EXTERNAL_PROCESSED_FOREGROUND"},
-        {"KEYER_COLOR_MODE", "Matte colour mode", "Keyer", PanelField::Enum, "GREENSCREEN BLUESCREEN EXTERNAL_MATTE"},
+        {"KEYER_COLOR_MODE", "Matte color mode", "Keyer", PanelField::Enum, "GREENSCREEN BLUESCREEN EXTERNAL_MATTE"},
         {"KEYER_U", "U", "Keyer", PanelField::Float},
         {"KEYER_V", "V", "Keyer", PanelField::Float},
         {"PRIMARY_CC_MODE", "Mode", "Color Correction", PanelField::Enum, "OFF MASTER"},

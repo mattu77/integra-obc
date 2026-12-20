@@ -25,7 +25,7 @@ public:
     }
     static const obc::ParamList &params() { return obc::plugins::SoftClip::params(); }
 
-    void onLoad(obc::Context &ctx) { ctx.approximate("SoftClip: clip playback is not available (SK-Q18); the stored texture is drawn"); }
+    void onLoad(obc::Context &ctx) { ctx.approximate("SoftClip: clip playback is not available; the stored texture is drawn"); }
 };
 
 } // namespace

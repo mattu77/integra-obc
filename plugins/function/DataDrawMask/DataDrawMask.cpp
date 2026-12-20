@@ -34,7 +34,7 @@ public:
     {
         if (!m_noted) { // once per instance: the effect is not modelled
             m_noted = true;
-            ctx.approximate("DataDrawMask: the draw mask target is not known (PB4K-Q5)");
+            ctx.approximate("DataDrawMask: the draw mask target is not known");
         }
     }
 

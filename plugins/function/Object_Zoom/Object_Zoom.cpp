@@ -64,7 +64,7 @@ public:
         t.scaling = OBCVec3{r.scale, r.scale, r.scale};
         ctx.setTransform(target, OBC_TF_POSITION | OBC_TF_ROTATION | OBC_TF_SCALING, t);
         if (r.approximate)
-            ctx.approximate("Object_Zoom: offsets outside camera space are approximate (PB4E-Q4)");
+            ctx.approximate("Object_Zoom: offsets outside camera space are approximate");
         return OBC_OK;
     }
 };

@@ -12,6 +12,7 @@
 #include <QWidget>
 
 class QCheckBox;
+class QLabel;
 class QLineEdit;
 class QSpinBox;
 class QTableWidget;
@@ -29,6 +30,8 @@ public:
     bool obcPlayers() const { return m_obc; }
     QLineEdit *rootEdit() const { return m_root; }
     QLineEdit *aliasesEdit() const { return m_aliases; }
+    // The line beside Apply: the renderer's answer to the last Apply.
+    QLabel *resultLabel() const { return m_result; }
     QSpinBox *channelsSpin() const { return m_channels; }
     QTableWidget *table() const { return m_table; }
     // Sends the edited settings (SET, then the values read back).
@@ -57,6 +60,7 @@ private:
     QSpinBox *m_buffer = nullptr;
     QCheckBox *m_loadOnSceneLoad = nullptr;
     QTableWidget *m_table = nullptr;
+    QLabel *m_result = nullptr;
     QTimer *m_poll = nullptr;
     QHash<QString, QString> m_applied;
     QSpinBox *m_channel = nullptr; // mirror

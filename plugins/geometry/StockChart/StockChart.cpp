@@ -109,13 +109,13 @@ public:
                 b1 = h;
                 drawUpper = false;
                 lowerTo = o;
-                m.note = "StockChart: DrawOpen / DrawClose 0 approximate (PB4M-Q11)";
+                m.note = "StockChart: DrawOpen / DrawClose 0 approximate";
             } else if (!p.b(P_DrawClose)) { // [I] the mirror
                 b0 = l;
                 b1 = o;
                 drawLower = false;
                 upperFrom = c;
-                m.note = "StockChart: DrawOpen / DrawClose 0 approximate (PB4M-Q11)";
+                m.note = "StockChart: DrawOpen / DrawClose 0 approximate";
             }
             if (b1 > b0)
                 box(m, bx0, bx1, b0, b1, 0, 0, colors ? &body : nullptr);

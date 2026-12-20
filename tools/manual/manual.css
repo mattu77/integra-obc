@@ -1,0 +1,21 @@
+/* The HTML manual of Integra OBC: in a web browser (OBC Database serves it at /manual/)
+   and in the programs' help viewer (QTextBrowser, which reads a subset of CSS). No colours
+   for the page itself, so that it follows the viewer's light or dark palette. */
+body { font-family: sans-serif; line-height: 1.45; max-width: 60em; margin: 0 auto; padding: 0 1em 2em 1em; }
+h1 { font-size: 1.8em; margin-top: 0.6em; }
+h2 { font-size: 1.4em; margin-top: 1.4em; }
+h3 { font-size: 1.15em; margin-top: 1.2em; }
+h4 { font-size: 1em; margin-top: 1em; }
+.header-section-number { color: #7f8a96; margin-right: 0.3em; }
+nav.manual-nav { font-size: 0.9em; margin: 0.8em 0; }
+nav.manual-nav.bottom { margin-top: 2.5em; border-top: 1px solid #8f969e; padding-top: 0.5em; }
+div.chapter-toc { border: 1px solid #8f969e; padding: 0.2em 1em; margin: 1em 0; }
+img { max-width: 100%; height: auto; }
+figure { margin: 1em 0; }
+figcaption { font-style: italic; font-size: 0.9em; }
+code { font-family: monospace; }
+pre { font-family: monospace; border: 1px solid #8f969e; padding: 0.5em; overflow-x: auto; }
+table { border-collapse: collapse; margin: 0.8em 0; }
+th, td { border: 1px solid #8f969e; padding: 0.25em 0.6em; vertical-align: top; text-align: left; }
+.todo { font-style: italic; color: #b07a20; }
+kbd { font-family: monospace; border: 1px solid #8f969e; padding: 0 0.25em; }

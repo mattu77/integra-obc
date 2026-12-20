@@ -1,4 +1,4 @@
-/* OBC Plugin SDK: the C ABI, version 1.18 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
+/* OBC Plugin SDK: the C ABI, version 1.20 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
  * table, OBCCallbacks.on_data / adjust_texture and OBC_CLASS_ADJUST_CHILDREN, SKA§13; 1.2 appends the
  * per-character text interface, TEXT version 2, SKA§14 / SK-Q22; 1.3 appends the draw-time colour hook
  * adjust_color and the SCEN version 3 tree edits (copy_node, remove_node, set_name, add_function),
@@ -21,8 +21,11 @@
  * SCEN version 9 (create_node, set_classic_text: containers a plugin makes) and the stored FONT kind 14,
  * SKA§26 / PB4M; 1.16 appends SCEN version 10 (set_skin, SKA§28); 1.17 appends SCEN version 11 (frame_aspect,
  * frame_position) and PARM version 3 (set_saved_number), SKA§29 / PSH§2; 1.18 appends stage template 3
- * (the texel hook obc_stage_texel, GSTG version 2; no struct changed), SKA§30 / PSH§1, PB4G§2.1; 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
- * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.17 keep loading).
+ * (the texel hook obc_stage_texel, GSTG version 2; no struct changed), SKA§30 / PSH§1, PB4G§2.1; 1.19 appends
+ * stage template 4 (the classic texture units obc_stage_unit_present / obc_stage_unit_texture and the
+ * material alpha, GSTG version 3; no struct changed), SKA§31 / MTX§6; 1.20 appends the class flag
+ * OBC_CLASS_STAGE_ALPHA (a shader stage that lowers the drawing's alpha), SKA§32 / PSH§0.1; 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
+ * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.19 keep loading).
  *
  * Plain C99, includes only <stdint.h> and <stddef.h>. A plugin module exports exactly
  * the three entry points of SKA§1 and talks to the host only through the interface
@@ -42,7 +45,7 @@ extern "C" {
 #endif
 
 #define OBC_PLUGIN_ABI_MAJOR 1
-#define OBC_PLUGIN_ABI_MINOR 18
+#define OBC_PLUGIN_ABI_MINOR 20
 #define OBC_ABI_VERSION(maj, min) (((uint32_t)(maj) << 16) | (uint32_t)(min))
 #define OBC_MAKE_VERSION(maj, min, patch) (((uint32_t)(maj) << 16) | ((uint32_t)(min) << 8) | (uint32_t)(patch))
 #ifndef OBC_VERSION /* the OBC sources define their own release string under this name */
@@ -165,8 +168,11 @@ enum OBCClassFlags {
     OBC_CLASS_ADJUST_CHILDREN = 1u << 6,  /* ABI 1.1: the draw-time hooks (adjust_matrix, adjust_alpha,
                                              adjust_texture, adjust_color) are also called for every direct
                                              child of the owner, with that child as `owner` (SK-Q16) */
-    OBC_CLASS_OWN_INFO = 1u << 7          /* ABI 1.8: the stored block has no trailing INFO entry; a declared
+    OBC_CLASS_OWN_INFO = 1u << 7,         /* ABI 1.8: the stored block has no trailing INFO entry; a declared
                                              INFO parameter is stored at its own place (PB4I§1) */
+    OBC_CLASS_STAGE_ALPHA = 1u << 8       /* ABI 1.20: the shader stage can lower the drawing's alpha below what
+                                             the host computed (a mask, a keyer): a drawing it shades is drawn
+                                             with the blended items (SKA§32) */
 };
 
 enum OBCEngine { OBC_ENGINE_V3 = 1u << 0, OBC_ENGINE_V4 = 1u << 1 };

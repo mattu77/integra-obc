@@ -33,6 +33,67 @@ target_compile_options(tst_update_check PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-
 add_test(NAME tst_update_check COMMAND tst_update_check)
 set_tests_properties(tst_update_check PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The user manual in the programs (docs/manual, src/help): the help viewer opens the generated
+# HTML at every context-help id, the anchors, links and pictures resolve, F1 opens the focused
+# panel's page. Skips when the manual is not built (no pandoc).
+add_executable(tst_manual tst_manual.cpp)
+target_link_libraries(tst_manual PRIVATE obchelp Qt6::Test Qt6::Widgets)
+target_compile_definitions(tst_manual PRIVATE OBC_MANUAL_BUILD_DIR="${OBC_MANUAL_BUILD_DIR}"
+    OBC_SOURCE_DIR="${PROJECT_SOURCE_DIR}" OBC_MANUAL_BUILT=$<BOOL:${OBC_MANUAL_BUILT}>
+    OBC_PLUGIN_BUILD_DIR="${CMAKE_BINARY_DIR}/plugins")
+target_compile_options(tst_manual PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+if(TARGET obc_manual)
+    add_dependencies(tst_manual obc_manual)
+endif()
+add_test(NAME tst_manual COMMAND tst_manual)
+set_tests_properties(tst_manual PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The command-line reference (docs/manual/command-line.md): every option the installed
+# programs print with --help is in the chapter (tools/manual/command-line.py makes its tables).
+add_executable(tst_manual_cli tst_manual_cli.cpp)
+target_link_libraries(tst_manual_cli PRIVATE Qt6::Test Qt6::Core)
+target_compile_options(tst_manual_cli PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+target_compile_definitions(tst_manual_cli PRIVATE OBC_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+foreach(_cli IN ITEMS obc-editor:OBC_EDITOR_EXE obc-renderer:OBC_RENDERER_EXE obc-db:OBC_DB_EXE obc-db-tray:OBC_DB_TRAY_EXE
+                      obc-control:OBC_CONTROL_EXE obc-plugin-check:OBC_PLUGIN_CHECK_EXE)
+    string(REPLACE ":" ";" _pair "${_cli}")
+    list(GET _pair 0 _target)
+    list(GET _pair 1 _define)
+    if(TARGET ${_target})
+        target_compile_definitions(tst_manual_cli PRIVATE ${_define}="$<TARGET_FILE:${_target}>")
+        add_dependencies(tst_manual_cli ${_target})
+    else()
+        target_compile_definitions(tst_manual_cli PRIVATE ${_define}="")
+    endif()
+endforeach()
+add_test(NAME tst_manual_cli COMMAND tst_manual_cli)
+set_tests_properties(tst_manual_cli PROPERTIES TIMEOUT 180)
+
+# The Scene Tree's top bar (src/app/OverflowRow.cpp): the buttons that do not fit the dock's
+# width go into a "»" menu; nothing overlaps at the default width or narrower.
+add_executable(tst_overflow_row tst_overflow_row.cpp ${PROJECT_SOURCE_DIR}/src/app/OverflowRow.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/OverflowRow.h)
+target_include_directories(tst_overflow_row PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_overflow_row PRIVATE Qt6::Test Qt6::Widgets)
+target_compile_options(tst_overflow_row PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_overflow_row COMMAND tst_overflow_row)
+set_tests_properties(tst_overflow_row PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The editor's Configuration pages (Clip players, Live Input, Output Formats, Video Output), the
+# compile status of the Script Editor and Font Management's faces against FakeEngine.
+add_executable(tst_config_gui tst_config_gui.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/m6/ClipPlayersPage.cpp ${PROJECT_SOURCE_DIR}/src/app/m6/LiveInputsPage.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/m6/OutputFormatsPage.cpp ${PROJECT_SOURCE_DIR}/src/app/m6/VideoOutputPage.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/m6/FontManagementDock.cpp ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp
+    ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
+set_target_properties(tst_config_gui PROPERTIES AUTORCC ON)
+target_include_directories(tst_config_gui PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(tst_config_gui PRIVATE obccore obchelp bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg)
+target_compile_options(tst_config_gui PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_config_gui COMMAND tst_config_gui)
+set_tests_properties(tst_config_gui PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # --- Tests that need nothing outside the published tree -----------------------------
 # The other tests read the private specification vectors (specs/) and are registered
 # only when that directory is present.
@@ -151,6 +212,17 @@ add_test(NAME tst_softmask_opengl COMMAND tst_softmask)
 set_tests_properties(tst_softmask_opengl PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=opengl")
 add_test(NAME tst_softmask_vulkan COMMAND tst_softmask)
 set_tests_properties(tst_softmask_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# A classic shader stage that lowers alpha (plugins/sdk/api.md SKA§32, render/scene-graph.md RG§2.1):
+# a SoftMask drawing goes with the blended items, so a transparent item behind it shows through its
+# masked part; colour filters stay opaque; the playback fast path agrees.
+obc_add_render_test(tst_stage_alpha obcnative)
+target_sources(tst_stage_alpha PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_stage_alpha PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# The V3 draw sequence (specs/render/scene-graph.md RG§2): opaque and blended items in one
+# far → near sequence, a coplanar opaque item later in the tree over a blended one; V4 unchanged.
+obc_add_render_test(tst_v3_draw_sequence obcnative)
+target_sources(tst_v3_draw_sequence PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_v3_draw_sequence PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
 # Mask Source / Mask Target and the V4 Masking built-in as measured (render/masks.md RK): frames
 # of V3 and V4 scenes against the rule of the layers evaluated on the CPU, the source's alpha
 # threshold, inheritance, the layer budget, the per-sample edge, the editor's view, the Masking
@@ -186,6 +258,18 @@ target_include_directories(tst_textbg_parent PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 obc_add_render_test(tst_noggi_crop obcnative)
 target_sources(tst_noggi_crop PRIVATE NoggiCropTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
 target_include_directories(tst_noggi_crop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# A Noggi with width or height 0 (render/geometry-plugins.md RP§1.2): the size grows to the radii,
+# zero-length edges, nothing without radii; V3 and V4.
+obc_add_render_test(tst_noggi_zero_size obcnative)
+target_sources(tst_noggi_zero_size PRIVATE NoggiZeroSizeTestUtil.h NoggiCropTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_noggi_zero_size PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Expert render modes and the scene depth function by their laws (render/expert-blending.md XB,
+# render/scene-graph.md RG§2.2): commands, stored fields through save and load, pixels.
+obc_add_render_test(tst_expert_render_modes obcnative)
+target_sources(tst_expert_render_modes PRIVATE ExpertBlendTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_expert_render_modes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_expert_render_modes_vulkan COMMAND tst_expert_render_modes)
+set_tests_properties(tst_expert_render_modes_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
 # Scene background, render sequence and camera aspect as measured (render/render-sequence.md RQ§2,
 # §3): fill and key per render sequence in V3 and V4, the background image's key, the camera
 # aspect's projection, stored fields and icon size.
@@ -222,6 +306,14 @@ foreach(t tst_filtercolorbalance tst_filterblur)
     add_test(NAME ${t}_vulkan COMMAND ${t})
     set_tests_properties(${t}_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
 endforeach()
+# Classic multitexturing (render/multitexture.md MTX): the commands and their stored fields, a
+# byte-identical round trip, and frames of V3 scenes against the law on the CPU (inheritance,
+# units 1 – 4 with every environment, INTERPOLATE, MultiTextureBlend); generated images only.
+obc_add_render_test(tst_multitexture obcnative)
+target_sources(tst_multitexture PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_multitexture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_multitexture_opengl COMMAND tst_multitexture)
+set_tests_properties(tst_multitexture_opengl PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=opengl")
 # The classic LINEAR tile of a non-square image (RT§2.2, R-T4) and the unlit classic material's
 # stored colour (RM§3, S§9.1), as measured on 2026-12-16; generated images only.
 obc_add_render_test(tst_classic_tile_unlit obcnative)
@@ -334,11 +426,11 @@ add_executable(tst_shader_editor tst_shader_editor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/docks/PluginOverlay.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/SceneTreeDock.cpp
     ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp ${PROJECT_SOURCE_DIR}/src/app/OverflowRow.cpp
     ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
 set_target_properties(tst_shader_editor PROPERTIES AUTORCC ON)
 target_include_directories(tst_shader_editor PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(tst_shader_editor PRIVATE obccore obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
+target_link_libraries(tst_shader_editor PRIVATE obccore obchelp obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
 add_test(NAME tst_shader_editor COMMAND tst_shader_editor)
 set_tests_properties(tst_shader_editor PROPERTIES TIMEOUT 120
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-shader-editor-xdg;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-shader-editor-xdg;XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/obc-shader-editor-xdg")
@@ -371,7 +463,7 @@ obc_add_test(tst_db_storage obcdb)
 obc_add_test(tst_db_web obcdb)
 obc_add_test(tst_db_rights obcdb)
 obc_add_test(tst_db_daemon obcdb)
-target_compile_definitions(tst_db_daemon PRIVATE OBC_DB_EXE="$<TARGET_FILE:obc-db>")
+target_compile_definitions(tst_db_daemon PRIVATE OBC_DB_EXE="$<TARGET_FILE:obc-db>" OBC_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(tst_db_daemon obc-db)
 set_tests_properties(tst_db_daemon PROPERTIES TIMEOUT 180)
 # A second obc-db that differs in its version text only: the "update" that
@@ -472,7 +564,7 @@ add_executable(tst_assetview tst_assetview.cpp FakeGhHub.h
     ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
 set_target_properties(tst_assetview PROPERTIES AUTORCC ON)
 target_include_directories(tst_assetview PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(tst_assetview PRIVATE obccore Qt6::Test Qt6::Widgets Qt6::Svg)
+target_link_libraries(tst_assetview PRIVATE obccore obchelp Qt6::Test Qt6::Widgets Qt6::Svg)
 target_compile_definitions(tst_assetview PRIVATE OBC_SPECS_DIR="${PROJECT_SOURCE_DIR}/specs")
 add_test(NAME tst_assetview COMMAND tst_assetview)
 set_tests_properties(tst_assetview PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -489,7 +581,7 @@ add_executable(tst_live_editor tst_live_editor.cpp
     ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
 set_target_properties(tst_live_editor PROPERTIES AUTORCC ON)
 target_include_directories(tst_live_editor PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(tst_live_editor PRIVATE obccore obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
+target_link_libraries(tst_live_editor PRIVATE obccore obchelp obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
 add_test(NAME tst_live_editor COMMAND tst_live_editor)
 set_tests_properties(tst_live_editor PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The editor's Image channel pieces (specs/render/image-channels.md IC§5): the Plugins panel's
@@ -502,7 +594,7 @@ add_executable(tst_image_editor tst_image_editor.cpp
     ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
 set_target_properties(tst_image_editor PROPERTIES AUTORCC ON)
 target_include_directories(tst_image_editor PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(tst_image_editor PRIVATE obccore obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
+target_link_libraries(tst_image_editor PRIVATE obccore obchelp obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
 add_test(NAME tst_image_editor COMMAND tst_image_editor)
 set_tests_properties(tst_image_editor PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The editor side of the Global Media Assets panel (specs/ui/global-media-assets.md): the
@@ -515,7 +607,7 @@ add_executable(tst_m6_gma tst_m6_gma.cpp
     ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
 set_target_properties(tst_m6_gma PROPERTIES AUTORCC ON)
 target_include_directories(tst_m6_gma PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(tst_m6_gma PRIVATE obccore obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg)
+target_link_libraries(tst_m6_gma PRIVATE obccore obchelp obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg)
 add_test(NAME tst_m6_gma COMMAND tst_m6_gma)
 set_tests_properties(tst_m6_gma PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The editor's Clip channel pieces (specs/render/clip-channels.md CL§7): the Configuration
@@ -529,7 +621,7 @@ add_executable(tst_clip_editor tst_clip_editor.cpp
     ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
 set_target_properties(tst_clip_editor PROPERTIES AUTORCC ON)
 target_include_directories(tst_clip_editor PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(tst_clip_editor PRIVATE obccore obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg)
+target_link_libraries(tst_clip_editor PRIVATE obccore obchelp obcnativetesting bcfakeengine Qt6::Test Qt6::Widgets Qt6::Svg)
 target_compile_definitions(tst_clip_editor PRIVATE OBC_SPECS_DIR="${PROJECT_SOURCE_DIR}/specs")
 add_test(NAME tst_clip_editor COMMAND tst_clip_editor)
 set_tests_properties(tst_clip_editor PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -721,10 +813,38 @@ set_tests_properties(tst_window_mask_vectors_vulkan PROPERTIES TIMEOUT 900 ENVIR
 obc_add_render_test(tst_textbg_parent_vectors obcnative)
 target_sources(tst_textbg_parent_vectors PRIVATE SoftMaskTestUtil.h)
 target_include_directories(tst_textbg_parent_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# TextBG with the background's own SCALING / CENTER and the panel's SHOW flags against the
+# measurements of 2026-12-18 (plugins/text-functions.md PTX§3.2 checklist 6,
+# vectors/numeric/textbg_own_transform.json).
+obc_add_render_test(tst_textbg_own_transform_vectors obcnative)
+target_sources(tst_textbg_own_transform_vectors PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_textbg_own_transform_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# The classic text's vertical box with a store font, the drop-shadow union and the TextBG
+# values a Viz 3.14 scene stores (render/text.md RX§1.5.7, vectors/numeric/classic_text_vbox.json).
+obc_add_render_test(tst_classic_text_vbox_vectors obcnative)
+target_sources(tst_classic_text_vbox_vectors PRIVATE SoftMaskTestUtil.h)
+target_include_directories(tst_classic_text_vbox_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
 # The Noggi crop against the measurements of 2026-12-16 (render/geometry-plugins.md RP§1.1 step 5).
 obc_add_render_test(tst_noggi_crop_vectors obcnative)
 target_sources(tst_noggi_crop_vectors PRIVATE NoggiCropTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
 target_include_directories(tst_noggi_crop_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# A Noggi with width or height 0 against the measurements of 2026-12-18 (render/geometry-plugins.md
+# RP§1.2, vectors/numeric/noggi_zero_size.json).
+obc_add_render_test(tst_noggi_zero_size_vectors obcnative)
+target_sources(tst_noggi_zero_size_vectors PRIVATE NoggiZeroSizeTestUtil.h NoggiCropTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_noggi_zero_size_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Expert render modes against the measurements of 2026-12-18 (render/expert-blending.md XB§6 step
+# 10, vectors/numeric/expert_blending.json); also through Vulkan.
+obc_add_render_test(tst_expert_blending_vectors obcnative)
+target_sources(tst_expert_blending_vectors PRIVATE ExpertBlendTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_expert_blending_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tst_expert_blending_vectors_vulkan COMMAND tst_expert_blending_vectors)
+set_tests_properties(tst_expert_blending_vectors_vulkan PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=vulkan")
+# The scene depth function against the measurements of 2026-12-18 (render/scene-graph.md RG§2.2,
+# vectors/numeric/depth_function.json).
+obc_add_render_test(tst_depth_function_vectors obcnative)
+target_sources(tst_depth_function_vectors PRIVATE ExpertBlendTestUtil.h MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_depth_function_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
 # Scene background, render sequence and camera aspect against the measurements of 2026-12-16
 # (render/render-sequence.md RQ§4 step 9).
 obc_add_render_test(tst_render_sequence_vectors obcnative)
@@ -748,6 +868,11 @@ target_include_directories(tst_dynamic_texture_vectors PRIVATE ${CMAKE_CURRENT_S
 obc_add_render_test(tst_merged_materials_vectors obcnative)
 target_sources(tst_merged_materials_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
 target_include_directories(tst_merged_materials_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+# Classic multitexturing against the measurements of 2026-12-18 (render/multitexture.md MTX,
+# vectors/numeric/multitexture.json): every V3 case within 1 LSB, the stored fields, GET / SET.
+obc_add_render_test(tst_multitexture_vectors obcnative)
+target_sources(tst_multitexture_vectors PRIVATE MaskTestUtil.h SoftMaskTestUtil.h)
+target_include_directories(tst_multitexture_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
 # FilterColorBalance and FilterBlur against the V3 measurements of 2026-12-16 (PSH§1, PB4G§2.1,
 # vectors/numeric/filtercolorbalance.json, filterblur.json): every measured case; with
 # OBC_FILTER_USER_DB also the user's stored scenes that use them (read only).
@@ -906,6 +1031,7 @@ obc_add_split_test(tst_hub_late_login obcdb)
 # virtual KWin, as a native Wayland client and as an X11 client of its Xwayland.
 obc_add_split_test(tst_view_split obcnativeview obcnativetesting)
 target_sources(tst_view_split PRIVATE ${PROJECT_SOURCE_DIR}/src/app/dialogs/SnapshotDialog.cpp)
+target_link_libraries(tst_view_split PRIVATE obchelp)
 target_include_directories(tst_view_split PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 if(NOT WIN32)
 foreach(variant wayland x11)
@@ -949,8 +1075,9 @@ target_sources(tst_editor_split PRIVATE
     ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/m6/MediaAssetsPanel.cpp ${PROJECT_SOURCE_DIR}/src/app/props/PropWidgets.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/TreeIcons.cpp ${PROJECT_SOURCE_DIR}/src/app/m6/ClipControls.cpp
     ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/docks/SceneTreeDock.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/PluginOverlay.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/PluginsDock.cpp)
-target_link_libraries(tst_editor_split PRIVATE Qt6::GuiPrivate)
+    ${PROJECT_SOURCE_DIR}/src/app/docks/SceneTreeDock.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/PluginOverlay.cpp ${PROJECT_SOURCE_DIR}/src/app/docks/PluginsDock.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/OverflowRow.cpp)
+target_link_libraries(tst_editor_split PRIVATE obchelp Qt6::GuiPrivate)
 target_compile_definitions(tst_editor_split PRIVATE OBC_EDITOR_EXE="$<TARGET_FILE:obc-editor>")
 add_dependencies(tst_editor_split obc-editor)
 if(NOT WIN32)

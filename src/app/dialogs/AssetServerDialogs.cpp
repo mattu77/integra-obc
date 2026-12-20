@@ -1,4 +1,5 @@
 #include "AssetServerDialogs.h"
+#include "help/HelpMenu.h"
 
 #include "Theme.h"
 #include "assets/ServerTreeModel.h"
@@ -117,6 +118,7 @@ LoginDialog::LoginDialog(AssetServerClient *client, const AssetServerSettings &s
     , m_settings(settings)
 {
     setWindowTitle(tr("Asset Server Login"));
+    help::setHelpId(this, help::id::EditorLogin);
     setWindowIcon(theme::icon(QStringLiteral("database")));
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(16, 14, 16, 12);
@@ -261,6 +263,7 @@ SaveSceneDialog::SaveSceneDialog(AssetServerClient *client, const QString &folde
     , m_folderPath(folderPath)
 {
     setWindowTitle(tr("Save Scene As"));
+    help::setHelpId(this, help::id::EditorSaveScene);
     auto *lay = new QVBoxLayout(this);
     lay->addWidget(new QLabel(tr("Folder on the asset server:"), this));
     m_model = new ServerTreeModel(client, this);

@@ -193,6 +193,7 @@ private:
     void readHandles(const QString &key, const QString &keyClass, const QString &channelClass,
                      const std::shared_ptr<QHash<QString, BezierHandle>> &out);
     void readKeys(int gen, const QString &channel, int start, int batch);
+    void readCountedKeys(int gen, const QString &channel, int count, const QString &lastKey, int probe);
     void readDone(int gen);
     void finishRead(int gen);
     void poll();

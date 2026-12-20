@@ -53,7 +53,7 @@ public:
             fx.hasColor = true;
         }
         if (r > 0 || approx)
-            ctx.approximate("CFxJitterColor: own random generator (PB4A-Q7)");
+            ctx.approximate("CFxJitterColor: own random generator");
         return OBC_OK;
     }
 

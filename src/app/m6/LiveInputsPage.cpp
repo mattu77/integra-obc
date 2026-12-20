@@ -2,6 +2,8 @@
 
 #include "engine/CommandBackend.h"
 #include "engine/ReplyParser.h"
+#include "help/HelpIds.h"
+#include "help/HelpMenu.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -110,12 +112,23 @@ void LiveInputsPage::buildObc()
     }
     lay->addWidget(m_table, 1);
     auto *buttons = new QHBoxLayout;
-    buttons->addStretch(1);
+    m_result = new QLabel(this);
+    m_result->setObjectName(QStringLiteral("liveApplyResult"));
+    m_result->setWordWrap(true);
+    buttons->addWidget(m_result, 1);
     auto *applyBtn = new QPushButton(tr("Apply"), this);
     applyBtn->setObjectName(QStringLiteral("apply"));
     buttons->addWidget(applyBtn);
     lay->addLayout(buttons);
     connect(applyBtn, &QPushButton::clicked, this, &LiveInputsPage::apply);
+    // The renderer's answer to Apply and to the options: what was applied, or why not.
+    connect(this, &LiveInputsPage::applied, this, [this](int channel, bool ok, const QString &message) {
+        if (channel <= 0)
+            m_result->setText(message);
+        else
+            m_result->setText(ok ? tr("Live%1: applied").arg(channel) : tr("Live%1: not applied: %2").arg(channel).arg(message.trimmed()));
+        m_result->setStyleSheet(ok ? QStringLiteral("color: #8cd86c;") : QStringLiteral("color: #ff7a7a;"));
+    });
     connect(m_inactive, &QComboBox::activated, this, [this] {
         if (m_link)
             m_link->send(QStringLiteral("CONFIGURATION*OBC_LIVEIN*INACTIVE_MODE SET ") + m_inactive->currentData().toString());
@@ -155,12 +168,14 @@ void LiveInputsPage::reload()
 
 void LiveInputsPage::apply()
 {
-    if (!m_link)
+    if (!m_link || !m_obc)
         return;
+    bool any = false;
     for (int n = 1; n <= Channels; ++n) {
         QLineEdit *e = sourceEdit(n);
         if (!e || e->text().trimmed() == m_applied.value(n))
             continue;
+        any = true;
         const QString v = e->text().trimmed();
         // Quoted: device names and URLs may hold spaces.
         m_link->send(key(n, "SOURCE") + QStringLiteral(" SET ") + ReplyParser::quote(v), this, [this, n, v](const EngineReply &r) {
@@ -173,6 +188,8 @@ void LiveInputsPage::apply()
             pollStatus();
         });
     }
+    if (!any)
+        emit applied(0, true, tr("Nothing changed"));
 }
 
 void LiveInputsPage::pollStatus()
@@ -238,13 +255,14 @@ void LiveInputsPage::editOptions(int n)
     if (!m_link)
         return;
     // The other keys of the channel (LS§2), read now, each changed one SET.
-    static const char *const keys[] = {"WIDTH", "HEIGHT", "FPS", "PIXELFORMAT", "INPUTFORMAT", "LATENCY", "DEINTERLACE", "RECONNECT"};
+    static const char *const keys[] = {"WIDTH", "HEIGHT", "FPS", "PIXELFORMAT", "INPUTFORMAT", "LATENCY", "LOOP", "DEINTERLACE", "RECONNECT"};
     static const char *const labels[] = {"Capture width (0: default)", "Capture height", "Capture rate (0: default)", "Device pixel format",
                                          "Demuxer (empty: detect)", "Stream buffering ms (-1: default)",
-                                         "Deinterlace (auto/on/off)", "Seconds between reconnects"};
+                                         "Loop a file source (true/false)", "Deinterlace (auto/on/off)", "Seconds between reconnects"};
     auto *dlg = new QDialog(this);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setWindowTitle(tr("Live%1 options").arg(n));
+    help::setHelpId(dlg, help::id::EditorConfigLiveInput);
     auto *form = new QFormLayout(dlg);
     auto edits = std::make_shared<QHash<QString, QLineEdit *>>();
     auto values = std::make_shared<QHash<QString, QString>>();
@@ -279,7 +297,7 @@ void LiveInputsPage::buildMirror()
 {
     // The original Viz Engine's keys (LI§2.8), read only: OBC does not change its configuration.
     auto *lay = new QVBoxLayout(this);
-    auto *note = new QLabel(tr("The engine's live input configuration, read only. Change it in the engine's own configuration."), this);
+    auto *note = new QLabel(tr("The Renderer's live input configuration, read only. Change it in the Renderer's own configuration."), this);
     note->setWordWrap(true);
     note->setStyleSheet(QStringLiteral("color: #9a9ea3;"));
     lay->addWidget(note);

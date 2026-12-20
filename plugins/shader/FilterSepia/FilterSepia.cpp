@@ -33,7 +33,7 @@ public:
         const float rows[12] = {float(p.f(P_Desaturation) / 100), float(p.f(P_Tone) / 100), 0, 0, l.r, l.g, l.b, l.a, d.r, d.g, d.b, d.a};
         for (int k = 0; k < 12; ++k)
             out.uniforms[k] = rows[k];
-        ctx.approximate("FilterSepia: inferred colour maths (PB2-Q3)");
+        ctx.approximate("FilterSepia: inferred colour maths");
         return true;
     }
 };

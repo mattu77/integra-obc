@@ -162,7 +162,7 @@ void PreviewDock::setInSync(bool on, const QString &why)
     m_inSync = on;
     m_resync->setVisible(!on && !m_loading);
     if (on)
-        m_status->setText(tr("OBC Renderer — in sync with the engine"));
+        m_status->setText(tr("OBC Renderer preview — in sync with the connected Renderer"));
     else if (m_loading)
         m_status->setText(tr("Loading the scene from the asset server…"));
     else

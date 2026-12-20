@@ -4,6 +4,8 @@
 
 #include "DbServer.h"
 #include "DbStore.h"
+#include "help/ManualIndex.h"
+#include "help/ManualLocator.h"
 
 #include <QFile>
 #include <QLoggingCategory>
@@ -206,10 +208,62 @@ HttpResponse DbWeb::handle(const HttpRequest &r)
     return staticFile(r);
 }
 
+// The user manual (docs/manual), installed next to the programs (src/help/ManualLocator):
+// /manual/<page>, /manual/images/<picture>, and /manual/go/<id>, which answers with the page
+// that holds the anchor <id> (the web interface's Help button opens the current page's id).
+// No session needed, as for the interface's own files.
+static HttpResponse manualFile(const HttpRequest &r)
+{
+    const QString dir = obc::manual::manualDir();
+    if (dir.isEmpty())
+        return HttpResponse::text(404, "the manual is not installed\n");
+    QString rel = r.path.mid(int(qstrlen("/manual/")));
+    if (rel.startsWith(QLatin1String("go/"))) {
+        static const obc::manual::ManualIndex index = [&dir] {
+            obc::manual::ManualIndex i;
+            i.load(dir);
+            return i;
+        }();
+        const QString id = rel.mid(3);
+        const QString file = index.fileOf(id);
+        HttpResponse resp = HttpResponse::text(302, "", "text/plain");
+        resp.addHeader("Location", file.isEmpty() ? QByteArray("/manual/index.html")
+                                                  : (QStringLiteral("/manual/") + file + u'#' + id).toUtf8());
+        return resp;
+    }
+    if (rel.isEmpty())
+        rel = QStringLiteral("index.html");
+    QString sub;
+    if (rel.startsWith(QLatin1String("images/"))) {
+        sub = QStringLiteral("images/");
+        rel = rel.mid(7);
+    }
+    static const QRegularExpression safe(QStringLiteral("^[a-z0-9][a-z0-9._-]*$"));
+    if (!safe.match(rel).hasMatch() || rel.contains(QLatin1String("..")))
+        return HttpResponse::text(404, "not found\n");
+    QFile f(dir + u'/' + sub + rel);
+    if (!f.open(QIODevice::ReadOnly))
+        return HttpResponse::text(404, "not found\n");
+    HttpResponse resp = HttpResponse::text(200, f.readAll(), rel.endsWith(QLatin1String(".pdf")) ? QByteArray("application/pdf") : mimeOf(rel));
+    if (rel.endsWith(QLatin1String(".html")))
+        resp.addHeader("Content-Security-Policy",
+                       "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; "
+                       "frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    resp.addHeader("Cache-Control", "no-cache");
+    return resp;
+}
+
 HttpResponse DbWeb::staticFile(const HttpRequest &r)
 {
     if (r.method != "GET" && r.method != "HEAD")
         return error(405, "method_not_allowed", QStringLiteral("GET only"));
+    if (r.path == QLatin1String("/manual")) {
+        HttpResponse resp = HttpResponse::text(302, "", "text/plain");
+        resp.addHeader("Location", "/manual/");
+        return resp;
+    }
+    if (r.path.startsWith(QLatin1String("/manual/")))
+        return manualFile(r);
     QString name;
     if (r.path == QLatin1String("/") || r.path == QLatin1String("/index.html"))
         name = QStringLiteral("index.html");

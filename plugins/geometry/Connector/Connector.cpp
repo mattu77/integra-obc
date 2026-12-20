@@ -85,7 +85,7 @@ void connector(const obc::Params &p, obc::Context &ctx, MeshOut &m)
     if (border > 0)
         strip(width / 2 + border, bc, -0.01);
     strip(std::max(width / 2, 0.05), lc, 0);
-    m.note = "Connector built without a frame from container positions and boxes (OBC extension, PB4B§10)";
+    m.note = "Connector built without a frame from container positions and boxes (OBC extension)";
 }
 
 } // namespace

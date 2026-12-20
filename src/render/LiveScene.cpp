@@ -1234,7 +1234,7 @@ void LiveScene::setGeometryFromStored(LiveNode &n, const SceneContainer &c)
             // loaded as a font and the stored index stays.
             if (const auto it = m_assets ? m_assets->item(refs[g.fontRef]) : std::nullopt; it && it->type != 321) {
                 g.fontRef = -1;
-                warn(QStringLiteral("a text's font face index names an asset that is not a FONT_FACE: drawn with the stand-in font (TV§2.4)"));
+                warn(QStringLiteral("a text's font face index names an asset that is not a FONT_FACE: drawn with the stand-in font"));
             } else {
                 g.fontId = refs[g.fontRef];
                 // TV§4.4: a face that cannot be loaded draws with a system font of the stored
@@ -1242,10 +1242,10 @@ void LiveScene::setGeometryFromStored(LiveNode &n, const SceneContainer &c)
                 if (!m_assets)
                     return;
                 if (!it)
-                    warn(QStringLiteral("a text's font face %1 is not in the asset database: drawn with the default stand-in font (TV§4.4)")
+                    warn(QStringLiteral("a text's font face %1 is not in the asset database: drawn with the default stand-in font")
                              .arg(g.fontId.toEngineString(true)));
                 else if (const auto fa = m_assets->font(g.fontId); !fa || !fa->font)
-                    warn(QStringLiteral("the font file of the font face %1 cannot be read: texts drawn with a system font of that name, else the default (TV§4.4)")
+                    warn(QStringLiteral("the font file of the font face %1 cannot be read: texts drawn with a system font of that name, else the default")
                              .arg((fa ? fa->family + u' ' + fa->style : QString::fromUtf8(it->name)).trimmed()));
             }
         }
@@ -1562,10 +1562,14 @@ void LiveScene::refresh(LiveNode &n)
         if (m_charWriters.remove(p))
             charWriters.insert(&p->pluginClass());
     // The gate's baseline is the scene as loaded: it outlives the instance, by class in slot order.
-    QList<std::pair<const ClassRecord *, uint64_t>> baselines;
+    struct Baseline {
+        const ClassRecord *cls;
+        uint64_t reads, values;
+    };
+    QList<Baseline> baselines;
     for (InstanceRecord *p : mine)
         if (p->hasBaseline)
-            baselines.append({&p->pluginClass(), p->baseline});
+            baselines.append({&p->pluginClass(), p->baseline, p->baselineValues});
     for (InstanceRecord *p : mine)
         removeInstance(p);
     m_anims.removeIf([&](const Anim &a) { return a.node == &n; });
@@ -1616,9 +1620,16 @@ void LiveScene::refresh(LiveNode &n)
         if (s->owner == &n) {
             addAnimations(*s);
             for (qsizetype i = 0; i < baselines.size(); ++i)
-                if (baselines[i].first == &s->pluginClass()) {
-                    s->baseline = baselines.takeAt(i).second;
+                if (baselines[i].cls == &s->pluginClass()) {
+                    // The new instance's revision starts again at 0: with other parameter values
+                    // than the scene as loaded (an editor SET reaching a view as the whole container,
+                    // TextBG margins PTX§3.2) its reads would still match the baseline and the gate
+                    // would drop the writes, so the gate is off while they differ.
+                    const Baseline b = baselines.takeAt(i);
+                    s->baseline = b.reads;
+                    s->baselineValues = b.values;
                     s->hasBaseline = true;
+                    s->paramsChanged = s->valuesHash() != b.values;
                     break;
                 }
         }
@@ -2178,19 +2189,27 @@ bool LiveScene::runPlugin(InstanceRecord &s, bool baselineOnly, int *changes)
     s.lastReads = ctx.reads;
     if (baselineOnly) {
         s.baseline = ctx.reads;
+        s.baselineValues = s.valuesHash();
         s.hasBaseline = true;
+        s.paramsChanged = false;
         return false;
     }
     // Animated: only when the inputs differ from the scene as loaded. Live:
     // always, except when the inputs include a system-font text measurement,
     // which would move the stored (engine) result (PMS§3) [I].
+    // RX§1.5.7 item 3: the TextBG results a Viz 3.x stored were fitted to that version's text
+    // box, which 5.x replaces when it draws the scene (RX§1.5.4) — so in such a scene TextBG
+    // writes from the first evaluation, unless the text's font is missing (OBC's stand-in box
+    // is not the engine's). Every other plugin, and 5.x-written scenes, keep the gate.
+    const bool vizThreeTextBG = ctx.textMeasured && !ctx.textStandIn && c.name == QLatin1String("TextBG")
+                             && m_doc.vizVersion.startsWith(QLatin1String("3."));
     const bool gated = m_options.mode == PluginMode::Animated
-                    || (m_options.mode == PluginMode::Live && ctx.textMeasured);
-    s.lastGated = gated && s.hasBaseline && ctx.reads == s.baseline;
+                    || (m_options.mode == PluginMode::Live && ctx.textMeasured && !vizThreeTextBG);
+    s.lastGated = gated && s.hasBaseline && !s.paramsChanged && ctx.reads == s.baseline;
     if (s.lastGated)
         return false;
-    if (ctx.textMeasured)
-        approximate(QStringLiteral("%1 measured a text laid out with a system font (RX§1.3)").arg(c.name));
+    if (ctx.textMeasured && !vizThreeTextBG) // that one measured the scene's own font
+        approximate(QStringLiteral("%1 measured a text laid out with a system font").arg(c.name));
     bool any = false;
     // Applying a write may run other plugins' callbacks (and their writes go
     // through applyWrite at once), so iterate over a stable copy-free index.
@@ -2607,9 +2626,9 @@ std::shared_ptr<const Mesh> LiveScene::extruded(const LiveNode &n, const std::sh
         else
             d.mesh = base;
         if (g.v4OwnExtrusion)
-            const_cast<LiveScene *>(this)->approximate(QStringLiteral("extruded V4 text drawn with the Extrude builder: the original's picture is not measured (TV§14.1 H)"));
+            const_cast<LiveScene *>(this)->approximate(QStringLiteral("extruded V4 text drawn with the Extrude builder: the original's picture is not measured"));
         else if (engine() == RenderEngine::V4)
-            const_cast<LiveScene *>(this)->approximate(QStringLiteral("EXTRUSION in a V4 scene: OBC extension active (PB4A§1.4)"));
+            const_cast<LiveScene *>(this)->approximate(QStringLiteral("EXTRUSION in a V4 scene: OBC extension active"));
         it = m_extruded.insert(&n, std::move(d));
     }
     if (outGroups)
@@ -3823,7 +3842,7 @@ quint64 LiveScene::textureHookState(const LiveNode &n) const
     return h;
 }
 
-BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured) const
+BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured, bool *standIn) const
 {
     if (n.boxOverride)
         return *n.boxOverride; // a plugin's box (SCEN.set_box_override, BoundingBox PB4E§1)
@@ -3833,6 +3852,8 @@ BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured) const
     if (g.isText()) {
         if (textMeasured)
             *textMeasured = true;
+        if (standIn && textStandIn(n))
+            *standIn = true;
         auto it = m_textBoxes.constFind(&n);
         if (it == m_textBoxes.cend() || it->revision != g.charFxRevision) {
             // A V4 text: the box its RENDERING*BOUNDING_BOX*TYPE selects (TV§5.9).
@@ -3935,7 +3956,7 @@ BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured) const
         BoundingBox b;
         for (const LiveNode *k : n.assetChildren)
             if (k->active)
-                unite(b, transformBox(box(*k, nullptr, textMeasured), k->localMatrix()));
+                unite(b, transformBox(box(*k, nullptr, textMeasured, standIn), k->localMatrix()));
         return b;
     }
     // A plugin's own box (OBCCallbacks.bounding_box, SKA§7: 2DRibbon with Show Spline off keeps
@@ -3976,15 +3997,15 @@ BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured) const
     return it->second;
 }
 
-BoundingBox LiveScene::box(const LiveNode &n, const LiveNode *exclude, bool *textMeasured) const
+BoundingBox LiveScene::box(const LiveNode &n, const LiveNode *exclude, bool *textMeasured, bool *standIn) const
 {
     BoundingBox b;
     if (n.active)
-        b = geometryBox(n, textMeasured);
+        b = geometryBox(n, textMeasured, standIn);
     for (const LiveNode *k : n.children) {
         if (k == exclude || !k->active)
             continue;
-        unite(b, transformBox(box(*k, exclude, textMeasured), k->localMatrix()));
+        unite(b, transformBox(box(*k, exclude, textMeasured, standIn), k->localMatrix()));
     }
     return b;
 }

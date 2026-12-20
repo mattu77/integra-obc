@@ -1613,6 +1613,12 @@ int cmdService(QCommandLineParser &p, const QString &dataDir, const QString &sub
     o.firewall = !p.isSet(QStringLiteral("no-firewall"));
     QStringList log;
     int rc = 0;
+#ifdef Q_OS_MACOS
+    // No service installer for macOS: the unit files of systemd mean nothing there.
+    Q_UNUSED(sub);
+    fprintf(stderr, "obc-db: service: not available on macOS; start the server from the tray (obc-db-tray) or with obc-db serve\n");
+    return kExitUsage;
+#endif
 #ifdef Q_OS_WIN
     if (sub == QLatin1String("status")) {
         rc = winServiceStatus(&log);
@@ -1649,7 +1655,7 @@ int cmdImportHub(QCoreApplication &app)
 {
     QCommandLineParser p;
     p.setApplicationDescription(QStringLiteral(
-        "obc-db import-hub: read-only copy from a running Graphic Hub (or OBC Database) into this database (ST§8.1).\n"
+        "obc-db import-hub: read-only copy from a running Graphic Hub (or OBC Database) into this database.\n"
         "Only read operations are sent to the source; it is never locked or changed."));
     p.addHelpOption();
     auto opt = [](const char *name, const char *help, const char *value = nullptr) {
@@ -1722,7 +1728,7 @@ int main(int argc, char **argv)
         return cmdImportHub(app);
     QCommandLineParser p;
     p.setApplicationDescription(QStringLiteral(
-        "OBC Database: Graphic Hub compatible asset server (specs/db).\n\nCommands: serve | init | status | stop | restart | config | user | group | "
+        "OBC Database: Graphic Hub compatible asset server.\n\nCommands: serve | init | status | stop | restart | config | user | group | "
         "service | install-service | web-link | import-vdb | import-via | import-hub | export-via | export-vdb | backup | backups | "
         "restore | trash | check | version\n\nobc-db import-hub --help lists the options of the hub import."));
     p.addHelpOption();
@@ -1735,10 +1741,10 @@ int main(int argc, char **argv)
         opt("admin-password-fd", "init: read the Admin password from this file descriptor", "fd"),
         opt("server-name", "init: server name (default VizDbServer)", "name"),
         opt("demo", "init: add the demo content (a /Demo folder with a sample scene); OBC_DB_DEMO=1 does the same"),
-        opt("fixture", "init: the test fixture of specs/db/vectors/fixture.md"),
+        opt("fixture", "init: the fixed content of the automated tests (tests)"),
         opt("root-id", "init: id of the root project", "id"),
         opt("pbkdf2-iterations", "init: password hash iterations (tests)", "n"),
-        opt("foreground", "serve: run in the foreground (systemd runs it this way)"),
+        opt("foreground", "serve: run in the foreground (the default; accepted for service managers)"),
         opt("log-level", "serve: error | warning | info | debug | trace", "level"),
         opt("naming-port", "serve: override server.naming_port", "port"),
         opt("server-port", "serve: override server.server_port", "port"),
@@ -1780,8 +1786,7 @@ int main(int argc, char **argv)
         opt("no-refs", "import-vdb (one file): no references"),
         opt("fix", "check: remove orphans and rebuild derived rows (never user content)"),
     });
-    p.addPositionalArgument(QStringLiteral("command"), QStringLiteral("serve | init | status | stop | restart | config | user | group | service | "
-                                                                      "install-service | import-vdb | check | version"));
+    p.addPositionalArgument(QStringLiteral("command"), QStringLiteral("one of the commands above"));
     p.process(app);
     const QStringList args = p.positionalArguments();
     const QString cmd = args.value(0);

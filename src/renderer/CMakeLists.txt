@@ -3,6 +3,7 @@
 add_library(obcrendererapp STATIC
     RendererConfig.cpp  RendererConfig.h
     RendererApp.cpp     RendererApp.h
+    RendererDocShots.cpp
     GuiController.cpp   GuiController.h
     PostController.cpp  PostController.h
 )

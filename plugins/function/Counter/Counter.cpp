@@ -35,7 +35,7 @@ public:
         std::snprintf(buf, sizeof buf, "%d", int(int32_t(p.i(P_number))));
         ctx.setText(self, buf);
         if (ctx.renderEngine() == OBC_ENGINE_V4)
-            ctx.approximate("Counter in a V4 text: the original leaves the V4 text unchanged (PB4D§1), OBC writes it");
+            ctx.approximate("Counter in a V4 text: the original leaves the V4 text unchanged, OBC writes it");
         return OBC_OK;
     }
 };

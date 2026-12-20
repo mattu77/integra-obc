@@ -140,6 +140,11 @@ V4Settings v4SettingsFrom(const std::function<QString(const char *)> &str)
     v4.shadowResolution = std::clamp(int(num("GLOBALS*SHADOWMAPS*RESOLUTION", 11)), 7, 12);
     v4.shadowPcf = std::clamp(int(num("GLOBALS*SHADOWMAPS*PCF_SAMPLES", 0)), 0, 2);
     v4.shadowAlphaDiscard = std::clamp(num("GLOBALS*SHADOWMAPS*ALPHA_DISCARD_THRESHOLD", 0.5), 0.0, 1.0);
+    // RG§2.2: LEQUAL by default and without the field; any other stored value reads -1.
+    if (const QString df = str("GLOBALS*DEPTH_FUNCTION"); df == QLatin1String("LESS"))
+        v4.depthFunction = V4Settings::DepthFunction::Less;
+    else if (!df.isEmpty() && df != QLatin1String("LEQUAL"))
+        v4.depthFunction = V4Settings::DepthFunction::Invalid;
     return v4;
 }
 

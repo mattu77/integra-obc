@@ -27,7 +27,7 @@ public:
     }
     static const obc::ParamList &params() { return obc::plugins::Toggle::params(); }
 
-    void onButton(obc::Context &ctx, uint32_t) { ctx.approximate("Toggle: Transition Logic actions are not available (SK-Q14)"); }
+    void onButton(obc::Context &ctx, uint32_t) { ctx.approximate("Toggle: Transition Logic actions are not available"); }
 };
 
 } // namespace

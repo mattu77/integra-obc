@@ -89,7 +89,7 @@ OutputFormatsPage::OutputFormatsPage(CommandBackend *link, QWidget *parent)
     m_note->setWordWrap(true);
     m_note->setObjectName(QStringLiteral("dimLabel"));
     m_note->setText(m_writable ? tr("The renderer switches to the chosen format at once and keeps it in its configuration file.")
-                               : tr("Read only: this engine's output format is changed in its own configuration."));
+                               : tr("Read only: this Renderer's output format is changed in its own configuration."));
     lay->addWidget(m_note);
 
     m_table = new QTableWidget(0, 6, this);
@@ -137,6 +137,8 @@ OutputFormatsPage::OutputFormatsPage(CommandBackend *link, QWidget *parent)
     m_aspectBox = realBox(0.01);
     m_width->setObjectName(QStringLiteral("udWidth"));
     m_height->setObjectName(QStringLiteral("udHeight"));
+    m_offX->setObjectName(QStringLiteral("udOffsetX"));
+    m_offY->setObjectName(QStringLiteral("udOffsetY"));
     m_freq->setObjectName(QStringLiteral("udFrequency"));
     m_aspectBox->setObjectName(QStringLiteral("udAspect"));
     const struct {
@@ -152,15 +154,12 @@ OutputFormatsPage::OutputFormatsPage(CommandBackend *link, QWidget *parent)
         reset->setIcon(theme::icon(QStringLiteral("restore")));
         reset->setToolTip(tr("Reset"));
         reset->setAutoRaise(true);
+        reset->setObjectName(c.box->objectName() + QStringLiteral("Reset"));
         g->addWidget(reset, c.row, c.col * 3 + 2);
         QAbstractSpinBox *box = c.box;
-        // Reset = the value last read from the engine (spec §2.2 [I]).
-        connect(reset, &QToolButton::clicked, this, [this, box] {
-            m_filling = true;
-            updateFields();
-            m_filling = false;
-            Q_UNUSED(box);
-        });
+        // Reset = this field's value as last read from the renderer (spec §2.2 [I]); the
+        // other fields keep what was typed.
+        connect(reset, &QToolButton::clicked, this, [this, box] { resetField(box); });
         connect(box, &QAbstractSpinBox::editingFinished, this, [this, box] {
             if (m_filling || !box->isEnabled())
                 return;
@@ -314,6 +313,25 @@ void OutputFormatsPage::updateFields()
         b->setEnabled(m_writable && user);
     m_freq->setEnabled(m_writable && (user || full));
     m_aspectBox->setEnabled(m_writable && (user || full));
+}
+
+void OutputFormatsPage::resetField(QAbstractSpinBox *box)
+{
+    const bool was = m_filling;
+    m_filling = true;
+    if (box == m_width)
+        m_width->setValue(m_userDefined.value(0).toInt());
+    else if (box == m_height)
+        m_height->setValue(m_userDefined.value(1).toInt());
+    else if (box == m_freq)
+        m_freq->setValue(m_userDefined.value(2).toDouble());
+    else if (box == m_offX)
+        m_offX->setValue(m_userDefined.value(3).toInt());
+    else if (box == m_offY)
+        m_offY->setValue(m_userDefined.value(4).toInt());
+    else if (box == m_aspectBox)
+        m_aspectBox->setValue(m_aspect);
+    m_filling = was;
 }
 
 QString OutputFormatsPage::userDefinedValue() const

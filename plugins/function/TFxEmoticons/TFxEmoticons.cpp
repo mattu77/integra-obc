@@ -86,9 +86,9 @@ public:
             ctx.setCharFx(self, uint32_t(i), fx);
         }
         if (!tokens.empty())
-            ctx.approximate("TFxEmoticons: the prototypes are not drawn at the token positions (no draw hook, SK-Q23)");
+            ctx.approximate("TFxEmoticons: the prototypes are not drawn at the token positions (no draw hook)");
         if (p.b(P_Autoscale))
-            ctx.approximate("TFxEmoticons: Autoscale uses the text's own cap height (44.638 for Arial, PB4D§10)");
+            ctx.approximate("TFxEmoticons: Autoscale uses the text's own cap height (44.638 for Arial)");
         return OBC_OK;
     }
 };

@@ -202,15 +202,48 @@ void StageSession::refresh()
                     c->splineCount = (n && !n->isEmpty()) ? int(n->first()) : defaultSplineCount(c->cls);
             });
             m_incomingKeys.insert(ch, {});
-            // First batch sized from the last read: usually one "no keyframe" error per channel.
-            const Channel *c = m_model.channel(ch);
-            const int known = c ? int(c->keys.size()) : 0;
-            readKeys(gen, ch, 0, c && c->keysLoaded ? std::clamp(known + 1, 2, 16) : 16);
         }
-        if (!m_model.isEmpty()) {
-            req(m_scene + QStringLiteral("*STAGE*ANIMATION GET_DIRECTOR_DATA"), [this](const EngineReply &rr) {
+        // Keys: the bulk read first (A§2.4), so that a channel it lists with its key handles
+        // is read with exactly that many KEYN GETs and its end confirmed with
+        // GET_NEXT_KEYFRAME (empty, no error); only channels it leaves out are probed until
+        // "no keyframe at index i" (A§2.3), which the renderer logs as a failed command.
+        auto readAllKeys = [this, gen] {
+            for (const QString &ch : m_model.channelHandles()) {
+                const Channel *c = m_model.channel(ch);
+                const int known = c ? int(c->keys.size()) : 0;
+                const int probe = c && c->keysLoaded ? std::clamp(known + 1, 2, 16) : 16;
+                QList<QPair<QString, double>> keys;
+                bool action = false;
+                for (const BulkEntry &e : std::as_const(m_bulk))
+                    if (e.handle == ch) {
+                        keys = e.keys;
+                        action = e.kind == QLatin1String("ACTION");
+                        break;
+                    }
+                const bool counted = !keys.isEmpty()
+                                     && std::none_of(keys.cbegin(), keys.cend(), [](const auto &k) { return k.first.size() < 2; });
+                if (counted) {
+                    const auto last = std::max_element(keys.cbegin(), keys.cend(),
+                                                       [](const auto &a, const auto &b) { return a.second < b.second; });
+                    // Action keys have no GET_NEXT_KEYFRAME (invalid command); their bulk row
+                    // lists every key (A§4.8), so its count is taken as it is.
+                    readCountedKeys(gen, ch, int(keys.size()), action ? QString() : last->first, probe);
+                } else {
+                    readKeys(gen, ch, 0, probe);
+                }
+            }
+        };
+        if (m_model.channelHandles().isEmpty()) {
+            if (!m_model.isEmpty())
+                req(m_scene + QStringLiteral("*STAGE*ANIMATION GET_DIRECTOR_DATA"), [this](const EngineReply &rr) {
+                    if (rr.ok())
+                        m_bulk = parseDirectorDataBulk(rr.payload);
+                });
+        } else {
+            req(m_scene + QStringLiteral("*STAGE*ANIMATION GET_DIRECTOR_DATA"), [this, readAllKeys](const EngineReply &rr) {
                 if (rr.ok())
                     m_bulk = parseDirectorDataBulk(rr.payload);
+                readAllKeys(); // inside the request: m_pending still counts it
             });
         }
         readDone(gen); // drop the guard
@@ -243,6 +276,37 @@ void StageSession::readKeys(int gen, const QString &channel, int start, int batc
                          readDone(gen);
                      });
     }
+}
+
+void StageSession::readCountedKeys(int gen, const QString &channel, int count, const QString &lastKey, int probe)
+{
+    // `count` keys known from GET_DIRECTOR_DATA: read them, then ask the last key for its
+    // successor (not for an empty `lastKey`). Empty = the list is complete; a handle (a key
+    // the bulk read missed) or an error falls back to probing from `count` on.
+    for (int i = 0; i < count; ++i) {
+        ++m_pending;
+        m_link->send(channel + QStringLiteral("*KEYN*%1*DATA GET").arg(i), this, [this, gen, channel, i](const EngineReply &r) {
+            if (gen != m_readGen)
+                return;
+            if (const auto k = r.ok() ? parseKeyData(r.payload) : std::nullopt) {
+                QList<KeyData> &list = m_incomingKeys[channel];
+                while (list.size() <= i)
+                    list.append(KeyData{});
+                list[i] = *k;
+            }
+            readDone(gen);
+        });
+    }
+    if (lastKey.isEmpty())
+        return;
+    ++m_pending;
+    m_link->send(lastKey + QStringLiteral(" GET_NEXT_KEYFRAME"), this, [this, gen, channel, count, probe](const EngineReply &r) {
+        if (gen != m_readGen)
+            return;
+        if (!r.ok() || !r.trimmed().isEmpty())
+            readKeys(gen, channel, count, std::max(2, probe - count));
+        readDone(gen);
+    });
 }
 
 void StageSession::readDone(int gen)

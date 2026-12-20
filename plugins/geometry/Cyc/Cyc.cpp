@@ -140,7 +140,7 @@ void cyc(const Values &p, MeshOut &m)
                 e.wall(sx < 0 ? a : b, sx < 0 ? b : a, 0, oh, 4);
             }
         }
-        m.note = "Cyc meshes approximate (boxes and counts as measured, PB4B§5)";
+        m.note = "Cyc meshes approximate (boxes and counts as measured)";
         return;
     }
     if (type == 1) {
@@ -200,7 +200,7 @@ void cyc(const Values &p, MeshOut &m)
                 e.quad(M(l1 * f0, h, 0), M(l1 * f1, h, 0), M(l1 * f1 * 0.9 + dir2.x * l2 * f1 * 0.1, h, dir2.z * l2 * f1 * 0.1), M(l1 * f0 * 0.9 + dir2.x * l2 * f0 * 0.1, h, dir2.z * l2 * f0 * 0.1));
             }
         }
-        m.note = "Cyc meshes approximate (boxes and counts as measured, PB4B§5)";
+        m.note = "Cyc meshes approximate (boxes and counts as measured)";
         return;
     }
     // Two corners: a back wall of backWidth with corner walls of cycSideOne / cycSideTwo from its
@@ -237,7 +237,7 @@ void cyc(const Values &p, MeshOut &m)
         if (extraRight > 0)
             e.wall({xMax, 0, zBack}, {xMax + extraRight, 0, zBack}, 0, h, 5);
     }
-    m.note = "Cyc meshes approximate (boxes and counts as measured, PB4B§5)";
+    m.note = "Cyc meshes approximate (boxes and counts as measured)";
 }
 
 } // namespace

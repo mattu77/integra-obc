@@ -136,7 +136,7 @@ void cogwheel(const Values &p, MeshOut &m)
         cap(y1, true);
     if (p.flag(P_ShowBottom))
         cap(y0, false);
-    m.note = "Cogwheel tooth profile inferred (PB2-Q2)";
+    m.note = "Cogwheel tooth profile inferred";
     if (p.number(P_bevel) > 0)
         m.note += "; bevel not drawn";
 }

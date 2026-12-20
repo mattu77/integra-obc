@@ -73,7 +73,7 @@ Section "OBC Editor, Renderer, Database and Control" SecApp
     File /r "${PAYLOAD}\*.*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateDirectory "${MENU}"
-    CreateShortcut "${MENU}\OBC Editor.lnk" "$INSTDIR\bin\obc-editor.exe" "" "$INSTDIR\obc-editor.ico"
+    CreateShortcut "${MENU}\OBC Editor.lnk" "$INSTDIR\bin\obc-editor.exe" "--engine spawn" "$INSTDIR\obc-editor.ico"
     CreateShortcut "${MENU}\OBC Control.lnk" "$INSTDIR\bin\obc-control.exe" "" "$INSTDIR\obc-control.ico"
     CreateShortcut "${MENU}\OBC Database.lnk" "$INSTDIR\bin\obc-db-tray.exe" "--show" "$INSTDIR\obc-db-tray.ico"
     CreateShortcut "${MENU}\OBC Renderer.lnk" "$INSTDIR\bin\obc-renderer.exe" "--mode onair" "$INSTDIR\obc-renderer.ico"

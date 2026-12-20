@@ -56,7 +56,7 @@ public:
             ++seat;
         }
         if (seat < seats.size())
-            ctx.approximate("Parlament: seats are not created (SK-Q14); existing children laid out");
+            ctx.approximate("Parlament: seats are not created; existing children laid out");
         ctx.setActive(self, false); // the container itself is hidden after a rebuild [V]
     }
 };

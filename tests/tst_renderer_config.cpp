@@ -154,6 +154,29 @@ private slots:
         QVERIFY(p.waitForFinished(20000));
         QVERIFY(p.readAllStandardOutput().startsWith("obc-renderer "));
     }
+
+    // Every key of --help-config has a meaning, and the manual's chapter lists every key
+    // (docs/manual/renderer.md, made again by tools/manual/renderer-config-keys.py).
+    void manualListsEveryKey()
+    {
+        QFile f(QStringLiteral(OBC_TESTS_DIR "/../docs/manual/renderer.md"));
+        QVERIFY2(f.open(QIODevice::ReadOnly), "docs/manual/renderer.md");
+        const QString manual = QString::fromUtf8(f.readAll());
+        int keys = 0;
+        for (const QString &line : RendererConfig::describeKeys().split(u'\n', Qt::SkipEmptyParts)) {
+            if (line.trimmed().startsWith(u'['))
+                continue; // a section line
+            const QString key = line.trimmed().section(u' ', 0, 0);
+            QVERIFY2(line.contains(QLatin1String("    ; ")) && !line.section(QLatin1String("    ; "), 1).trimmed().isEmpty(),
+                     qPrintable(QStringLiteral("no meaning: ") + line));
+            // Top-level keys appear in their section's table without the section's name.
+            const QString inTable = line.startsWith(QLatin1String("    ")) ? key : key.section(u'.', 1);
+            QVERIFY2(manual.contains(QStringLiteral("| `%1` |").arg(inTable)),
+                     qPrintable(QStringLiteral("%1 is not in docs/manual/renderer.md (run tools/manual/renderer-config-keys.py)").arg(key)));
+            ++keys;
+        }
+        QVERIFY(keys > 100);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestRendererConfig)

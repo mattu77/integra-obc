@@ -102,7 +102,7 @@ public:
             }
         }
         if (rows > 2)
-            ctx.approximate("CircleArrange with more than two rows (PL-Q5)");
+            ctx.approximate("CircleArrange with more than two rows");
         return OBC_OK;
     }
 

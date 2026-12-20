@@ -96,6 +96,7 @@ struct LaunchOptions {
     int benchWarmup = 3;
     QString benchOut;
     int captureFrames = 0;   // keep the last N program frames read back (tests)
+    QString docShots;        // --doc-shots <dir>: the manual's pictures of the console window, then exit
 };
 
 class RendererApp : public QObject
@@ -148,6 +149,8 @@ private:
     int startGui();
     void startO5Ports(const server::ServerConfig &external);
     server::ServerConfig externalConfig() const; // the 6100 server's configuration
+    // A port key whose value is its default moves with the instance: + step × (n − 1).
+    int instancePort(const char *key, int def, int step) const;
     // GFX§8.3, §8.4: the GFX ports (returns the first port, −1 off) and the apply-at-once of the
     // Communication rows (CONFIGURATION*COMMUNICATION*<KEY> SET).
     int startGfxPorts(const server::ServerConfig &external);
@@ -184,6 +187,7 @@ private:
     void runOnMain(std::function<void()> fn);
     void setupConsole();
     void startEditor();
+    void saveDocShots(); // RendererDocShots.cpp
 
     RendererConfig m_config;
     LaunchOptions m_options;

@@ -2248,7 +2248,7 @@ struct WebApi {
             {QStringLiteral("third_party"), QJsonArray{
                 QStringLiteral("Qt 6 (LGPL-3.0): Core, Network, Sql"),
                 QStringLiteral("SQLite (public domain)"),
-                QStringLiteral("Integra OBC: own code; specifications in specs/db"),
+                QStringLiteral("Integra OBC: own code (GPL-3.0-only)"),
             }},
         });
     }

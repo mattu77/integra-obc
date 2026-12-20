@@ -41,7 +41,7 @@ public:
     {
         const obc::Params p = ctx.params();
         put4(out.uniforms, double(std::clamp(int(p.i(P_specular_type)), 0, 3)), 0, 0, 0);
-        ctx.approximate("LightingShader: inferred specular models (PB4G§2.10)");
+        ctx.approximate("LightingShader: inferred specular models");
         return true;
     }
 };

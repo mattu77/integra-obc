@@ -68,6 +68,38 @@ double materialAlpha(const MaterialInfo &m)
     return 1.0;
 }
 
+// The part of the material alpha `DrawItem::alpha` holds: none when the texture REPLACEs (or
+// INTERPOLATEs with factor 0) the colour (RT§2.5) or when a unit chain takes it (MTX§5).
+double itemMaterialAlpha(const DrawItem &item)
+{
+    if (item.chainMaterialAlpha >= 0)
+        return 1.0;
+    if (item.texture && !item.texture->v4 && item.material.kind == MaterialInfo::Classic
+        && (item.texture->environment == TextureInfo::Replace || item.texture->environment == TextureInfo::Interpolate))
+        return 1.0;
+    return materialAlpha(item.material);
+}
+
+// Whether the item's texture units beyond the lowest one, or the material alpha in its unit
+// chain, make it transparent (MTX§4, §5).
+bool unitsTransparent(const DrawItem &item)
+{
+    for (const TextureInfo &t : item.textureUnits)
+        if (t.hasAlpha)
+            return true;
+    return item.chainMaterialAlpha >= 0 && item.chainMaterialAlpha < 1.0 - 1e-6;
+}
+
+// A drawing shaded by an active classic shader stage that can lower its alpha (ABI 1.20,
+// OBC_CLASS_STAGE_ALPHA: SoftMask, ImageMask, …) goes with the blended items: in the opaque pass
+// its masked part would write depth and keep a transparent item behind it out (RG§2.1, SKA§32) [I].
+// Classic shaders act only in V3 scenes (LiveScene::shaderStage answers none in V4).
+bool stageLowersAlpha(const DrawItem &item)
+{
+    return item.shader && item.shader->stageClass && item.shader->stageClass->stageId > 0
+        && (item.shader->stageClass->flags & OBC_CLASS_STAGE_ALPHA);
+}
+
 // What a container's own geometry is for the masks (RK§1.3): `source` — mask geometry, not
 // drawn; `layers` — the usable layers it covers (0: hidden only); `shown` — a scene editor's
 // view draws it as well (RK§5).
@@ -82,7 +114,11 @@ struct Inherited {
     double alpha = 1;
     std::optional<StageBinding> shader;
     std::optional<MaterialInfo> material;
-    std::optional<TextureInfo> texture;   // classic texture
+    std::optional<TextureInfo> texture;   // classic texture: the lowest unit of the drawing's stack
+    QList<TextureInfo> textureUnits;      // its further units in ascending order (MTX§3)
+    // The Inheritable classic textures of the ancestors (and the container's own) by unit, the
+    // nearer replacing the farther (MTX§3).
+    std::array<std::optional<TextureInfo>, 4> inheritedUnits;
     std::optional<TextureInfo> v4Texture; // the V4 material's colour texture
     V4Maps v4Maps;                        // its further slots (R4M§2.1)
     QString path;
@@ -128,6 +164,8 @@ struct Inherited {
     struct ExpertState {
         bool backside = false, twoSided = false, wireframe = false;
         bool depthWrite = true, depthTest = true, gbufferWrite = true; // ZBUFFER_DRAW, !ZBUFFER_READ, GBUFFER_WRITE_ENABLED
+        int renderMode = rendermode::Blend; // RENDER_MODE (XB§2), BLENDING_ENABLED (XB§3)
+        bool blendingEnabled = true;
     };
     ExpertState expert;
 };
@@ -294,6 +332,9 @@ private:
     std::shared_ptr<const Mesh> geometry(const LiveNode &n, const QString &path, std::optional<TextureInfo> *ownTexture);
     // The container's material and texture into `state` (inherited by its subtree).
     void applyMaterial(const LiveNode &n, const SceneContainer &c, Inherited &state);
+    // The drawing's texture stack (MTX§3) from the container's own texture in `state.texture`
+    // and the ancestors' Inheritable ones; the own one joins those when it is Inheritable.
+    static void textureStack(Inherited &state);
     // One part of a classic text drawn in parts (TE§2.3, §3.3; LiveScene::textDraw).
     struct TextPartDraw {
         int part = 0;                         // DrawItem::textPart
@@ -313,6 +354,7 @@ private:
     bool emitTextParts(const LiveNode &n, const QString &path, const Inherited &here, const OwnMask &ownMask);
     void imageQuadSurface(DrawItem &item) const;
     void linearImageAspect(const LiveGeometry &g, DrawItem &item);
+    void unitImageAspect(const LiveGeometry &g, const DrawItem &item, TextureInfo &t);
 
     quint8 maskLayers() const; // the available layers (RK§1: 6 with shadows on)
     // B4f (PB4F): node worlds before look-at (tracking, projectors), the scene
@@ -351,8 +393,9 @@ private:
 // farthest to the nearest, by the view depth of the centre of what they draw,
 // unless the container has an active Z-Sort Priority: then they stay in tree
 // order. Equal depths keep tree order. The depth is on a 1/1024 unit grid, so
-// that rounding cannot reorder coplanar graphics. Opaque and transparent items
-// stay in their own passes. Returns whether the order changed.
+// that rounding cannot reorder coplanar graphics. V4: opaque and transparent
+// items stay in their own passes; V3: one sequence of both (RG§2 [U]). Returns
+// whether the order changed.
 bool sortDrawItems(EvaluatedScene &s)
 {
     if (s.drawGroups.isEmpty())
@@ -424,12 +467,33 @@ bool sortDrawItems(EvaluatedScene &s)
         }
     };
     walk(walk, 0);
+    // V4 draws the unlit Phong items of the opaque pass before its PBR items (RG§2.2 [V]: coplanar
+    // unlit Phong and PBR items — the Phong one is drawn first whatever the tree order). Only
+    // these two kinds trade places, among the places they hold; every other item keeps its own.
+    if (s.engine == RenderEngine::V4) {
+        auto unlitPhong = [&](int i) { return s.items[i].material.kind == MaterialInfo::Phong && !s.items[i].material.lit; };
+        QList<qsizetype> pairSlots;
+        QList<int> order;
+        for (qsizetype k = 0; k < flat.size(); ++k) {
+            const int i = flat[k];
+            if (i < s.opaqueCount && (unlitPhong(i) || s.items[i].material.kind == MaterialInfo::Pbr)) {
+                pairSlots.append(k);
+                order.append(i);
+            }
+        }
+        std::stable_partition(order.begin(), order.end(), unlitPhong);
+        for (qsizetype k = 0; k < pairSlots.size(); ++k)
+            flat[pairSlots[k]] = order[k];
+    }
 
     // The sorted items take the places the tree's items have, pass by pass:
     // the background before them and the Glow splats after them stay there.
     QList<int> places = flat;
     std::sort(places.begin(), places.end());
-    {
+    if (s.engine == RenderEngine::V3) {
+        for (const int i : std::as_const(flat))
+            s.items[i].sharpPlace = -1; // one sequence: every item has its own place
+    } else {
         // An opaque Sharp text's place among the opaque items (DrawItem::sharpPlace): after the
         // opaque items that come before it in draw order.
         const auto firstTransparent = std::lower_bound(places.cbegin(), places.cend(), s.opaqueCount);
@@ -447,11 +511,19 @@ bool sortDrawItems(EvaluatedScene &s)
     }
     QList<int> from(s.items.size());
     std::iota(from.begin(), from.end(), 0);
-    const auto split = std::lower_bound(places.begin(), places.end(), s.opaqueCount);
-    auto opaquePlace = places.begin();
-    auto transparentPlace = split;
-    for (const int i : flat)
-        from[*(i < s.opaqueCount ? opaquePlace++ : transparentPlace++)] = i;
+    if (s.engine == RenderEngine::V3) {
+        // V3: one draw sequence (RG§2 [U]): opaque and blended items interleave in the sorted
+        // order, each with its own states — at equal depth the later item in the tree is drawn
+        // later, whether it is opaque or not.
+        for (qsizetype k = 0; k < flat.size(); ++k)
+            from[places[k]] = flat[k];
+    } else {
+        const auto split = std::lower_bound(places.begin(), places.end(), s.opaqueCount);
+        auto opaquePlace = places.begin();
+        auto transparentPlace = split;
+        for (const int i : flat)
+            from[*(i < s.opaqueCount ? opaquePlace++ : transparentPlace++)] = i;
+    }
     bool changed = false;
     for (int i = 0; i < from.size() && !changed; ++i)
         changed = from[i] != i;
@@ -590,12 +662,16 @@ std::optional<TextureInfo> Evaluator::classicTexture(const codec::SceneTexture &
         approximate(QStringLiteral("classic CUBE mapping: the OpenGL cube-face rule with t flipped, the law is not settled (RD-D1)"));
     else if (mapping < 1 || mapping > 6)
         approximate(QStringLiteral("classic texture mapping %1 drawn as LINEAR").arg(mapping));
-    // RT§2.5: all seven environments; INTERPOLATE draws as REPLACE.
+    // RT§2.5: all seven environments; INTERPOLATE with its factor and source unit (MTX§5), with
+    // the default factor 0 equal to REPLACE.
     x.environment = t.environment.present() ? t.environment.value : TextureInfo::Modulate;
-    if (x.environment == TextureInfo::Interpolate)
-        x.environment = TextureInfo::Replace;
+    x.unit = t.unit.present() ? int(std::min<quint32>(t.unit.value, 3)) : 0;
+    x.inheritable = t.inheritable.present() && t.inheritable.value != 0;
+    x.blendFactor = t.blendFactor.present() ? std::clamp(double(t.blendFactor.value), 0.0, 1.0) : 0;
+    x.sourceUnit = t.sourceUnit.present() && qint32(t.sourceUnit.value) >= 0 && qint32(t.sourceUnit.value) <= 3 ? int(t.sourceUnit.value) : -1;
     if (x.environment != TextureInfo::Modulate && x.environment != TextureInfo::Decal && x.environment != TextureInfo::Blend
-        && x.environment != TextureInfo::Add && x.environment != TextureInfo::AddSigned && x.environment != TextureInfo::Replace) {
+        && x.environment != TextureInfo::Add && x.environment != TextureInfo::AddSigned && x.environment != TextureInfo::Replace
+        && x.environment != TextureInfo::Interpolate) {
         approximate(QStringLiteral("texture environment 0x%1 drawn as MODULATE").arg(x.environment, 0, 16));
         x.environment = TextureInfo::Modulate;
     }
@@ -618,7 +694,7 @@ std::optional<TextureInfo> Evaluator::classicTexture(const codec::SceneTexture &
     if (x.generated && ((t.scale.present() && (t.scale.value[0] != 1 || t.scale.value[1] != 1))
                         || (t.position.present() && (t.position.value[0] != 0 || t.position.value[1] != 0))
                         || (t.rotation.present() && t.rotation.value[2] != 0)))
-        approximate(QStringLiteral("classic texture position / scaling / rotation with a generated mapping ignored (not measured, RT§2.6)"));
+        approximate(QStringLiteral("classic texture position / scaling / rotation with a generated mapping ignored (not measured)"));
     if (t.rotation.present() && (t.rotation.value[0] != 0 || t.rotation.value[1] != 0))
         approximate(QStringLiteral("classic texture rotation about x/y ignored"));
     if (t.center.present() && (t.center.value[0] != 0 || t.center.value[1] != 0))
@@ -902,6 +978,38 @@ void Evaluator::linearImageAspect(const LiveGeometry &g, DrawItem &item)
     t.affine[5] = 0.5 + (t.affine[5] - 0.5) * k;
 }
 
+// A further texture unit (MTX§4): its own mapping on the drawing's geometry, the image's
+// aspect as for the lowest unit (linearImageAspect); the generated mappings per vertex in the
+// shader (SPHERIC / CYLINDRIC without the seam of linearImageAspect) [I, MTX-Q1].
+void Evaluator::unitImageAspect(const LiveGeometry &g, const DrawItem &item, TextureInfo &t)
+{
+    if (t.generated) {
+        approximate(QStringLiteral("generated classic mapping on texture unit %1: not measured").arg(t.unit + 1));
+        t.affine = {1, 0, 0, 0, 1, 0};
+        if (t.generated == TextureInfo::MapSphere && !t.media && !t.image.isNull() && t.image.height() > 0)
+            t.affine[4] = double(t.image.width()) / t.image.height();
+        else if (t.generated == TextureInfo::MapCylindric && item.mesh && !item.mesh->vertices.isEmpty()) {
+            double lo = item.mesh->vertices.first().py, hi = lo;
+            for (const MeshVertex &v : item.mesh->vertices) {
+                lo = std::min(lo, double(v.py));
+                hi = std::max(hi, double(v.py));
+            }
+            t.affine[4] = hi > lo ? 1.0 / (hi - lo) : 0;
+            t.affine[5] = 0.5;
+        }
+        return; // CUBE: the lookup by the reflection is the lowest unit's only (the corner texel here)
+    }
+    if (!t.linearMapping || t.media)
+        return;
+    const QSize size = g.source == LiveGeometry::ImageQuad && !g.imageSize.isEmpty() ? g.imageSize : t.image.size();
+    if (size.isEmpty() || size.width() == size.height())
+        return;
+    const double k = double(size.width()) / size.height();
+    t.affine[3] *= k;
+    t.affine[4] *= k;
+    t.affine[5] = 0.5 + (t.affine[5] - 0.5) * k;
+}
+
 std::shared_ptr<const Mesh> Evaluator::geometry(const LiveNode &n, const QString &path, std::optional<TextureInfo> *ownTexture)
 {
     const LiveGeometry &g = n.geometry;
@@ -938,7 +1046,7 @@ std::shared_ptr<const Mesh> Evaluator::geometry(const LiveNode &n, const QString
     case LiveGeometry::ImageQuad:
         return m_live.drawMesh(n, nullptr);
     case LiveGeometry::BuiltInRect: // the built-in RECT ("Rect"): a 100 × 100 quad from the origin (geo_rectb_default_t) [I]
-        approximate(QStringLiteral("built-in RECT drawn as a 100 × 100 quad (QUESTIONS.md R-I15)"));
+        approximate(QStringLiteral("built-in RECT drawn as a 100 × 100 quad"));
         return m_live.drawMesh(n, nullptr);
     case LiveGeometry::BuiltInQuad: // the built-in QUAD ("Quad", bounding box 0 … 1): nothing visible in the frames
     case LiveGeometry::None:
@@ -955,9 +1063,9 @@ std::shared_ptr<const Mesh> Evaluator::geometry(const LiveNode &n, const QString
         if (t->approximate || (g.source == LiveGeometry::V4Text && !t->mesh.note.isEmpty()))
             approximate(t->mesh.note);
         if (g.source == LiveGeometry::V4Text && g.v4UndrawnEffects)
-            approximate(QStringLiteral("V4 text with variable-font coordinates: drawn without them (TV§8)"));
+            approximate(QStringLiteral("V4 text with variable-font coordinates: drawn without them"));
         if (g.source == LiveGeometry::V4Text && !g.charFx.isEmpty())
-            approximate(QStringLiteral("TFx per-character effects in V4 text: the V3 model (PB4A-Q4)"));
+            approximate(QStringLiteral("TFx per-character effects in V4 text: the V3 model"));
         // TV§7.1 "Draw as Texture": the picture of the text on one rectangle, for every pass.
         if (const LiveScene::OffscreenText *off = ownTexture ? m_live.offscreenText(n) : nullptr) {
             TextureInfo tex;
@@ -969,11 +1077,11 @@ std::shared_ptr<const Mesh> Evaluator::geometry(const LiveNode &n, const QString
             tex.filter = TextureInfo::Mipmap;
             tex.mipmaps = true;
             *ownTexture = tex;
-            approximate(QStringLiteral("V4 text drawn as a texture: the level of detail and the blur follow OBC's own rule (TV§7.1)"));
+            approximate(QStringLiteral("V4 text drawn as a texture: the level of detail and the blur follow OBC's own rule"));
             return off->mesh;
         }
         if (g.source == LiveGeometry::V4Text && g.v4Method == 0 && g.v4TexGen == 1)
-            approximate(QStringLiteral("V4 text with Cubic texture coordinates: mapped by OBC's own rule (TV§7.2)"));
+            approximate(QStringLiteral("V4 text with Cubic texture coordinates: mapped by OBC's own rule"));
         return m_live.textMesh(n);
     }
     case LiveGeometry::Other:
@@ -1040,6 +1148,27 @@ void Evaluator::applyMaterial(const LiveNode &n, const SceneContainer &c, Inheri
     if (c.texture && classicOk && (!c.textureActive.present() || c.textureActive.value != 0))
         if (auto t = classicTexture(n.animTexture ? *n.animTexture : *c.texture))
             here.texture = t;
+}
+
+void Evaluator::textureStack(Inherited &here)
+{
+    std::array<std::optional<TextureInfo>, 4> stack = here.inheritedUnits;
+    if (here.texture) {
+        const int u = std::clamp(here.texture->unit, 0, 3);
+        stack[size_t(u)] = here.texture;
+        if (here.texture->inheritable)
+            here.inheritedUnits[size_t(u)] = here.texture;
+    }
+    here.texture.reset();
+    here.textureUnits.clear();
+    for (std::optional<TextureInfo> &t : stack) {
+        if (!t)
+            continue;
+        if (!here.texture)
+            here.texture = std::move(t);
+        else
+            here.textureUnits.append(std::move(*t));
+    }
 }
 
 void Evaluator::applyTextureOverride(const LiveNode &n, Inherited &here)
@@ -1224,9 +1353,9 @@ bool Evaluator::emitTextParts(const LiveNode &n, const QString &path, const Inhe
     if (const QString note = m_live.textNote(n); !note.isEmpty())
         approximate(note);
     if (taken && style.type == ClassicTextStyle::Texture)
-        approximate(QStringLiteral("texture text on a container with a texture drawn as geometry (TE-Q9)"));
+        approximate(QStringLiteral("texture text on a container with a texture drawn as geometry"));
     if (style.type == ClassicTextStyle::Path || style.type == ClassicTextStyle::Razor)
-        approximate(QStringLiteral("Path / Razor text drawn as geometry (TE§3.2)"));
+        approximate(QStringLiteral("Path / Razor text drawn as geometry"));
     // The shadow and the text as one item (TextDraw::merged) when the item's own state is the
     // text's alone and leaves the shadow's vertices as they are: no shader stage, Glow or
     // projection on the container, and no alpha or colour hook of the text's material that
@@ -1372,12 +1501,18 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
     else if (item.material.kind == MaterialInfo::Phong || item.material.kind == MaterialInfo::Pbr) {
         item.texture = here.v4Texture;
         item.v4Maps = here.v4Maps;
-    } else
+    } else {
         item.texture = here.texture;
+        item.textureUnits = here.textureUnits;
+    }
     if (n.geometry.source == LiveGeometry::ImageQuad && (item.material.kind == MaterialInfo::White || item.material.kind == MaterialInfo::Classic))
         imageQuadSurface(item);
     if (!ownTexture && item.texture && item.material.kind != MaterialInfo::Phong && item.material.kind != MaterialInfo::Pbr)
         linearImageAspect(n.geometry, item);
+    if (!item.texture)
+        item.textureUnits.clear();
+    for (TextureInfo &t : item.textureUnits)
+        unitImageAspect(n.geometry, item, t);
     if (item.texture) {
         // Texture hooks of function plugins (Temo, SK-Q17): applied after the stored transform.
         std::array<double, 6> affine = item.texture->affine;
@@ -1397,11 +1532,20 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             colorAlpha = std::clamp(double(c[3]), 0.0, 1.0);
         }
     }
-    // REPLACE / INTERPOLATE take the texel's alpha alone: the material's alpha is not applied
-    // (RT§2.5 [V]; the container's own alpha still is [I]).
-    const bool replaced = item.texture && !item.texture->v4 && item.texture->environment == TextureInfo::Replace
+    // REPLACE / INTERPOLATE (factor 0) take the texel's alpha alone: the material's alpha is not
+    // applied (RT§2.5 [V]; the container's own alpha still is [I]). Several texture units, or
+    // INTERPOLATE with a factor, combine in the shader from the material's colour and alpha
+    // (MTX§4, §5): the material alpha goes into that chain instead.
+    const bool classicTex = item.texture && !item.texture->v4 && !item.texture->stream
+                            && (item.material.kind == MaterialInfo::Classic || item.material.kind == MaterialInfo::White);
+    const bool interpolate = classicTex && item.texture->environment == TextureInfo::Interpolate;
+    const bool chain = classicTex && (!item.textureUnits.isEmpty() || (interpolate && item.texture->blendFactor > 0));
+    const bool replaced = item.texture && !item.texture->v4 && !chain
+                          && (item.texture->environment == TextureInfo::Replace || item.texture->environment == TextureInfo::Interpolate)
                           && item.material.kind == MaterialInfo::Classic;
-    item.alpha = here.alpha * colorAlpha * (replaced ? 1.0 : materialAlpha(item.material));
+    if (chain)
+        item.chainMaterialAlpha = materialAlpha(item.material);
+    item.alpha = here.alpha * colorAlpha * (replaced || chain ? 1.0 : materialAlpha(item.material));
     // The key (RQ§2): a Key built-in (RENDER_MODE ADD) adds a·k in every render sequence (V3: k
     // only with AUTOMATIC_ALPHA off — KEY*ALPHA changed nothing in V3 frames; V4: KEY*ALPHA); an
     // item without one writes key only in AUTO_KEY — additively in V3, by its alpha over the key
@@ -1423,6 +1567,8 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
     item.depthWrite = here.expert.depthWrite && !(text && text->noDepthWrite);
     item.depthTest = here.expert.depthTest;
     item.gbufferWrite = here.expert.gbufferWrite;
+    // XB§3: BLENDING_ENABLED 0 means no render mode in V4 and nothing in V3.
+    item.renderMode = m_out.engine == RenderEngine::V4 && !here.expert.blendingEnabled ? rendermode::Blend : here.expert.renderMode;
     item.shader = here.shader;
     if (m_out.engine == RenderEngine::V4 && !here.textureLayers.isEmpty() && item.material.kind == MaterialInfo::White && !item.texture) {
         // Texture Slot on an item without a material definition (PTS§5.1): the slots mix onto
@@ -1435,7 +1581,7 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
     // An Invisible catcher blends its premultiplied shadow over what is behind
     // it (PIM§6.2): the transparent pass, which writes its depth first.
     const bool catcher = item.material.kind == MaterialInfo::Invisible && m_out.engine == RenderEngine::V4;
-    item.transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha)
+    item.transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || unitsTransparent(item) || stageLowersAlpha(item)
                     || (mesh->vertexAlpha && (!v4Material || mesh->vertexTint)) || item.material.alphaFresnelPower > 0 || catcher;
     if (text) {
         if (text->afterShadow && !item.transparent) {
@@ -1456,9 +1602,9 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             item.transparent = true;
             item.depthWithColour = true;
         } else if (stage) {
-            approximate(QStringLiteral("Sharp text under a shader plugin drawn as Geometry (TV§7.1)"));
+            approximate(QStringLiteral("Sharp text under a shader plugin drawn as Geometry"));
         } else if (full) {
-            approximate(QStringLiteral("Sharp text drawn as Geometry: the glyph curve store is full (TV§7.1)"));
+            approximate(QStringLiteral("Sharp text drawn as Geometry: the glyph curve store is full"));
         }
     }
     item.maskTarget = ownMask.source ? 0 : here.maskTarget;
@@ -1492,7 +1638,7 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             pr.texture = p.texture;
             item.projection = pr;
             if (item.texture)
-                approximate(QStringLiteral("Projection Target with its own texture: the projector's texture is not drawn (PB4F-Q7)"));
+                approximate(QStringLiteral("Projection Target with its own texture: the projector's texture is not drawn"));
             break;
         }
     }
@@ -1530,6 +1676,8 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             h.transparent = true;
             h.material = MaterialInfo{};
             h.texture.reset();
+            h.textureUnits.clear();
+            h.chainMaterialAlpha = -1;
             h.projection.reset();
             h.shader.reset();
             h.owner = nullptr;
@@ -1539,7 +1687,7 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             h.glowOffset = {sp.dx, sp.dy};
             m_glow.append(h);
         }
-        approximate(QStringLiteral("Glow: inferred halo (Gaussian splats, PB4F-Q3)"));
+        approximate(QStringLiteral("Glow: inferred halo (Gaussian splats)"));
     }
     if (ownMask.source) {
         // The mask item (coverage only, any order: drawn before the
@@ -1561,7 +1709,9 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
         item.transparent = false;
         place(item, false);
     } else {
-        place(item, item.transparent);
+        // V4 draws an item that writes no depth (Expert ZBUFFER_DRAW 0) after the depth-writing
+        // ones, with the transparent items (RG§2.2 r4 [V], its place among them [I]).
+        place(item, item.transparent || (m_out.engine == RenderEngine::V4 && !item.depthWrite));
     }
 }
 
@@ -1610,7 +1760,7 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
     if (c.lookAt && c.lookAt->active && c.lookAt->autoRotation == 1)
         here.world = billboard(*c.lookAt, here.world);
     else if (c.lookAt && c.lookAt->active && c.lookAt->autoRotation == 2)
-        approximate(QStringLiteral("Look-At FOLLOW_PATH not drawn (PB4F-Q5)"));
+        approximate(QStringLiteral("Look-At FOLLOW_PATH not drawn"));
 
     // Alpha multiplies down the tree (RG§2).
     double alpha = n.alphaOn ? n.alpha : 1.0;
@@ -1624,18 +1774,22 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         if (auto stage = m_live.shaderStage(n)) {
             here.shader = stage;
             if (m_live.shaderGuessed(n)) // not the measured ones: SoftMask, FilterColorBalance, FilterBlur
-                approximate(QStringLiteral("classic shader %1: inferred maths (PSH, PL-Q10)").arg(n.shader->name()));
+                approximate(QStringLiteral("classic shader %1: inferred maths").arg(n.shader->name()));
         }
     }
 
-    // Material and textures are inherited by children without their own (guide, "Containers") [I for textures].
+    // The material is inherited by children without their own (guide, "Containers"); a classic
+    // texture reaches the descendants only when Inheritable, per texture unit (MTX§3): `texture`
+    // is first the container's own, then the drawing's stack (textureStack).
     here.material = parent.material;
-    here.texture = parent.texture;
+    here.texture.reset();
+    here.inheritedUnits = parent.inheritedUnits;
     here.v4Texture = parent.v4Texture;
     here.v4Maps = parent.v4Maps;
     applyMaterial(n, c, here);
     if (n.texture)
         applyTextureOverride(n, here);
+    textureStack(here);
     if (n.material && here.material && here.material->kind == MaterialInfo::Classic) {
         // A plugin's classic material (SCEN.set_material, ABI 1.5; Colorize, PB4E§6).
         const MaterialOverride &o = *n.material;
@@ -1681,8 +1835,10 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         here.expert.depthWrite = flagOr(e->zbufferDraw, true);
         here.expert.depthTest = !flagOr(e->zbufferRead, false);
         here.expert.gbufferWrite = flagOr(e->gbufferWrite, true);
+        here.expert.renderMode = e->renderMode.present() ? rendermode::fromStored(e->renderMode.value) : rendermode::Blend;
+        here.expert.blendingEnabled = flagOr(e->blendingEnabled, true);
         if (on(e->outline))
-            approximate(QStringLiteral("Expert DRAW_MODE OUTLINE drawn as NORMAL (PRX§2)"));
+            approximate(QStringLiteral("Expert DRAW_MODE OUTLINE drawn as NORMAL"));
     }
     if (c.hasV4Light && (!c.v4Light || !c.v4Light->active.present() || c.v4Light->active.value != 0)) {
         m_out.v4Lights.append(v4Light(c, here.world));
@@ -1770,15 +1926,15 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
         g.objectStrength = c.glow->objectStrength;
         here.glow = g;
         if (m_out.engine == RenderEngine::V4)
-            approximate(QStringLiteral("Glow is not drawn in V4 (deprecated, PB4F§1)"));
+            approximate(QStringLiteral("Glow is not drawn in V4 (deprecated)"));
     }
     if (c.projectionTarget && c.projectionTarget->active)
         here.projTarget = std::make_pair(c.projectionTarget->layers, c.projectionTarget->applyMaterial);
     const bool hiddenProjector = c.projector && c.projector->active && !c.projector->show;
     if (c.instancing || c.instancingProducer)
-        approximate(QStringLiteral("Instancing: stored only, drawn as plain containers (PB4F-Q6)"));
+        approximate(QStringLiteral("Instancing: stored only, drawn as plain containers"));
     if (c.virtualWindow)
-        approximate(QStringLiteral("Virtual Window: stored only, not drawn (PB4F§10)"));
+        approximate(QStringLiteral("Virtual Window: stored only, not drawn"));
     if (c.hasTextureSlots && activeFlag(c.textureSlotActive)) {
         // Texture Slot (specs/plugins/ts.md PTS§5): every slot with an image, in
         // stored order (Slot1 first), on this container only (no inheritance).
@@ -1839,9 +1995,9 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
             a = affineMul(affineTranslate(pos[0] + off[0], pos[1] + off[1]), a);
             l.affine = toRows(a);
             if ((s.axisRotationU.present() && s.axisRotationU.value != 0) || (s.axisRotationV.present() && s.axisRotationV.value != 0))
-                approximate(QStringLiteral("Texture Slot AXIS_ROTATION_UV not drawn (PTS§5, Implementation status)"));
+                approximate(QStringLiteral("Texture Slot AXIS_ROTATION_UV not drawn"));
             if (l.blendColor < 0 || l.blendColor > 27 || l.blendAlpha < 0 || l.blendAlpha > 6)
-                approximate(QStringLiteral("Texture Slot: unknown blend mode number drawn as KEEP (PTS§4)"));
+                approximate(QStringLiteral("Texture Slot: unknown blend mode number drawn as KEEP"));
             here.textureLayers.append(l);
         }
         if (here.textureLayers.size() > MaxTextureLayers)
@@ -2197,7 +2353,7 @@ bool Evaluator::update(const LiveNode &n, const Mat4d &parentWorld, double paren
             if (!part.mesh || part.mesh->vertexCount() == 0 || bool(part.atlas) != (item.texture && item.texture->stream))
                 return false;
             item.world = world;
-            item.alpha = here * materialAlpha(item.material);
+            item.alpha = here * itemMaterialAlpha(item);
             item.shader = shader;
             if (part.mesh != item.mesh) {
                 if (part.mesh->vertexAlpha != item.mesh->vertexAlpha || part.mesh->vertexTint != item.mesh->vertexTint)
@@ -2205,15 +2361,15 @@ bool Evaluator::update(const LiveNode &n, const Mat4d &parentWorld, double paren
                 item.mesh = part.mesh;
                 item.bounds = part.mesh->bounds();
             }
-            const bool transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || item.mesh->vertexAlpha
-                                  || item.orderedAfterShadow;
+            const bool transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || unitsTransparent(item) || item.mesh->vertexAlpha
+                                  || stageLowersAlpha(item) || item.orderedAfterShadow;
             if (transparent != item.transparent && !item.maskSource)
                 return false;
         }
     } else if (const auto it = m_out.itemOf.constFind(&n); it != m_out.itemOf.cend()) {
         DrawItem &item = m_out.items[*it];
         item.world = world;
-        item.alpha = here * materialAlpha(item.material);
+        item.alpha = here * itemMaterialAlpha(item);
         item.shader = shader;
         const LiveGeometry &g = n.geometry;
         if (g.source == LiveGeometry::PluginGeometry || g.source == LiveGeometry::Asset || g.source == LiveGeometry::ImageQuad
@@ -2246,7 +2402,8 @@ bool Evaluator::update(const LiveNode &n, const Mat4d &parentWorld, double paren
             }
         }
         const bool v4Material = item.material.kind == MaterialInfo::Phong || item.material.kind == MaterialInfo::Pbr;
-        bool transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || (item.mesh->vertexAlpha && (!v4Material || item.mesh->vertexTint))
+        bool transparent = item.alpha < 1.0 - 1e-6 || (item.texture && item.texture->hasAlpha) || unitsTransparent(item) || stageLowersAlpha(item)
+                        || (item.mesh->vertexAlpha && (!v4Material || item.mesh->vertexTint))
                         || item.material.alphaFresnelPower > 0
                         || (item.material.kind == MaterialInfo::Invisible && m_out.engine == RenderEngine::V4);
         if (item.sharp) {
@@ -2359,7 +2516,7 @@ EvaluatedScene Evaluator::run()
         for (const V4LightInfo &l : m_out.v4Lights)
             shadowLight = shadowLight || l.shadow;
         if (shadowLight && m_out.v4.shadows && m_out.v4.shadowType == 0)
-            approximate(QStringLiteral("SHADOW_TYPE STENCIL drawn as shadow maps (V4, R4H§4.3)"));
+            approximate(QStringLiteral("SHADOW_TYPE STENCIL drawn as shadow maps (V4)"));
     } else if (m_anyCaster || m_anyReceiver) {
         approximate(QStringLiteral("classic stencil shadows (Shadow Caster / Receiver) not drawn in V3 (R2-7)"));
     }
@@ -2566,7 +2723,7 @@ void evaluateV4Material(const codec::SceneV4Material &m, const V4MaterialSources
         mat->reflective = m.reflective.present() && m.reflective.value != 0;
         mat->roughness = std::clamp(f(m.roughness, 0), 0.0, 1.0);
         if (mat->reflective)
-            approximate(QStringLiteral("Invisible material REFLECTIVE: screen-space reflection as a PBR surface, coverage = STRENGTH × SSR weight (PIM§6.3, PIM-Q2)"));
+            approximate(QStringLiteral("Invisible material REFLECTIVE: screen-space reflection as a PBR surface, coverage = STRENGTH × SSR weight"));
         return;
     }
     if (pbr) {
@@ -2599,7 +2756,7 @@ void evaluateV4Material(const codec::SceneV4Material &m, const V4MaterialSources
             if (src.environment)
                 mat->environment = src.environment(m.environmentMap.ref.value);
         } else if (m.environmentMap.present()) {
-            approximate(QStringLiteral("PBR ENVIRONMENT texture slot with a Live channel: the scene environment is used (R4M§2.1)"));
+            approximate(QStringLiteral("PBR ENVIRONMENT texture slot with a Live channel: the scene environment is used"));
         }
     } else {
         // R4M§3: Phong.

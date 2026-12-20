@@ -10,6 +10,7 @@
 #include "Templates.h"
 
 #include "codec/SceneData.h"
+#include "codec/VdbFile.h"
 #include "render/DataFieldTable.h"
 
 namespace obc::native {
@@ -854,6 +855,8 @@ std::shared_ptr<const SceneSource> Runtime::sceneSource(Scene &s) const
     src->revision = s.revision;
     src->v4 = s.v4;
     src->v4Settings = v4Settings(s);
+    if (const codec::AssetUnit *v = s.stored.unit("VERSION"))
+        src->vizVersion = codec::VersionUnit::lastVizVersion(v->bytes);
     // The tree is assembled where it is consumed (a view's build worker): here
     // only the document skeleton is copied and the containers' data shared
     // copy-on-write (NF§2.2, §2.5).

@@ -49,6 +49,13 @@ layout(std140, binding = 0) uniform Draw {
     vec4 glowColor;     // the splat's additive colour (Glow, §1)
     vec4 glowOffset;    // xy: the splat's offset in NDC
     mat4 projector;     // world → projector clip space (Projector, §9)
+    // Classic multitexturing (MTX; scene.vert / scene.frag), unused here: the block matches theirs.
+    vec4 mtx;
+    vec4 mtxUnit;
+    vec4 mtxRow0[3];
+    vec4 mtxRow1[3];
+    vec4 mtxParams[3];
+    vec4 mtxFormat;
 } u;
 
 void main()

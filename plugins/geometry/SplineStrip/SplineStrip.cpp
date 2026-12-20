@@ -256,7 +256,7 @@ void strip(const obc::Params &p, MeshOut &m)
         fan(s.front(), false, true);
     if (arrow == 2 || arrow == 3)
         fan(s.back(), true, true);
-    m.note = "SplineStrip built without a frame (OBC extension, PB4B§12); shape model [D]";
+    m.note = "SplineStrip built without a frame (OBC extension); shape model";
 }
 
 } // namespace

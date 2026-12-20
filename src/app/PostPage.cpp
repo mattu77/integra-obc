@@ -1,4 +1,5 @@
 #include "PostPage.h"
+#include "help/HelpMenu.h"
 
 #include "EngineBackend.h"
 #include "engine/BinaryLink.h"
@@ -118,6 +119,7 @@ private:
 
 PostPage::PostPage(EngineBackend *engine, QWidget *parent) : QWidget(parent), m_engine(engine)
 {
+    help::setHelpId(this, help::id::EditorPost);
     setFocusPolicy(Qt::StrongFocus);
     auto *outer = new QVBoxLayout(this);
     m_banner = new QLabel(this);

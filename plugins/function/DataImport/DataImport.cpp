@@ -29,7 +29,7 @@ public:
     void onButton(obc::Context &ctx, uint32_t index)
     {
         if (index == P_GetIt)
-            ctx.approximate("DataImport: GetIt does not read Excel / Access files (ADO, PB4N§6, PB4N-Q3)");
+            ctx.approximate("DataImport: GetIt does not read Excel / Access files (ADO)");
     }
 };
 

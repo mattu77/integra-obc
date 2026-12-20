@@ -45,7 +45,7 @@ public:
         put4(out.uniforms + 4, 0.5 * p.f(P_SoftDistance), 0, 0, 0);
         const OBCColor c = p.color(P_ShadowColor);
         put4(out.uniforms + 8, c.r, c.g, c.b, c.a);
-        ctx.approximate("DropShadow: inferred model, no frame (PB4G-Q3)");
+        ctx.approximate("DropShadow: inferred model, no frame");
         return true;
     }
 };

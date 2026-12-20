@@ -1,4 +1,6 @@
 #include "AssetViewDock.h"
+#include "help/HelpIds.h"
+#include "help/HelpMenu.h"
 
 #include "Theme.h"
 #include "Widgets.h"
@@ -111,6 +113,7 @@ AssetViewDock::AssetViewDock(AssetServerClient *client, QWidget *parent)
     : QWidget(parent)
     , m_client(client)
 {
+    help::setHelpId(this, help::id::EditorAssetView); // F1: the database browser chapter
     m_treeModel = new ServerTreeModel(client, this);
     m_items = new AssetItemsModel(client, this);
     m_proxy = new AssetFilterProxy(this);
@@ -359,6 +362,7 @@ QWidget *AssetViewDock::buildRight(QWidget *parent)
     hl->addStretch(1);
     m_search = new QLineEdit(header);
     m_search->setPlaceholderText(tr("Type string or drop reference…"));
+    help::setHelpId(m_search, help::id::EditorAssetSearch);
     m_search->addAction(theme::icon(QStringLiteral("search")), QLineEdit::LeadingPosition);
     m_search->setClearButtonEnabled(true);
     m_search->setMaximumWidth(260);
@@ -400,7 +404,7 @@ QWidget *AssetViewDock::buildRight(QWidget *parent)
     // Search result bar.
     m_resultBar = ui::bar(QStringLiteral("dockToolbar"), right, 24);
     auto *rbl = static_cast<QHBoxLayout *>(m_resultBar->layout());
-    auto *back = ui::toolButton(m_resultBar, QStringLiteral("arrow-right"), tr("Back to the folder view"));
+    auto *back = ui::toolButton(m_resultBar, QStringLiteral("back"), tr("Back to the folder view"));
     connect(back, &QToolButton::clicked, this, &AssetViewDock::leaveSearch);
     rbl->addWidget(back);
     m_resultLabel = new QLabel(m_resultBar);
@@ -922,7 +926,8 @@ void AssetViewDock::onActivated(const QModelIndex &proxyIndex)
         emit openSceneRequested(it->rec.id.toEngineString(), it->rec.name);
         return;
     }
-    emit statusMessage(tr("Adding %1 items to the scene is not implemented yet.").arg(objectTypeName(it->rec.type)), 5000);
+    // Anything else goes into the scene as if dropped on the empty space of the Scene Tree.
+    emit addToSceneRequested({it->rec.id, it->rec.type, it->rec.name, it->folder});
 }
 
 // --- search --------------------------------------------------------------------------------------------

@@ -69,7 +69,7 @@ public:
             fx.hasAfter = true;
         }
         if (any || approx)
-            ctx.approximate("CFxJitterScale: own random generator (PB4A-Q7)");
+            ctx.approximate("CFxJitterScale: own random generator");
         return OBC_OK;
     }
 

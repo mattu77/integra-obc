@@ -113,7 +113,7 @@ void patch(const obc::Params &p, MeshOut &m)
                 }
                 m.endPrimitive();
             }
-    m.note = "2DPatch: Coons interpolation of the boundary polyline (PB4B§13 [I])";
+    m.note = "2DPatch: Coons interpolation of the boundary polyline";
 }
 
 } // namespace

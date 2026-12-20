@@ -69,7 +69,7 @@ public:
         }
         ctx.setText(self, tt::formatSystemTime(p.str(P_FORMAT), f, int(p.i(P_LANGUAGE)), p.b(P_lowercase)));
         if (!zone.empty() || !shown.empty())
-            ctx.approximate("System_time: time zone per instance (the original sets the process-wide TZ, PB4D-Q1)");
+            ctx.approximate("System_time: time zone per instance (the original sets the process-wide TZ)");
         return OBC_OK;
     }
 };

@@ -60,12 +60,12 @@ TopBar::TopBar(QWidget *parent)
     m_gh = ui::toolButton(this, QStringLiteral("database-off"), tr("Asset server: not logged in"), false, 14);
     connect(m_gh, &QToolButton::clicked, this, &TopBar::assetServerClicked);
     l->addWidget(m_gh);
-    m_db = ui::toolButton(this, QStringLiteral("server"), tr("Engine: not connected"), false, 14);
+    m_db = ui::toolButton(this, QStringLiteral("server"), tr("Renderer: not connected"), false, 14);
     connect(m_db, &QToolButton::clicked, this, &TopBar::engineClicked);
     l->addWidget(m_db);
     // Show Commands only: the original's layout, plugin and warning buttons are left out
     // (OBC: removed, user decision 2026-11-20).
-    m_console = ui::toolButton(this, QStringLiteral("console"), tr("Show Commands (Alt+C): the engine's console window"), true, 14);
+    m_console = ui::toolButton(this, QStringLiteral("console"), tr("Show Commands (Alt+C): the Renderer's console window"), true, 14);
     connect(m_console, &QToolButton::clicked, this, &TopBar::showCommandsClicked);
     l->addWidget(m_console);
 }
@@ -119,13 +119,13 @@ void TopBar::setConnectionState(bool connected, const QString &details)
 {
     m_db->setStyleSheet(connected ? QString() : QStringLiteral("QToolButton { background: #5a2a2a; }"));
     m_connectionDetails = details;
-    m_db->setToolTip(m_backendName.isEmpty() ? tr("Engine: %1").arg(details) : tr("%1: %2").arg(m_backendName, details));
+    m_db->setToolTip(m_backendName.isEmpty() ? tr("Renderer: %1").arg(details) : tr("%1: %2").arg(m_backendName, details));
 }
 
 void TopBar::setBackendName(const QString &name)
 {
     m_backendName = name;
-    m_db->setToolTip(m_backendName.isEmpty() ? tr("Engine: %1").arg(m_connectionDetails)
+    m_db->setToolTip(m_backendName.isEmpty() ? tr("Renderer: %1").arg(m_connectionDetails)
                                              : tr("%1: %2").arg(m_backendName, m_connectionDetails));
 }
 
