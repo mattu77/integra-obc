@@ -31,7 +31,7 @@ a person for tests and for the pictures of this manual.
 |---|---|
 | `--engine spawn` | Starts a renderer of its own, on free ports, in edit mode, and logs it in to the database the editor uses. It ends a while after the editor. This is what the menu entry does. |
 | `--engine <host>[:<port>]` | Connects to the renderer on that computer and editor port (default port 6999). `OBC_ENGINE` does the same when the option is not given. |
-| `--launch auto` | (default) Connects to the renderer of the settings (127.0.0.1:6999 unless **Connect to Renderer…** saved another); when none answers, starts one on this computer. |
+| `--launch auto` | (default) Looks for the renderer of the settings (127.0.0.1:6999 unless **Connect to Renderer…** saved another); when none answers, starts one on this computer. Given on the command line it connects to a renderer that answers without asking; without any of `--engine`, `--launch`, `--backend`, `OBC_ENGINE`, `OBC_ENGINE_HOST`, `OBC_ENGINE_PORT` or `OBC_BACKEND`, the editor first asks whether to use that renderer or start a new one. |
 | `--launch never` | Only connects; when no renderer answers, the editor waits with **Retry** and **Start renderer** in the Scene Editor. |
 | `--launch always` | Always starts a renderer of its own on free ports, as `--engine spawn`. |
 | `--renderer-owned-by-me` | The renderer named by `--engine` was started for this editor (`obc-renderer --with-editor` passes it): quitting the editor ends that renderer. |

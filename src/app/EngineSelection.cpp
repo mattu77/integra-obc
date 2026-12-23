@@ -76,6 +76,7 @@ EngineSelection EngineSelection::load(const QString &engineTarget, const QString
     s.host = settings.value(QStringLiteral("host"), s.host).toString();
     s.port = quint16(settings.value(QStringLiteral("port"), s.port).toUInt());
     s.launch = parseLaunch(settings.value(QStringLiteral("launch"), QStringLiteral("auto")).toString(), Launch::Auto);
+    const bool launchFromSettings = s.launch == Launch::Auto;
     s.renderer = settings.value(QStringLiteral("renderer")).toString();
     s.instance = settings.value(QStringLiteral("instance"), 1).toInt();
     s.args = settings.value(QStringLiteral("args")).toString().split(u' ', Qt::SkipEmptyParts);
@@ -104,6 +105,9 @@ EngineSelection EngineSelection::load(const QString &engineTarget, const QString
     if (const QString env = qEnvironmentVariable("OBC_RENDERER_ARGS"); !env.isEmpty())
         s.args = env.split(u' ', Qt::SkipEmptyParts);
     s.launch = parseLaunch(launchWord, s.launch);
+    s.askWhenFound = launchFromSettings && s.launch == Launch::Auto && engineTarget.isEmpty() && launchWord.isEmpty()
+        && qEnvironmentVariableIsEmpty("OBC_ENGINE") && qEnvironmentVariableIsEmpty("OBC_ENGINE_HOST")
+        && qEnvironmentVariableIsEmpty("OBC_ENGINE_PORT");
     return s;
 }
 
@@ -224,6 +228,28 @@ void EngineSelection::decideMode()
         mode = Mode::Connect;
     else
         mode = launch == Launch::Never ? Mode::None : Mode::Spawn;
+}
+
+QString EngineSelection::describeFound() const
+{
+    const QStringList tokens = capabilities.split(u' ', Qt::SkipEmptyParts);
+    if (tokens.isEmpty())
+        return QStringLiteral("Viz Engine %1").arg(version);
+    QString product = QStringLiteral("OBC Renderer");
+    QString v = version;
+    for (const QString &t : tokens) {
+        if (t.startsWith(QLatin1String("product=")))
+            product = t.mid(8).replace(u'_', u' ');
+        else if (t.startsWith(QLatin1String("version=")))
+            v = t.mid(8);
+    }
+    return QStringLiteral("%1 %2").arg(product, v);
+}
+
+void EngineSelection::chooseSpawn()
+{
+    launch = Launch::Always;
+    mode = Mode::Spawn;
 }
 
 QString EngineSelection::preferredPlatform() const

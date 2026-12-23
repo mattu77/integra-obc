@@ -42,13 +42,22 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/obc-macos.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 # The HTML user manual needs pandoc (MacPorts: port install pandoc; Homebrew: brew install
 # pandoc); OBC_MANUAL_PDF=<file> (tools/manual/build-pdf.sh) adds the PDF manual.
+# OBC_MANUAL_DIR=<dir> uses pages already made elsewhere (<build>/manual of another build, with
+# the PDF as integra-obc-manual.pdf) instead of pandoc.
+manual_mode=ON
+[ -n "${OBC_MANUAL_DIR:-}" ] && { [ -f "$OBC_MANUAL_DIR/index.html" ] || { echo "OBC_MANUAL_DIR has no index.html"; exit 1; }; manual_mode=OFF; }
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBC_ENGINE_DATA=OFF -DOBC_BUILD_TESTS=OFF \
-    -DOBC_BUILD_MANUAL=ON ${OBC_MANUAL_PDF:+-DOBC_MANUAL_PDF="$OBC_MANUAL_PDF"} \
+    -DOBC_BUILD_MANUAL=$manual_mode ${OBC_MANUAL_PDF:+-DOBC_MANUAL_PDF="$OBC_MANUAL_PDF"} \
     -DCMAKE_PREFIX_PATH="$QT;$FF" -DCMAKE_INSTALL_PREFIX="$work/stage"
 cmake --build "$work/build"
 for c in obc-editor obc-renderer obc-db obc-control plugins; do
     cmake --install "$work/build" --component "$c" --strip
 done
+if [ -n "${OBC_MANUAL_DIR:-}" ]; then
+    rm -rf "$work/stage/share/obc/manual"
+    mkdir -p "$work/stage/share/obc"
+    cp -R "$OBC_MANUAL_DIR" "$work/stage/share/obc/manual"
+fi
 
 dmgroot="$work/dmg"
 app="$dmgroot/OBC Editor.app"
@@ -56,6 +65,7 @@ mkdir -p "$dmgroot"
 mv "$work/stage/obc-editor.app" "$app"
 # The Finder/Dock/Launchpad entry runs the editor as `--engine spawn` (its own renderer); an
 # app opened by Launch Services gets no arguments, so the same choice comes through OBC_ENGINE.
+chmod u+w "$app/Contents/Info.plist"   # read-only from some Qt/CMake installs (Homebrew)
 plutil -insert LSEnvironment -json '{"OBC_ENGINE":"spawn"}' "$app/Contents/Info.plist"
 ctl="$dmgroot/OBC Control.app"
 mv "$work/stage/obc-control.app" "$ctl"

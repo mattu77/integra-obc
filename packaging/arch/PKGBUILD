@@ -1,10 +1,11 @@
 # Arch Linux package of Integra OBC: `makepkg -si` in this directory builds the release tag
 # v$pkgver. integra-obc holds the editor, the renderer, the database and the plugins (as the
 # .rpm and .deb do); integra-obc-sdk is the optional plugin SDK.
-# packaging/build-arch.sh builds it in a container for the release.
+# packaging/build-arch.sh builds it in a container for the release. OBC_MANUAL_PDF=<file> in the
+# environment adds the PDF manual (tools/manual/build-pdf.sh) next to the HTML pages.
 pkgbase=integra-obc
 pkgname=(integra-obc integra-obc-sdk)
-pkgver=0.1.17
+pkgver=0.1.18
 pkgrel=1
 pkgdesc='OBC Editor, OBC Renderer, OBC Database and OBC Control: scene editor, renderer, asset database and operator panel for broadcast graphics'
 arch=(x86_64)
@@ -24,6 +25,7 @@ build() {
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DOBC_BUILD_TESTS=OFF \
         -DOBC_BUILD_MANUAL=ON \
+        -DOBC_MANUAL_PDF="${OBC_MANUAL_PDF:-}" \
         -DOBC_ADS_SOURCE_DIR="$srcdir/qtads"
     cmake --build build
 }

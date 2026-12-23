@@ -230,6 +230,9 @@ bool ProgramChannel::RenderThread::createRhi()
             m_ch->m_rayTracing = render::rtReflectionsEnabled(m_rhi.get());
             return true;
         }
+        // A Vulkan loader without a usable device (a driver whose Vulkan part is missing or
+        // broken, a filtered device list): OpenGL instead of no picture at all.
+        qCWarning(lcProgram, "Vulkan has no usable device here: the program is drawn with OpenGL");
     }
 #endif
     if (m_ch->m_metal) {
@@ -1078,9 +1081,9 @@ bool ProgramChannel::start(QString *error)
         const QString want = (m_settings.backend.isEmpty() ? qEnvironmentVariable("OBC_RHI") : m_settings.backend).toLower();
         m_metal = want != QLatin1String("gl") && want != QLatin1String("opengl");
     }
-    if (!m_vulkan && !m_metal) {
+    // Also with Vulkan: the OpenGL fallback when the Vulkan instance has no usable device.
+    if (!m_metal)
         m_fallbackSurface.reset(QRhiGles2InitParams::newFallbackSurface());
-    }
     m_thread = std::make_unique<RenderThread>(this);
     m_thread->setObjectName(QStringLiteral("obc-program-render"));
     m_thread->start();
@@ -1093,6 +1096,13 @@ bool ProgramChannel::start(QString *error)
         qCCritical(lcProgram).noquote() << e;
         return false;
     }
+#if OBC_VULKAN
+    if (m_vulkan && backendName() != QLatin1String("Vulkan")) {
+        // Drawn with OpenGL after all: windows, views and the preview must not take Vulkan.
+        delete m_vulkan;
+        m_vulkan = nullptr;
+    }
+#endif
     addOutput(m_capture);
     qCInfo(lcProgram).noquote() << "program channel" << m_settings.format.id << m_settings.format.size.width() << "x"
                                 << m_settings.format.size.height() << "at" << m_settings.format.clockRate.toString() << "ticks/s on"

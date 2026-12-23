@@ -116,8 +116,11 @@ Which renderer the editor uses is decided when it starts:
   ports and shows its picture; that renderer quits with the editor;
 * with `--engine <host>[:<port>]` it connects to a renderer that runs already (the
   default port is 6999, the renderer's editor port);
-* without either it connects to a renderer on this computer and, when none answers,
-  starts one (`--launch` changes this; see the [command-line reference](#command-line-editor)).
+* without either it looks for a renderer on this computer (127.0.0.1:6999, or the address
+  **Connect to Renderer…** saved). When one answers, OBC Renderer or Viz Engine, the editor
+  names it and asks: **Use Running Renderer** connects to it, **Start New Renderer** starts
+  one of its own on free ports, **Cancel** quits. When none answers, it starts one without
+  asking (`--launch` changes this; see the [command-line reference](#command-line-editor)).
 
 **Connect to Renderer…** in the main menu connects to another renderer while the editor
 runs: give its host and port; the editor then works with that renderer. When

@@ -12,6 +12,8 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFont>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QSettings>
 #include <QSocketNotifier>
 
@@ -82,6 +84,8 @@ int main(int argc, char **argv)
     const std::optional<obc::backendsel::Choice> choice = obc::backendsel::choose(qEnvironmentVariable("OBC_BACKEND"), backendWord, {});
     obc::EngineSelection selection = obc::EngineSelection::load(engineWord, earlyOption(argc, argv, "--launch"));
     selection.ownedExternally = earlyFlag(argc, argv, "--renderer-owned-by-me");
+    if (choice || selection.obcOnly || selection.ownedExternally)
+        selection.askWhenFound = false; // --backend / OBC_BACKEND / engine/localRenderer chose already
     if (choice == obc::backendsel::Choice::ConnectOnly) {
         selection.obcOnly = false;
         if (engineWord.isEmpty())
@@ -201,6 +205,23 @@ int main(int argc, char **argv)
         hub.port = hubSettings.server.namingPort;
         hub.server = hubSettings.server.serverName;
         obc::EngineBackend::setHubLogin(hub);
+    }
+    // SL§3.2 step 2a: a renderer answered but nothing chose it: ask before using it.
+    if (selection.askWhenFound && selection.mode == obc::EngineSelection::Mode::Connect) {
+        QMessageBox box(QMessageBox::Question, QObject::tr("OBC Editor"),
+                        QObject::tr("A renderer is already running on %1:%2:\n%3\n\nUse it, or start a new renderer for this editor?")
+                            .arg(selection.host)
+                            .arg(selection.port)
+                            .arg(selection.describeFound()));
+        QPushButton *use = box.addButton(QObject::tr("Use Running Renderer"), QMessageBox::AcceptRole);
+        QPushButton *spawn = box.addButton(QObject::tr("Start New Renderer"), QMessageBox::ActionRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(use);
+        box.exec();
+        if (box.clickedButton() == spawn)
+            selection.chooseSpawn();
+        else if (box.clickedButton() != use)
+            return 0;
     }
     obc::EngineBackend::setSelection(selection);
     qInfo().noquote() << "engine:" << selection.describeMode();

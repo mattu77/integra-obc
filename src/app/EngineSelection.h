@@ -28,6 +28,10 @@ struct EngineSelection {
     QString autoRestart = QStringLiteral("ask"); // ask | once | never (SL§6.3)
     bool ownedExternally = false;     // --renderer-owned-by-me (SL§3.4): we own a renderer we did not spawn
     bool obcOnly = false;             // engine/localRenderer, `--backend native` (SM§3): never Viz.exe
+    // SL§3.2 step 2a [U 2026-12-21]: nothing chose the engine (no --engine, --launch, --backend,
+    // OBC_ENGINE*, OBC_BACKEND; engine/launch = auto): a renderer that answers is not taken
+    // without asking — the editor asks whether to use it or start a new one.
+    bool askWhenFound = false;
 
     // The probe (SL§3.2 step 1).
     bool answered = false;            // something answered MAIN VERSION
@@ -51,6 +55,11 @@ struct EngineSelection {
     // "0.5" of "0.5.1" (the version check of SL§3.2 step 5).
     static QString majorMinor(const QString &version);
     QString describeMode() const;
+    // What answered the probe, for the question of SL§3.2 step 2a: "OBC Renderer 0.1.17" or
+    // "Viz Engine 5.3.0" (an engine without OBC capabilities).
+    QString describeFound() const;
+    // The answer "start a new renderer": a private one on free ports (launch = always).
+    void chooseSpawn();
 };
 
 } // namespace obc
