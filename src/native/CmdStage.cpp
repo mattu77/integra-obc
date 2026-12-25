@@ -502,6 +502,32 @@ Reply Commands::stageObject(Scene &s, ParsedCommand &c, int first)
             Q_UNUSED(srcPath);
             return ok(loc(nh));
         }
+        if (v == QLatin1String("OBC_MOVE_DIRECTOR")) {
+            // OBC command: `OBC_MOVE_DIRECTOR #src #dst UNDER|BEFORE|AFTER` moves a director with its
+            // sub-directors, channels and handles (Toggle places a loaded object's directors, TL§1.6).
+            const DirNode *src = stage::director(tree, handleOf(c.args.value(0)));
+            const DirNode *dst = stage::director(tree, handleOf(c.args.value(1)));
+            const QString where = c.args.value(2).toUpper();
+            if (!src || !dst || src->depth == 0 || (dst->depth == 0 && where != QLatin1String("UNDER")))
+                return fail(why::invalidLocation());
+            if (where != QLatin1String("UNDER") && where != QLatin1String("BEFORE") && where != QLatin1String("AFTER"))
+                return fail(why::arguments());
+            for (int p = dst->index; p > 0; p = tree[p].parent)
+                if (p == src->index)
+                    return fail(why::invalidLocation()); // into itself
+            stage::EditTree t = stage::editTree(s);
+            for (stage::EditTree::Node &n : t.nodes)
+                n.children.removeAll(src->index);
+            if (where == QLatin1String("UNDER")) {
+                t.nodes[dst->index].children.append(src->index);
+            } else {
+                QList<int> &sib = t.nodes[dst->parent < 0 ? 0 : dst->parent].children;
+                const qsizetype at = sib.indexOf(dst->index);
+                sib.insert(where == QLatin1String("BEFORE") ? at : at + 1, src->index);
+            }
+            stage::commitTree(m_rt, s, t);
+            return ok();
+        }
         if (v == QLatin1String("SET_CURRENT")) {
             ParsedCommand d = ParsedCommand::parse(S + QStringLiteral("*STAGE*CURRENT_DIRECTOR SET ") + c.raw);
             return stageObject(s, d, first);
@@ -973,10 +999,25 @@ Reply Commands::directorObject(Scene &s, Handle dh, ParsedCommand &c, int first)
             return ok();
         }
         if (v == QLatin1String("SHOW") || v == QLatin1String("SHOW_SUB")) {
-            runDirector(s, dh, 0, fmt::time(c.args.value(0), m_rt.fieldRate), false);
+            // `SHOW $<event>` (TL§1.5, §3.2 [V p20]): the time of the director's first event of that
+            // name; nothing fires.
+            double at = fmt::time(c.args.value(0), m_rt.fieldRate);
+            if (const QString a = c.args.value(0); a.startsWith(u'$')) {
+                std::optional<double> found;
+                if (Element *ev = eventList(dir))
+                    for (Element &e : ev->children)
+                        if (getString(kid(&e, 0x05BF)) == a.mid(1)) {
+                            found = stage::keyTime(&e) + stage::offsetChain(tree, *d);
+                            break;
+                        }
+                if (!found)
+                    return fail(why::invalidParameter());
+                at = *found;
+            }
+            runDirector(s, dh, 0, at, false);
             for (int ci : d->children)
                 if (v == QLatin1String("SHOW_SUB"))
-                    runDirector(s, tree[ci].handle, 0, fmt::time(c.args.value(0), m_rt.fieldRate), false);
+                    runDirector(s, tree[ci].handle, 0, at, false);
             stage::evaluate(m_rt, s, dh);
             return ok();
         }
@@ -1006,8 +1047,47 @@ Reply Commands::directorObject(Scene &s, Handle dh, ParsedCommand &c, int first)
             ParsedCommand ev = ParsedCommand::parse(QStringLiteral("%1*EVENT ADD_AT_TIME %2 \"\" %3").arg(loc(dh), c.args.value(0), c.args.value(1)));
             return directorObject(s, dh, ev, 1);
         }
-        if (v == QLatin1String("SET_LENGTH") || v == QLatin1String("SCALE") || v == QLatin1String("MOVE") || v == QLatin1String("GOTO_REL")
-            || v == QLatin1String("GOTO_TRIO"))
+        if (v == QLatin1String("GOTO_TRIO")) {
+            // TL§1.4 [V]: `$A $B`. Over all events (stops, tags, pauses) in time order, the first
+            // adjacent pair A, B plays forward from A; else the first pair B, A plays in reverse from
+            // A. The run is an ordinary play from that point: it stops at the next stop.
+            if (c.args.size() < 2)
+                return fail(why::arguments());
+            const QString a = c.args.value(0), b = c.args.value(1);
+            const double off = stage::offsetChain(tree, *d);
+            if (!a.startsWith(u'$') || !b.startsWith(u'$')) {
+                // Without `$` the engine answers nothing and plays from 0 to the next stop.
+                endRunsBelow();
+                runDirector(s, dh, 1, off, false);
+                return ok();
+            }
+            struct Ev {
+                QString name;
+                double time = 0;
+            };
+            QList<Ev> events;
+            if (Element *ev = eventList(dir))
+                for (Element &e : ev->children)
+                    if (e.id == 0x05B7)
+                        events.append({getString(kid(&e, 0x05BF)), stage::keyTime(&e)});
+            std::stable_sort(events.begin(), events.end(), [](const Ev &x, const Ev &y) { return x.time < y.time; });
+            for (const QString &n : {a, b})
+                if (std::none_of(events.cbegin(), events.cend(), [&](const Ev &e) { return e.name == n.mid(1); }))
+                    return fail(QStringLiteral("Event %1 not found in director").arg(n));
+            const QString na = a.mid(1), nb = b.mid(1);
+            for (int pass = 0; pass < 2; ++pass)
+                for (qsizetype i = 0; i + 1 < events.size(); ++i) {
+                    const bool forward = pass == 0;
+                    if (events[i].name != (forward ? na : nb) || events[i + 1].name != (forward ? nb : na))
+                        continue;
+                    endRunsBelow();
+                    runDirector(s, dh, forward ? 1 : -1, (forward ? events[i].time : events[i + 1].time) + off, false);
+                    s.runs[dh].reverse = false;
+                    return ok();
+                }
+            return fail(QStringLiteral("Could not find a valid section for the GOTO request"));
+        }
+        if (v == QLatin1String("SET_LENGTH") || v == QLatin1String("SCALE") || v == QLatin1String("MOVE") || v == QLatin1String("GOTO_REL"))
             return fail(why::notAvailable());
         return fail(why::invalidCommand(v));
     }

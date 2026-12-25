@@ -8,11 +8,15 @@
 // two browsers); the password (login page, wrong passwords refused and rate limited,
 // the session cookie, logout, expiry, a password change ending sessions, only the
 // salted hash in the settings); the Host check on 127.0.0.1; Clean Up All Channels;
-// the log with the source "Web". Every server runs on a free port.
+// the log with the source "Web"; the playlists (CT§13) through the REST API's handler: the
+// list, a playlist with its pages as REST shows it, the cursor, the ops on the cursor page and
+// on a page, no page fields and no editing, the login, no runner. Every server runs on a free
+// port.
 #include "ActionCommands.h"
 #include "ControlExecutor.h"
 #include "ControlLayout.h"
 #include "FakeEngine.h"
+#include "Playlist.h"
 #include "RestServer.h"
 #include "TemplateFields.h"
 #include "TileFields.h"
@@ -48,7 +52,14 @@ struct TestHost : RestHost
 {
     Project project;
     RestServer *server = nullptr;
+    PlaylistRunner *runner = nullptr;
     const Project &restProject() const override { return project; }
+    PlaylistRunner *restPlaylists() override { return runner; }
+    void restCursorSet(const QString &plId, const QString &pageId) override
+    {
+        if (Playlist *pl = project.playlist(plId))
+            pl->cursor = pageId;
+    }
     QString restProjectTitle() const override { return QStringLiteral("Evening show"); }
     bool restOnAir() const override { return false; }
     bool restSetFields(const QString &id, const QHash<QString, QString> &values, QString *) override
@@ -98,6 +109,7 @@ class TstControlWeb : public QObject
     EnginePool *m_pool = nullptr;
     ControlExecutor *m_exec = nullptr;
     RestServer *m_rest = nullptr;
+    PlaylistRunner *m_runner = nullptr;
     TestHost m_host;
     QNetworkAccessManager m_net;
     quint16 m_port = 0;
@@ -266,6 +278,16 @@ private slots:
         other.setStr("commands", QStringLiteral("OTHER TAB"));
         second.actions << other;
         p.tabs << second;
+        // CT§13: a playlist "Show" of three plain template pages (the third on the front layer)
+        // and an empty one.
+        Playlist show = playlist::create(QStringLiteral("Show"));
+        for (const char *number : {"2001", "2002", "2003"}) {
+            Action page = tpl;
+            if (qstrcmp(number, "2003") == 0)
+                page.setStr("layer", QStringLiteral("FRONT_LAYER"));
+            playlist::add(show, playlist::fromTemplate(page, QLatin1String(number)));
+        }
+        p.playlists << show << playlist::create(QStringLiteral("Spare"));
         m_cmd = cmd.id;
         m_group = group.id;
         m_child1 = c1.id;
@@ -276,6 +298,8 @@ private slots:
         m_take = take.id;
         m_linked = linked.id;
 
+        m_runner = new PlaylistRunner(m_exec, m_pool, [this] { return &m_host.project; }, this);
+        m_host.runner = m_runner;
         m_rest = new RestServer(&m_host, m_exec, m_pool, this);
         m_host.server = m_rest;
         m_port = freePort();
@@ -530,6 +554,13 @@ private slots:
             {"POST", QStringLiteral("/panel/api/save")},         {"POST", QStringLiteral("/panel/api/open")},
             {"PUT", QStringLiteral("/panel/api/actions/") + m_group + QStringLiteral("/children")},
             {"PUT", QStringLiteral("/panel/api/actions/") + m_template + QStringLiteral("/data")},
+            // Playlists: no page is added, deleted, moved or edited from the panel.
+            {"POST", QStringLiteral("/panel/api/playlists")},    {"PUT", QStringLiteral("/panel/api/playlists/Show")},
+            {"DELETE", QStringLiteral("/panel/api/playlists/Show")}, {"POST", QStringLiteral("/panel/api/playlists/Show/pages")},
+            {"PUT", QStringLiteral("/panel/api/playlists/Show/pages/2001")}, {"DELETE", QStringLiteral("/panel/api/playlists/Show/pages/2001")},
+            {"PUT", QStringLiteral("/panel/api/playlists/Show/pages/2001/fields")},
+            {"POST", QStringLiteral("/panel/api/playlists/Show/pages/2001/move")},
+            {"PUT", QStringLiteral("/panel/api/playlists/Show/advance")},
         };
         for (const auto &[method, path] : attempts) {
             const int status = call(method, path, R"({"name":"Hacked","layout":{"col":9}})").status;
@@ -728,6 +759,145 @@ private slots:
         QCOMPARE(m_pgm->receivedNormalized(), expected);
         QCOMPARE(m_pvw->receivedNormalized(), expected);
         QCOMPARE(logged.last().first().value<LogEntry>().source, QStringLiteral("Web"));
+    }
+
+    void playlists()
+    {
+        // The page offers the Playlists view; its script calls the playlist endpoints.
+        Reply r = call("GET", QStringLiteral("/panel/"));
+        QVERIFY(r.body.contains("id=\"playlists\"") && r.body.contains("data-op=\"outall\"") && r.body.contains("data-op=\"initialize\""));
+        QVERIFY(r.body.contains("data-view=\"playlists\""));
+        r = call("GET", QStringLiteral("/panel/assets/panel.js"));
+        QVERIFY(r.body.contains("'playlists/'") && r.body.contains("/cursor'"));
+        for (const char *icon : {"cue", "take-out", "take-out-all", "tl-init", "cursor", "playlist", "actions", "transition-logic"})
+            QVERIFY2(call("GET", QStringLiteral("/panel/icons/%1.svg").arg(QLatin1String(icon))).status == 200, icon);
+
+        Playlist &pl = m_host.project.playlists[0];
+        pl.cursor = pl.pages[0].id;
+        // The list and a playlist: what the REST API answers, byte for byte.
+        r = call("GET", QStringLiteral("/panel/api/playlists"));
+        QCOMPARE(r.status, 200);
+        const QJsonArray list = QJsonDocument::fromJson(r.body).array();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list[0].toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Show"));
+        QCOMPARE(list[0].toObject().value(QStringLiteral("pages")).toInt(), 3);
+        r = call("GET", QStringLiteral("/panel/api/playlists/") + pl.id);
+        QCOMPARE(r.status, 200);
+        QJsonObject o = r.object();
+        QCOMPARE(o.value(QStringLiteral("cursor")).toString(), pl.pages[0].id);
+        QCOMPARE(o.value(QStringLiteral("advance")).toBool(), true);
+        const QJsonArray pages = o.value(QStringLiteral("pages")).toArray();
+        QCOMPARE(pages.size(), 3);
+        QCOMPARE(pages[0].toObject().value(QStringLiteral("number")).toString(), QStringLiteral("2001"));
+        QCOMPARE(pages[0].toObject().value(QStringLiteral("template")).toString(), QStringLiteral("show/lower"));
+        QCOMPARE(pages[0].toObject().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        QCOMPARE(pages[0].toObject().value(QStringLiteral("previewState")).toString(), QStringLiteral("idle"));
+        QCOMPARE(pages[0].toObject().value(QStringLiteral("layer")).toString(), QStringLiteral("MAIN_LAYER"));
+        QCOMPARE(pages[2].toObject().value(QStringLiteral("layer")).toString(), QStringLiteral("FRONT_LAYER"));
+        const QJsonArray verbs = pages[0].toObject().value(QStringLiteral("verbs")).toArray();
+        for (const char *v : {"read", "take", "update", "out"})
+            QVERIFY2(verbs.contains(QLatin1String(v)), v);
+        RestSettings both = settings();
+        both.enabled = true;
+        QVERIFY(m_rest->apply(both));
+        QCOMPARE(call("GET", QStringLiteral("/api/playlists/") + pl.id).body, r.body);
+        QVERIFY(m_rest->apply(settings()));
+        QCOMPARE(call("GET", QStringLiteral("/panel/api/playlists/Show")).status, 200); // by name too
+        QCOMPARE(call("GET", QStringLiteral("/panel/api/playlists/nope")).status, 404);
+
+        // The cursor by a row (id or number); without the panel's header 403.
+        QCOMPARE(call("PUT", QStringLiteral("/panel/api/playlists/Show/cursor"), R"({"page":"2002"})", {}, false).status, 403);
+        QCOMPARE(pl.cursor, pl.pages[0].id);
+        QSignalSpy logged(m_rest, &RestServer::logged);
+        r = call("PUT", QStringLiteral("/panel/api/playlists/Show/cursor"), R"({"page":"2002"})");
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.object().value(QStringLiteral("cursor")).toString(), pl.pages[1].id);
+        QCOMPARE(pl.cursor, pl.pages[1].id);
+        QCOMPARE(call("PUT", QStringLiteral("/panel/api/playlists/Show/cursor"), R"({"page":"x"})").status, 404);
+
+        // Read: the cursor page on Preview; Take: on Program, the cursor advances (and the next
+        // page is read); Update; Continue (a plain template without a Continue: 409); Take Out.
+        m_pgm->clearReceived();
+        m_pvw->clearReceived();
+        r = call("POST", QStringLiteral("/panel/api/playlists/Show/read"));
+        QVERIFY2(r.status == 200, r.body.constData());
+        QVERIFY(m_pvw->receivedNormalized().join(u'\n').contains(QLatin1String("SET_OBJECT SCENE*show/lower")));
+        QVERIFY(m_pgm->receivedNormalized().isEmpty());
+        QCOMPARE(m_exec->state(pl.pages[1].id, QStringLiteral("Preview")).kind, StateKind::OnAir);
+        r = call("POST", QStringLiteral("/panel/api/playlists/Show/take"));
+        QVERIFY2(r.status == 200, r.body.constData());
+        QCOMPARE(r.object().value(QStringLiteral("cursor")).toString(), pl.pages[2].id);
+        QVERIFY(m_pgm->receivedNormalized().join(u'\n').contains(QLatin1String("SET_OBJECT SCENE*show/lower")));
+        QCOMPARE(m_exec->state(pl.pages[1].id).kind, StateKind::OnAir);
+        o = call("GET", QStringLiteral("/panel/api/playlists/Show")).object();
+        QCOMPARE(o.value(QStringLiteral("cursor")).toString(), pl.pages[2].id);
+        QCOMPARE(o.value(QStringLiteral("pages")).toArray()[1].toObject().value(QStringLiteral("state")).toString(), QStringLiteral("onair"));
+        // A page's own op (the cursor moves to it first).
+        r = call("POST", QStringLiteral("/panel/api/playlists/Show/pages/2002/update"));
+        QVERIFY2(r.status == 200, r.body.constData());
+        QCOMPARE(pl.cursor, pl.pages[1].id);
+        r = call("POST", QStringLiteral("/panel/api/playlists/Show/pages/2002/out"));
+        QVERIFY2(r.status == 200, r.body.constData());
+        QCOMPARE(m_exec->state(pl.pages[1].id).kind, StateKind::Idle);
+        // Take Out All; Initialize without a Transition Logic page is refused (409).
+        QVERIFY(call("POST", QStringLiteral("/panel/api/playlists/Show/take")).status == 200);
+        r = call("POST", QStringLiteral("/panel/api/playlists/Show/outall"));
+        QVERIFY2(r.status == 200, r.body.constData());
+        for (const Page &pg : pl.pages)
+            QCOMPARE(m_exec->state(pg.id).kind, StateKind::Idle);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/initialize")).status, 409);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Spare/take")).status, 409); // empty
+        // Next / previous.
+        pl.cursor = pl.pages[0].id;
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/next")).status, 200);
+        QCOMPARE(pl.cursor, pl.pages[1].id);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/previous")).status, 200);
+        QCOMPARE(pl.cursor, pl.pages[0].id);
+        // Unknown ops and pages; methods.
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/jump")).status, 404);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/pages/9999/take")).status, 404);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/pages/2001/outall")).status, 404);
+        QCOMPARE(call("GET", QStringLiteral("/panel/api/playlists/Show/take")).status, 405);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/cursor"), R"({"page":"2002"})").status, 405);
+        // A page's fields are not offered on the panel.
+        QCOMPARE(call("GET", QStringLiteral("/panel/api/playlists/Show/pages/2001/fields")).status, 404);
+        QCOMPARE(call("PUT", QStringLiteral("/panel/api/playlists/Show/pages/2001/fields"), R"({"name":"X"})").status, 404);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/pages/2001/fields"), R"({"name":"X"})").status, 404);
+        QCOMPARE(templateValues(pl.pages[0].action()).value(QStringLiteral("name")), QStringLiteral("Anna"));
+
+        // Ops and cursor moves are log rows of the panel (source Web, the playlist's name).
+        int web = 0;
+        bool sawTake = false, sawCursor = false, sawRefusal = false;
+        for (const QList<QVariant> &row : std::as_const(logged)) {
+            const LogEntry e = row.first().value<LogEntry>();
+            QCOMPARE(e.source, QStringLiteral("Web"));
+            ++web;
+            if (e.action == QLatin1String("Show") && e.command == QLatin1String("take") && e.reply == QLatin1String("200"))
+                sawTake = true;
+            if (e.command == QLatin1String("cursor 2002") && !e.error)
+                sawCursor = true;
+            if (e.command == QLatin1String("initialize") && e.error && e.reply.startsWith(QLatin1String("409")))
+                sawRefusal = true;
+        }
+        QVERIFY(web > 0 && sawTake && sawCursor && sawRefusal);
+
+        // With a password: the playlists need the session like everything else.
+        RestSettings rs = settings();
+        rs.webPasswordProtected = true;
+        rs.webPasswordHash = webauth::hashPassword(QStringLiteral("pl-secret"));
+        QVERIFY(m_rest->apply(rs));
+        QCOMPARE(call("GET", QStringLiteral("/panel/api/playlists")).status, 401);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/take")).status, 401);
+        const QByteArray cookie = loginCookie(QStringLiteral("pl-secret"));
+        QVERIFY(!cookie.isEmpty());
+        QCOMPARE(call("GET", QStringLiteral("/panel/api/playlists"), {}, cookie).status, 200);
+        QVERIFY(m_rest->apply(settings()));
+
+        // No playlists in the host (no runner): 404, the page hides the view.
+        m_host.runner = nullptr;
+        QCOMPARE(call("GET", QStringLiteral("/panel/api/playlists")).status, 404);
+        QCOMPARE(call("POST", QStringLiteral("/panel/api/playlists/Show/take")).status, 404);
+        m_host.runner = m_runner;
     }
 };
 

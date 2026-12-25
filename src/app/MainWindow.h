@@ -313,6 +313,7 @@ private:
     ScenePanel *m_scenePanel = nullptr;
     class PreviewDock *m_preview = nullptr;
     class RendererConsoleDock *m_rendererConsole = nullptr; // S6 (SC§8)
+    class TransitionLogicDock *m_transitionLogic = nullptr; // TL§4
 
     class OnAirPage *m_onAirPage = nullptr;
     class PostPage *m_postPage = nullptr;

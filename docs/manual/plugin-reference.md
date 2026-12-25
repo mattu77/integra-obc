@@ -1714,38 +1714,40 @@ Renames the children of its container with a name and an index.
 
 Class `Toggle` · category Container · Legacy and Modern.
 
-A layer object of the transition logic: switches between two states of a layer.
+The layer of a transition logic scene (see Transition Logic in the renderer chapter): the container becomes a layer with two sides, A and B, each with a placeholder; one side shows the object named current, the other holds the next object, named other. Adding Toggle builds the sides and the four directors <layer>,AX, <layer>,AO, <layer>,BX and <layer>,BO when they are missing. The director named like the container is the layer's director; its stops are the layer's states.
 
-*In OBC:* Stored only: the transition logic is not available; nothing is switched.
+Objects (scenes or merged geometries) are loaded into the layer and kept: loading the same location again reuses the loaded copy. Loaded objects are not saved with the scene.
+
+*In OBC:* Controls video only marks the scene as approximate: video channels are not controlled.
 
 | Parameter | Type | Range / values | Default | Meaning |
 |------------------|---------|--------------|------------|-------------------------|
-| Object | text |  |  | The object loaded into the other side of the layer. |
+| Object | text |  |  | The object to load into the other side: SCENE\*\<folder\>/\<name\>, GEOM\*\<folder\>/\<name\> or a geometry's uuid. Empty: the side's placeholder again. A missing object changes nothing. |
 | Show advanced | on/off |  | off | Show the advanced parameters. |
-| Auto-continue other object on Switch | on/off |  | on | When switching, also continue the animation of the object being switched out. |
-| State control only | on/off |  | off | Only keep track of which side of the layer is current, without loading objects. |
-| Controls video | on/off |  | off | The layer also controls the playback of video. |
-| (text box) | text (several lines) |  | "\# Preload Objects: One object locatio…" | The objects loaded ahead of time, one object location per line. |
-| Director Command | text |  |  | The command run on an object's director by the Run director command buttons. |
-| Object director preview position | text |  |  | The position of the object's director used for the preview. |
-| Run director command on other | button |  |  | Runs the Director Command on the other object. |
-| Run director command on current | button |  |  | Runs the Director Command on the current object. |
-| Switch without animation | button |  |  | Switches to the other object without animation. |
-| Dummy | number | -100000000 … 100000000 | 100 | Kept for scene compatibility; has no effect. |
-| Switch | button |  |  | Switches to the other object with its animation. |
-| Out | button |  |  | Takes the current object out with its animation. |
-| In | button |  |  | Brings the current object in with its animation. |
-| Switch in | button |  |  | Switches to the other object and brings it in. |
-| Switch in preview | button |  |  | Switches the other object in, in the preview. |
-| Default Keyframes | button |  |  | Adds the default keyframes to the layer's directors. |
-| Continue | button |  |  | Continues. |
-| Delete Default Keyframes | button |  |  | Removes the default keyframes from the layer's directors. |
-| Initialize | button |  |  | Reads the current state again and recomputes. |
-| Continue Noanim | button |  |  | Continues to the next stop without animation. |
-| Position object director at preview location | button |  |  | Moves the object's director to the preview position. |
-| Move object director to next stop | button |  |  | Moves the object's director to its next stop. |
-| Delete containers of all cached objects | button |  |  | Deletes the containers of all the objects loaded ahead of time. |
-| Delete containers of inactive objects | button |  |  | Deletes the containers of the objects that are not shown. |
+| Auto-continue other object on Switch | on/off |  | on | When switching, the object going out also continues to its next stop (its out animation). |
+| State control only | on/off |  | off | Toggle ignores every button and Object. |
+| Controls video | on/off |  | off | Stored for compatibility; video channels are not controlled. |
+| (text box) | text (several lines) |  | "\# Preload Objects: One object locatio…" | The objects Initialize loads ahead of time, one location per line; lines starting with \# are comments. |
+| Director Command | text |  |  | A director command (for example START or CONTINUE) for the two Run director command buttons. |
+| Object director preview position | text |  |  | A time for Position object director at preview location. |
+| Run director command on other | button |  |  | Runs Director Command on the O director of the other side. |
+| Run director command on current | button |  |  | Runs Director Command on the O director of the current side. |
+| Switch without animation | button |  |  | Exchanges current and other at once: the new side is shown, the old one hidden, nothing is animated. |
+| Dummy | number | -100000000 … 100000000 | 100 | No effect; kept for scene compatibility. |
+| Switch | button |  |  | Takes the current object out and brings the other one in, both with their animation. |
+| Out | button |  |  | Takes the current object out: its side fades out and the object continues to its out part. |
+| In | button |  |  | Brings the current object in: its side fades in and the object plays to its first stop. |
+| Switch in | button |  |  | Brings the other object in without taking the current one out. |
+| Switch in preview | button |  |  | As Switch without animation, and shows the new object at its stop named pilot1. |
+| Default Keyframes | button |  |  | Adds keys to the layer's director that press Out just after each stop and Switch in just before the next one (and the reverse for playing backwards). Pressing it again adds the keys again. |
+| Continue | button |  |  | Continues the current object to its next stop, unless its ControlObject has Filter Continues on. |
+| Delete Default Keyframes | button |  |  | Removes every key of the Switch, Out and Switch in channels; the channels stay. |
+| Initialize | button |  |  | Loads every Preload location on both sides, hidden. |
+| Continue Noanim | button |  |  | Moves the current object's directors to their next stop or tag at once. |
+| Position object director at preview location | button |  |  | Moves the current object's directors to the time in Object director preview position. |
+| Move object director to next stop | button |  |  | Moves the current object's directors to their next stop or tag. |
+| Delete containers of all cached objects | button |  |  | Deletes every loaded object; the placeholders come back, hidden. |
+| Delete containers of inactive objects | button |  |  | Deletes the loaded objects that are neither current nor other. |
 
 ### ContainerFx {#plugins-container-containerfx}
 

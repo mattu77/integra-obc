@@ -29,11 +29,11 @@ a person for tests and for the pictures of this manual.
 
 | Option | What it does |
 |---|---|
-| `--engine spawn` | Starts a renderer of its own, on free ports, in edit mode, and logs it in to the database the editor uses. It ends a while after the editor. This is what the menu entry does. |
+| `--engine spawn` | Starts a renderer of its own in edit mode, on the standard ports (6100 for control programs, 6999 and 6998 for the editor) when they are free, otherwise on free ports, and logs it in to the database the editor uses. It ends a while after the editor. This is what the menu entry does. |
 | `--engine <host>[:<port>]` | Connects to the renderer on that computer and editor port (default port 6999). `OBC_ENGINE` does the same when the option is not given. |
 | `--launch auto` | (default) Looks for the renderer of the settings (127.0.0.1:6999 unless **Connect to Renderer…** saved another); when none answers, starts one on this computer. Given on the command line it connects to a renderer that answers without asking; without any of `--engine`, `--launch`, `--backend`, `OBC_ENGINE`, `OBC_ENGINE_HOST`, `OBC_ENGINE_PORT` or `OBC_BACKEND`, the editor first asks whether to use that renderer or start a new one. |
 | `--launch never` | Only connects; when no renderer answers, the editor waits with **Retry** and **Start renderer** in the Scene Editor. |
-| `--launch always` | Always starts a renderer of its own on free ports, as `--engine spawn`. |
+| `--launch always` | Always starts a renderer of its own, as `--engine spawn` (standard ports when free). |
 | `--renderer-owned-by-me` | The renderer named by `--engine` was started for this editor (`obc-renderer --with-editor` passes it): quitting the editor ends that renderer. |
 | `--backend <kind>` | Old form of the same choice, kept for scripts: `viz` (or `engine`) only connects, `native` uses a local OBC Renderer. Use `--engine` and `--launch` instead. |
 
@@ -79,8 +79,8 @@ OBC Editor — the scene editor of OBC Renderer (and of Viz Engine compatible re
 | `--float-test` | Float and re-dock the Scene Editor and log the embedded view's map state |
 | `--onair-selftest <mode>` | On Air self-test against an OBC renderer: cycle \| keep \| hold |
 | `--backend <kind>` | viz (alias engine): only connect to the renderer; native: a local obc-renderer (connect or spawn). Deprecated, see `--engine` / `--launch`; `OBC_BACKEND` overrides it |
-| `--engine <target>` | The renderer to use: \<host\>\[:\<port\>\] (default 127.0.0.1:6999, env `OBC_ENGINE`), or `spawn` for a private obc-renderer on free ports |
-| `--launch <policy>` | auto (spawn a local obc-renderer when nothing answers), never (only connect), always (a private renderer on free ports); overrides the saved choice |
+| `--engine <target>` | The renderer to use: \<host\>\[:\<port\>\] (default 127.0.0.1:6999, env `OBC_ENGINE`), or `spawn` for a obc-renderer of its own (standard ports when free) |
+| `--launch <policy>` | auto (spawn a local obc-renderer when nothing answers), never (only connect), always (a renderer of its own, standard ports when free); overrides the saved choice |
 | `--renderer-owned-by-me` | The renderer on `--engine` was started for this editor (obc-renderer `--with-editor`): quit ends it |
 | `--load-scene <uuid>` | Load this scene UUID (asset server) once the editor is ready |
 | `--reset-layout` | Ignore the saved dock layout |

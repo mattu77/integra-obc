@@ -1,6 +1,11 @@
 #include "SceneQueries.h"
 
 #include "ActionCommands.h"
+#include "LivePreview.h"
+
+#include <QJsonObject>
+
+#include <algorithm>
 
 #include <QPointer>
 #include <QRegularExpression>
@@ -27,6 +32,37 @@ QList<DirectorInfo> parseAllDirectors(const QString &reply)
         out << d;
     }
     return out;
+}
+
+bool parseEventKeyFull(const QString &reply, QString *name, double *time, QString *type)
+{
+    static const QRegularExpression re(QStringLiteral("\\{([^}]*)\\}\\s+(\\S+)\\s+(\\S+)"));
+    const auto m = re.match(reply);
+    if (!m.hasMatch())
+        return false;
+    *name = m.captured(1);
+    *time = m.captured(2).toDouble();
+    *type = m.captured(3);
+    return true;
+}
+
+bool fieldTarget(const QString &location, const QList<TreeNode> &nodes, QStringList *names, QString *property)
+{
+    static const QRegularExpression re(QStringLiteral("^(#\\d+)\\*(.+)$"));
+    const auto m = re.match(location.trimmed());
+    if (!m.hasMatch())
+        return false;
+    const QString h = m.captured(1);
+    for (const TreeNode &t : nodes)
+        if (t.handle == h) {
+            *names = t.names;
+            QString prop = m.captured(2);
+            if (prop == QLatin1String("GEOM*FUSION_TEXT*UTF8_TEXT"))
+                prop = QStringLiteral("GEOM*UTF8_TEXT"); // X-20: the form both engines answer
+            *property = prop;
+            return true;
+        }
+    return false;
 }
 
 int parseEventCount(const QString &reply)
@@ -263,6 +299,8 @@ struct TemplateReadState
     std::function<void(const TemplateRead &)> done;
     TemplateRead result;
     QString handle;
+    QList<TreeNode> tree; // the object scene's tree (field targets, CT§12.1)
+    QString scene;        // as the action stores it
     bool finished = false;
 
     void finish()
@@ -297,6 +335,8 @@ void loadScene(const std::shared_ptr<R> &r, const QString &scene, std::function<
     });
 }
 
+void readTl(const std::shared_ptr<TemplateReadState> &r);
+
 void readFields(const std::shared_ptr<TemplateReadState> &r)
 {
     const QString co = controlObjectLocation(r->handle, r->result.controlObject);
@@ -306,9 +346,10 @@ void readFields(const std::shared_ptr<TemplateReadState> &r)
             return;
         }
         r->result.fields = parseFieldList(replies.value(1));
+        for (TemplateField &f : r->result.fields)
+            fieldTarget(f.location, r->tree, &f.target, &f.property);
         if (r->result.fields.isEmpty()) {
-            r->result.ok = true;
-            r->finish();
+            readTl(r);
             return;
         }
         auto left = std::make_shared<int>(int(r->result.fields.size()));
@@ -318,15 +359,110 @@ void readFields(const std::shared_ptr<TemplateReadState> &r)
                    [r, id, left](const QStringList &replies, const QString &error) {
                        if (error.isEmpty() && replies.size() == 2)
                            r->result.values.insert(id, unwrapFieldValue(replies.at(1)));
-                       if (--*left == 0) {
-                           r->result.ok = true;
-                           r->finish();
-                       }
+                       if (--*left == 0)
+                           readTl(r);
                    });
         }
     });
 }
 
+
+// CT§12.1: the layer director's events, one KEYN read per event.
+void readTlEvents(const std::shared_ptr<TemplateReadState> &r, const QString &director)
+{
+    askAll(r, {director + QStringLiteral("*EVENT GET")}, [r, director](const QStringList &replies, const QString &error) {
+        const int n = error.isEmpty() ? parseEventCount(replies.value(0)) : 0;
+        if (n == 0) {
+            r->result.ok = true;
+            r->finish();
+            return;
+        }
+        QStringList cmds;
+        for (int i = 0; i < n; ++i)
+            cmds << QStringLiteral("%1*EVENT_CHANNEL*KEYN*%2*DATA GET").arg(director).arg(i);
+        askAll(r, cmds, [r](const QStringList &replies, const QString &) {
+            QList<tl::Event> events;
+            for (const QString &rep : replies) {
+                tl::Event e;
+                if (parseEventKeyFull(rep, &e.name, &e.time, &e.type) && !e.name.isEmpty())
+                    events << e;
+            }
+            std::stable_sort(events.begin(), events.end(), [](const tl::Event &a, const tl::Event &b) { return a.time < b.time; });
+            r->result.tl.events = events;
+            r->result.ok = true;
+            r->finish();
+        });
+    });
+}
+
+void readTlMaster(const std::shared_ptr<TemplateReadState> &r)
+{
+    QString why;
+    const QString master = tl::masterPath(r->scene, r->result.tl.background, &why);
+    if (master.isEmpty()) {
+        r->result.tlError = why;
+        r->result.ok = true;
+        r->finish();
+        return;
+    }
+    r->result.tl.master = master;
+    askAll(r, {QStringLiteral("SCENE LOAD ") + quoteArg(scenePath(master))}, [r, master](const QStringList &replies, const QString &error) {
+        const QString h = replies.value(0).trimmed();
+        if (!error.isEmpty() || !h.startsWith(u'#')) {
+            r->result.tlError = QStringLiteral("the master /%1 could not be loaded: %2").arg(master, error.isEmpty() ? h : error);
+            r->result.ok = true;
+            r->finish();
+            return;
+        }
+        askAll(r, {h + kTreeEx, h + QStringLiteral("*STAGE GET_ALL_DIRECTORS")}, [r](const QStringList &replies, const QString &error) {
+            if (!error.isEmpty()) {
+                r->result.tlError = error;
+                r->result.ok = true;
+                r->finish();
+                return;
+            }
+            for (const TreeNode &t : parseTree(replies.value(0)))
+                if (t.functions.contains(QLatin1String("Toggle")) && !r->result.tl.layers.contains(t.name))
+                    r->result.tl.layers << t.name;
+            QString director;
+            for (const DirectorInfo &d : parseAllDirectors(replies.value(1)))
+                if (d.depth == 0 && d.name == r->result.tl.layer) {
+                    director = d.handle;
+                    break;
+                }
+            if (director.isEmpty()) {
+                r->result.ok = true;
+                r->finish();
+                return;
+            }
+            readTlEvents(r, director);
+        });
+    });
+}
+
+void readTl(const std::shared_ptr<TemplateReadState> &r)
+{
+    const QString co = controlObjectLocation(r->handle, r->result.controlObject);
+    QStringList cmds;
+    for (const char *p : {"trio_loadable", "layer", "state", "background", "cancel_continues", "description"})
+        cmds << co + QStringLiteral("*") + QLatin1String(p) + QStringLiteral(" GET");
+    askAll(r, cmds, [r](const QStringList &replies, const QString &error) {
+        if (error.isEmpty() && replies.size() >= 6 && !replies.at(5).startsWith(QLatin1String("ERROR")))
+            r->result.description = replies.at(5).trimmed();
+        if (!error.isEmpty() || replies.size() < 5 || replies.at(0).trimmed() != QLatin1String("1")) {
+            r->result.ok = true; // not a TL template (or an engine without these parameters)
+            r->finish();
+            return;
+        }
+        tl::Info &i = r->result.tl;
+        i.on = true;
+        i.layer = replies.at(1).trimmed();
+        i.state = replies.at(2).trimmed();
+        i.background = replies.at(3).trimmed();
+        i.cancelContinues = replies.at(4).trimmed() == QLatin1String("1");
+        readTlMaster(r);
+    });
+}
 } // namespace
 
 void readTree(EnginePool *pool, const QString &scene, const QString &layer, QObject *ctx,
@@ -380,19 +516,21 @@ void readTemplate(EnginePool *pool, const QString &scene, const QStringList &con
         r->fail(QStringLiteral("no scene"));
         return;
     }
+    r->scene = scene;
     loadScene(r, s, [r, controlObject](const QString &h) {
         r->handle = h;
-        if (!controlObject.isEmpty()) {
-            r->result.controlObject = controlObject;
-            readFields(r);
-            return;
-        }
-        askAll(r, {h + kTreeEx}, [r](const QStringList &replies, const QString &error) {
+        askAll(r, {h + kTreeEx}, [r, controlObject](const QStringList &replies, const QString &error) {
             if (!error.isEmpty()) {
                 r->fail(error);
                 return;
             }
-            for (const TreeNode &t : parseTree(replies.value(0)))
+            r->tree = parseTree(replies.value(0));
+            if (!controlObject.isEmpty()) {
+                r->result.controlObject = controlObject;
+                readFields(r);
+                return;
+            }
+            for (const TreeNode &t : std::as_const(r->tree))
                 if (t.functions.contains(QLatin1String("ControlObject"))) {
                     r->result.controlObject = t.names;
                     break;
@@ -444,6 +582,63 @@ void readDirectors(EnginePool *pool, const QString &scene, const QString &layer,
         }
         listDirectors(h);
     });
+}
+
+void applyTemplateRead(Action &a, const TemplateRead &r)
+{
+    if (containerNames(a, "controlObject").isEmpty())
+        setContainerNames(a, r.controlObject, "controlObject");
+    const QHash<QString, QString> old = templateValues(a);
+    QJsonObject values;
+    for (const TemplateField &f : r.fields) {
+        if (old.contains(f.id))
+            values.insert(f.id, old.value(f.id));
+        else if (r.values.contains(f.id))
+            values.insert(f.id, r.values.value(f.id));
+    }
+    a.data.insert(QStringLiteral("values"), values);
+    setTemplateFields(a, r.fields);
+    setTemplateDefaults(a, r.values);
+    if (r.tl.on)
+        tl::setInfo(a, r.tl);
+    else
+        tl::clearInfo(a);
+}
+
+QString templateReadStatus(const TemplateRead &r)
+{
+    QString s = r.fields.isEmpty() ? QStringLiteral("The ControlObject %1 has no fields (%2).").arg(containerPathText(r.controlObject), r.engine)
+                                   : QStringLiteral("%1 field%2 of %3 read from %4.")
+                                         .arg(r.fields.size())
+                                         .arg(r.fields.size() == 1 ? "" : "s")
+                                         .arg(containerPathText(r.controlObject), r.engine);
+    if (r.tl.on && !r.tlError.isEmpty())
+        s += QStringLiteral(" Transition Logic: ") + r.tlError;
+    return s;
+}
+
+QString tlStatusHtml(const Action &a)
+{
+    if (!tl::isTlTemplate(a))
+        return {};
+    const tl::Info i = tl::info(a);
+    QString s = QStringLiteral("<b>Transition Logic</b>: layer <b>%1</b>, state <b>%2</b>, master /%3")
+                    .arg(i.layer.toHtmlEscaped(), i.state.toHtmlEscaped(), i.master.toHtmlEscaped());
+    if (i.cancelContinues)
+        s += QStringLiteral(", continues filtered");
+    const QStringList p = tl::problems(i);
+    for (const QString &x : p)
+        s += QStringLiteral("<br><span style=\"color:#e0a040\">%1</span>").arg(x.toHtmlEscaped());
+    int untargeted = 0;
+    const QHash<QString, QString> values = templateValues(a);
+    for (const TemplateField &f : templateFields(a))
+        if (values.contains(f.id) && (f.target.isEmpty() || f.property.isEmpty()))
+            ++untargeted;
+    if (untargeted)
+        s += QStringLiteral("<br><span style=\"color:#e0a040\">%1 field%2 cannot be set in the loaded object (no container)</span>")
+                 .arg(untargeted)
+                 .arg(untargeted == 1 ? "" : "s");
+    return s;
 }
 
 } // namespace obc::control

@@ -8,6 +8,7 @@ editor-ui.md
 editor-scene-tree.md
 editor-properties.md
 editor-stage.md
+editor-transition-logic.md
 editor-plugins.md
 editor-scripts.md
 editor-assets.md

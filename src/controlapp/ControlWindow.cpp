@@ -11,6 +11,8 @@
 #include "DatabaseSession.h"
 #include "EnginesDialog.h"
 #include "LivePreview.h"
+#include "Playlist.h"
+#include "PlaylistView.h"
 #include "RestDialog.h"
 #include "TileFields.h"
 #include "AboutDialog.h"
@@ -74,6 +76,7 @@ ControlWindow::ControlWindow(QWidget *parent)
     m_pool = new EnginePool(this);
     m_exec = new ControlExecutor(m_pool, this);
     m_live = new LivePreview(m_pool, this);
+    m_runner = new PlaylistRunner(m_exec, m_pool, [this] { return &m_project; }, this);
     // The database login uses the editor's settings (server, user, remembered password).
     AssetServerSettings::setSettingsOpener([] { return openSettings(); });
     m_db = new DatabaseSession(this);
@@ -91,6 +94,8 @@ ControlWindow::ControlWindow(QWidget *parent)
     connect(m_pool, &EnginePool::setupChanged, this, [this] {
         updateStatus();
         m_form->setChannels(channelNames());
+        m_playlists->setChannels(channelNames());
+        m_playlists->reload();
         const ChannelDef *p = m_pool->setup().preview();
         for (ActionCanvas *c : std::as_const(m_canvases))
             c->setPreviewChannel(p ? p->name : QString());
@@ -244,6 +249,10 @@ void ControlWindow::buildUi()
     m_openWebAction->setObjectName(QStringLiteral("openWebPanel"));
     m_openWebAction->setEnabled(false);
     settings->addSeparator();
+    // CT§13.2: the keys of the playlist operations.
+    settings->addAction(theme::icon(QStringLiteral("playlist")), QStringLiteral("&Playlist Keys…"), this, &ControlWindow::editPlaylistKeys)
+        ->setObjectName(QStringLiteral("playlistKeysAction"));
+    settings->addSeparator();
     // Whether the next start opens the last project (a file or a database project).
     QAction *reopen = settings->addAction(QStringLiteral("Reopen Last Project at Start"));
     reopen->setObjectName(QStringLiteral("reopenLastAction"));
@@ -314,7 +323,18 @@ void ControlWindow::buildUi()
         if (!m_onAir && i >= 0)
             renameTab(i);
     });
-    setCentralWidget(m_tabs);
+    // CT§13: Actions and Playlists, side by side.
+    m_main = new QTabWidget;
+    m_main->setObjectName(QStringLiteral("mainTabs"));
+    m_main->setDocumentMode(true);
+    m_main->addTab(m_tabs, theme::icon(QStringLiteral("actions")), QStringLiteral("Actions"));
+    m_playlists = new PlaylistView(m_exec, m_pool, m_runner, [this] { return &m_project; });
+    m_playlists->setContext(m_db);
+    m_playlists->setChannels(channelNames());
+    m_main->addTab(m_playlists, theme::icon(QStringLiteral("playlist")), QStringLiteral("Playlists"));
+    connect(m_playlists, &PlaylistView::edited, this, [this] { setDirty(); });
+    connect(m_playlists, &PlaylistView::statusMessage, this, [this](const QString &t) { statusBar()->showMessage(t, 8000); });
+    setCentralWidget(m_main);
 
     // Action editor.
     m_form = new ActionForm(false);
@@ -335,6 +355,18 @@ void ControlWindow::buildUi()
     m_formDock->setWidget(scroll);
     m_formDock->setMinimumWidth(380);
     addDockWidget(Qt::RightDockWidgetArea, m_formDock);
+    // The Playlists tab has its own page editor: the Action editor steps aside meanwhile.
+    connect(m_main, &QTabWidget::currentChanged, this, [this] {
+        const bool pl = playlistsShown();
+        if (pl) {
+            if (!m_onAir)
+                m_dockBeforePlaylists = !m_formDock->isHidden();
+            m_formDock->hide();
+        } else if (!m_onAir && m_dockBeforePlaylists) {
+            m_formDock->show();
+        }
+        m_formDock->toggleViewAction()->setEnabled(!m_onAir && !pl);
+    });
 
     // Log.
     m_log = new QTreeWidget;
@@ -552,6 +584,44 @@ void ControlWindow::rebuildActionShortcuts()
         const QString id = a->id;
         connect(s, &QShortcut::activated, this, [this, id] { trigger(id, Verb::Execute); });
         m_actionShortcuts << s;
+    }
+}
+
+void ControlWindow::showPlaylists(bool on)
+{
+    m_main->setCurrentWidget(on ? static_cast<QWidget *>(m_playlists) : static_cast<QWidget *>(m_tabs));
+}
+
+void ControlWindow::editPlaylistKeys()
+{
+    PlaylistKeysDialog d(this);
+    if (d.exec() == QDialog::Accepted)
+        m_playlists->applyKeys();
+}
+
+bool ControlWindow::restSetPageFields(const QString &pageId, const QHash<QString, QString> &values, QString *error)
+{
+    // Stored like a field edit in the page editor (On Air too); nothing is sent here.
+    Page *p = m_project.findPage(pageId);
+    if (!p) {
+        if (error)
+            *error = QStringLiteral("no such page");
+        return false;
+    }
+    Action a = p->action();
+    for (auto it = values.begin(); it != values.end(); ++it)
+        setFieldValue(a, it.key(), it.value());
+    p->data = a.data;
+    setDirty();
+    m_playlists->reload();
+    return true;
+}
+
+void ControlWindow::restCursorSet(const QString &playlistId, const QString &pageId)
+{
+    if (Playlist *pl = m_project.playlist(playlistId); pl && pl->page(pageId)) {
+        pl->cursor = pageId;
+        m_playlists->showCursor(playlistId);
     }
 }
 
@@ -1119,12 +1189,23 @@ void ControlWindow::sortTab(int index, bool byType)
     refreshCanvas(index);
 }
 
+bool ControlWindow::playlistsShown() const
+{
+    return m_main && m_main->currentWidget() == m_playlists;
+}
+
 void ControlWindow::setOnAir(bool on)
 {
     const bool changed = on != m_onAir;
     m_onAir = on;
-    // On Air hides the Action editor; leaving it shows the editor as it was (notes C1.4).
-    if (changed && on) {
+    // On Air hides the Action editor; leaving it shows the editor as it was (notes C1.4). On the
+    // Playlists tab the editor is hidden anyway: what it was before that tab counts.
+    if (changed && playlistsShown()) {
+        if (on)
+            m_formDockWasShown = m_dockBeforePlaylists;
+        else
+            m_dockBeforePlaylists = m_formDockWasShown;
+    } else if (changed && on) {
         m_formDockWasShown = !m_formDock->isHidden();
         m_formDockWidth = m_formDock->width();
         m_formDock->hide();
@@ -1151,7 +1232,8 @@ void ControlWindow::updateModeUi()
     for (ActionCanvas *c : std::as_const(m_canvases))
         c->setEditable(!m_onAir);
     m_form->setOnAir(m_onAir);
-    m_formDock->toggleViewAction()->setEnabled(!m_onAir);
+    m_playlists->setOnAir(m_onAir);
+    m_formDock->toggleViewAction()->setEnabled(!m_onAir && !playlistsShown());
     updateVerbActions();
     m_onAirAction->setText(m_onAir ? QStringLiteral("On Air") : QStringLiteral("Builder"));
     if (m_onAirButton)
@@ -1258,10 +1340,12 @@ void ControlWindow::newProject()
     m_project = Project::createDefault();
     m_path.clear();
     m_dbRef = {};
+    m_runner->stopAllCarousels();
     m_exec->reset();
     m_form->clear();
     setDirty(false);
     rebuildTabs();
+    m_playlists->reload();
 }
 
 bool ControlWindow::openProject(const QString &path)
@@ -1275,10 +1359,12 @@ bool ControlWindow::openProject(const QString &path)
     m_project = p;
     m_path = QFileInfo(path).absoluteFilePath();
     m_dbRef = {};
+    m_runner->stopAllCarousels();
     m_exec->reset();
     m_form->clear();
     setDirty(false);
     rebuildTabs();
+    m_playlists->reload();
     rememberLastProject();
     return true;
 }
@@ -1474,10 +1560,12 @@ void ControlWindow::openFromDatabase(const QString &path, DbDone done)
         m_project = p;
         m_path.clear();
         m_dbRef = o.ref;
+        m_runner->stopAllCarousels();
         m_exec->reset();
         m_form->clear();
         setDirty(false);
         rebuildTabs();
+        m_playlists->reload();
         updateProjectScenes();
         rememberLastProject();
         statusBar()->showMessage(QStringLiteral("Opened %1 from the database (%2)").arg(o.ref.path, o.ref.savedText()), 10000);
@@ -1681,7 +1769,8 @@ void ControlWindow::closeEvent(QCloseEvent *e)
     s->beginGroup(QLatin1String(kSettingsGroup));
     s->setValue(QStringLiteral("window/geometry"), saveGeometry());
     // The layout as in Builder mode: On Air's hidden editor is not remembered as closed.
-    const bool restoreEditor = m_onAir && m_formDockWasShown;
+    // Nor the Playlists tab's.
+    const bool restoreEditor = (m_onAir && m_formDockWasShown) || (!m_onAir && playlistsShown() && m_dockBeforePlaylists);
     if (restoreEditor)
         m_formDock->show();
     s->setValue(QStringLiteral("window/state"), saveState());

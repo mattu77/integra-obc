@@ -336,3 +336,9 @@ action key:
 | Dir | **Both**, or only when the director runs **Normal** or **Reverse**. |
 
 A key fires when the director's time runs over it in a direction its **Dir** allows.
+
+**Button channels** press a button of a function plugin when the director plays over their
+keys, for example Toggle's **out** and **switch_in** on a
+[Transition Logic](#editor-tl-keys) layer director. Their keys are drawn as triangles
+pointing the way the director must play (▶ forward, ◀ backwards, ◆ both); the key editor has
+the key's **Time** and **Direction**.

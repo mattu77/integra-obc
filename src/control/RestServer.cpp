@@ -1,5 +1,8 @@
 #include "RestServer.h"
 
+#include "Playlist.h"
+#include "TlTemplate.h"
+
 #include "ActionCommands.h"
 #include "TileFields.h"
 #include "WebPanel.h"
@@ -173,6 +176,8 @@ RestServer::RestServer(RestHost *host, ControlExecutor *exec, EnginePool *pool, 
 {
     m_web = new WebPanel(host, exec, pool, this);
     connect(m_web, &WebPanel::logged, this, &RestServer::logged);
+    // The panel's playlists answer through the REST handler (notes TL-3 web).
+    m_web->setPlaylistRoute([this](const HttpRequest &r, const QStringList &seg, const QByteArray &m, Respond done) { playlists(r, seg, m, done); });
 }
 
 RestServer::~RestServer()
@@ -352,6 +357,8 @@ void RestServer::route(const HttpRequest &r, const QStringList &seg, const Respo
         return m == "GET" ? status(done) : only("GET");
     if (n == 2 && seg[1] == QLatin1String("cleanup"))
         return m == "POST" ? cleanup(done) : only("POST");
+    if (n >= 2 && seg[1] == QLatin1String("playlists"))
+        return playlists(r, seg, m, done);
     if (n >= 2 && seg[1] == QLatin1String("actions")) {
         if (n == 2)
             return m == "GET" ? actions(done) : only("GET");
@@ -592,6 +599,241 @@ void RestServer::cleanup(const Respond &done)
         else
             fn(false, QStringLiteral("no executor"));
     }, QStringLiteral("Clean Up All Channels"), QStringLiteral("cleanup"), done);
+}
+
+// --- Playlists (CT§13.5) ------------------------------------------------------------------------
+
+QJsonObject RestServer::pageJson(const Page &p) const
+{
+    const ChannelDef *preview = m_pool ? m_pool->setup().preview() : nullptr;
+    const Action a = p.action();
+    QJsonObject o{{QStringLiteral("id"), p.id},
+                  {QStringLiteral("number"), p.number},
+                  {QStringLiteral("description"), p.description},
+                  {QStringLiteral("channel"), p.channel},
+                  {QStringLiteral("group"), p.group},
+                  {QStringLiteral("duration"), p.duration},
+                  {QStringLiteral("template"), a.str("scene")},
+                  {QStringLiteral("state"), stateWord(p.id, p.channel)},
+                  {QStringLiteral("previewState"), preview ? QJsonValue(stateWord(p.id, preview->name)) : QJsonValue()}};
+    if (tl::isTlTemplate(a)) {
+        const tl::Info i = tl::info(a);
+        o.insert(QStringLiteral("tl"), QJsonObject{{QStringLiteral("layer"), i.layer}, {QStringLiteral("state"), i.state}});
+    } else {
+        o.insert(QStringLiteral("layer"), a.str("layer", QStringLiteral("MAIN_LAYER"))); // the renderer layer
+    }
+    QJsonArray verbs;
+    if (PlaylistRunner *runner = m_host->restPlaylists())
+        for (PlaylistRunner::Op op : {PlaylistRunner::Op::Read, PlaylistRunner::Op::Take, PlaylistRunner::Op::Continue,
+                                      PlaylistRunner::Op::Update, PlaylistRunner::Op::Out})
+            if (runner->can(p, op))
+                verbs.append(PlaylistRunner::opWord(op));
+    o.insert(QStringLiteral("verbs"), verbs);
+    const QString err = m_exec ? m_exec->state(p.id, p.channel).error : QString();
+    if (!err.isEmpty())
+        o.insert(QStringLiteral("stateError"), err);
+    return o;
+}
+
+QJsonObject RestServer::carouselJson(PlaylistRunner *runner, const Playlist &pl)
+{
+    const PlaylistRunner::CarouselInfo c = runner->carousel(pl.id);
+    QJsonObject o{{QStringLiteral("duration"), pl.carouselDuration},
+                  {QStringLiteral("loop"), pl.carouselLoop},
+                  {QStringLiteral("running"), c.running}};
+    if (c.running) {
+        o.insert(QStringLiteral("group"), c.group);
+        o.insert(QStringLiteral("page"), c.page);
+        o.insert(QStringLiteral("next"), c.next);
+        o.insert(QStringLiteral("remaining"), double(c.remainingMs) / 1000.0);
+    } else if (!c.stopReason.isEmpty()) {
+        o.insert(QStringLiteral("stopReason"), c.stopReason);
+    }
+    return o;
+}
+
+void RestServer::playlists(const HttpRequest &r, const QStringList &seg, const QByteArray &m, const Respond &done)
+{
+    const auto only = [&](const char *allowed) {
+        HttpResponse resp = fail(405, QStringLiteral("method not allowed (%1)").arg(QLatin1String(allowed)));
+        resp.addHeader("Allow", allowed);
+        done(resp);
+    };
+    PlaylistRunner *runner = m_host->restPlaylists();
+    if (!runner)
+        return done(fail(404, QStringLiteral("no playlists here")));
+    const Project &p = m_host->restProject();
+    const int n = int(seg.size());
+    if (n == 2) {
+        if (m != "GET")
+            return only("GET");
+        QJsonArray out;
+        for (const Playlist &pl : p.playlists)
+            out.append(QJsonObject{{QStringLiteral("id"), pl.id},
+                                   {QStringLiteral("name"), pl.name},
+                                   {QStringLiteral("pages"), int(pl.pages.size())},
+                                   {QStringLiteral("cursor"), pl.cursor}});
+        return done(json(200, out));
+    }
+    const Playlist *pl = p.playlist(seg[2]);
+    if (!pl)
+        return done(fail(404, QStringLiteral("no playlist %1").arg(seg[2])));
+    const QString plId = pl->id;
+    if (n == 3) {
+        if (m != "GET")
+            return only("GET");
+        QJsonArray pages;
+        for (const Page &pg : pl->pages)
+            pages.append(pageJson(pg));
+        // CT§13.5: groups, the shown order and the carousel (added keys; `pages` stays the stored order).
+        QJsonArray groups;
+        for (const PageGroup &g : pl->groups)
+            groups.append(QJsonObject{{QStringLiteral("id"), g.id},
+                                      {QStringLiteral("name"), g.name},
+                                      {QStringLiteral("collapsed"), g.collapsed},
+                                      {QStringLiteral("pages"), QJsonArray::fromStringList(playlist::groupPages(*pl, g.id))}});
+        return done(json(200, QJsonObject{{QStringLiteral("id"), pl->id},
+                                          {QStringLiteral("name"), pl->name},
+                                          {QStringLiteral("cursor"), pl->cursor},
+                                          {QStringLiteral("advance"), pl->advance},
+                                          {QStringLiteral("pages"), pages},
+                                          {QStringLiteral("groups"), groups},
+                                          {QStringLiteral("order"), QJsonArray::fromStringList(playlist::order(*pl))},
+                                          {QStringLiteral("sort"), QJsonObject{{QStringLiteral("column"), pl->sortColumn},
+                                                                               {QStringLiteral("descending"), pl->sortDescending}}},
+                                          {QStringLiteral("carousel"), carouselJson(runner, *pl)}}));
+    }
+    // CT§13.5: the carousel.
+    if (n >= 4 && seg[3] == QLatin1String("carousel")) {
+        if (n == 4) {
+            if (m != "GET")
+                return only("GET");
+            return done(json(200, carouselJson(runner, *pl)));
+        }
+        if (n != 5)
+            return done(fail(404, QStringLiteral("not found")));
+        if (m != "POST")
+            return only("POST");
+        if (seg[4] == QLatin1String("stop")) {
+            const bool was = runner->stopCarousel(plId);
+            log(pl->name, QStringLiteral("carousel stop"), was ? QStringLiteral("stopped") : QStringLiteral("not running"), false);
+            const Playlist *now = m_host->restProject().playlist(plId);
+            return done(json(200, now ? carouselJson(runner, *now) : QJsonObject{}));
+        }
+        if (seg[4] != QLatin1String("start"))
+            return done(fail(404, QStringLiteral("unknown carousel operation %1 (start, stop)").arg(seg[4])));
+        const QJsonObject body = QJsonDocument::fromJson(r.body).object();
+        const PlaylistRunner::Result res = runner->startCarousel(plId, body.value(QStringLiteral("group")).toString(),
+                                                                 body.value(QStringLiteral("page")).toString());
+        log(pl->name, QStringLiteral("carousel start"), res.started ? QStringLiteral("started") : res.error, !res.started);
+        if (!res.started)
+            return done(fail(res.code, res.error));
+        const Playlist *now = m_host->restProject().playlist(plId);
+        return done(json(200, now ? carouselJson(runner, *now) : QJsonObject{}));
+    }
+    const auto runOp = [&](PlaylistRunner::Op op, const QString &pageKey) {
+        const QPointer<PlaylistRunner> rn = runner;
+        RestHost *host = m_host;
+        auto refusal = std::make_shared<PlaylistRunner::Result>();
+        waitFor([rn, op, pageKey, plId, refusal](ControlExecutor::DoneFn fn) {
+            if (!rn) {
+                fn(false, QStringLiteral("no playlists"));
+                return;
+            }
+            // `fn` may answer before run() returns (a refusal by the executor): not a runner refusal.
+            refusal->started = true;
+            const PlaylistRunner::Result res = rn->run(plId, op, pageKey, fn);
+            if (!res.started)
+                *refusal = res;
+            if (!refusal->started)
+                fn(false, refusal->error);
+        }, pl->name, PlaylistRunner::opWord(op), [done, refusal, host, plId](HttpResponse resp) {
+            if (!refusal->started && resp.status == 502)
+                resp = fail(refusal->code, refusal->error);
+            QJsonObject o = QJsonDocument::fromJson(resp.body).object();
+            if (const Playlist *now = host->restProject().playlist(plId))
+                o.insert(QStringLiteral("cursor"), now->cursor);
+            resp.body = QJsonDocument(o).toJson(QJsonDocument::Compact);
+            done(resp);
+        });
+    };
+    if (n == 4 && seg[3] == QLatin1String("cursor")) {
+        if (m != "PUT")
+            return only("PUT");
+        const QJsonObject body = QJsonDocument::fromJson(r.body).object();
+        const Page *pg = pl->findPage(body.value(QStringLiteral("page")).toString());
+        if (!pg)
+            return done(fail(404, QStringLiteral("no such page")));
+        const QString pageId = pg->id;
+        m_host->restCursorSet(plId, pageId);
+        const Playlist *now = m_host->restProject().playlist(plId);
+        return done(outcome(200, true, {}, {{QStringLiteral("cursor"), now ? now->cursor : pageId}}));
+    }
+    if (n == 4) {
+        if (m != "POST")
+            return only("POST");
+        PlaylistRunner::Op op;
+        if (!PlaylistRunner::opFromWord(seg[3], &op))
+            return done(fail(404, QStringLiteral("unknown operation %1 (read, take, continue, update, out, outall, initialize, next, previous)").arg(seg[3])));
+        return runOp(op, {});
+    }
+    if (n >= 5 && seg[3] == QLatin1String("pages")) {
+        const Page *pg = pl->findPage(seg[4]);
+        if (!pg)
+            return done(fail(404, QStringLiteral("no page %1").arg(seg[4])));
+        const QString pageId = pg->id;
+        if (n == 6 && seg[5] == QLatin1String("fields")) {
+            const Action a = pg->action();
+            if (m == "GET") {
+                QJsonArray out;
+                for (const TemplateField &f : valueFields(a)) {
+                    QJsonObject o = f.toJson();
+                    o.insert(QStringLiteral("label"), fieldLabel(a, f));
+                    o.insert(QStringLiteral("value"), fieldValue(a, f.id));
+                    out.append(o);
+                }
+                return done(json(200, QJsonObject{{QStringLiteral("id"), pg->id}, {QStringLiteral("number"), pg->number}, {QStringLiteral("fields"), out}}));
+            }
+            if (m != "PUT")
+                return only("GET, PUT");
+            QStringList ids;
+            for (const TemplateField &f : valueFields(a))
+                ids << f.id;
+            if (ids.isEmpty())
+                return done(fail(409, QStringLiteral("the page has no fields (Read fields)")));
+            const QJsonDocument doc = QJsonDocument::fromJson(r.body);
+            if (!doc.isObject())
+                return done(fail(400, QStringLiteral("the body must be a JSON object {fieldId: value}")));
+            const QString send = r.queryValue("send");
+            if (!send.isEmpty() && send != QLatin1String("update"))
+                return done(fail(400, QStringLiteral("send=%1: only send=update is known").arg(send)));
+            QHash<QString, QString> values;
+            const QJsonObject body = doc.object();
+            for (auto it = body.begin(); it != body.end(); ++it) {
+                QString text;
+                if (!ids.contains(it.key()))
+                    return done(fail(400, QStringLiteral("the page has no field %1").arg(it.key())));
+                if (!valueText(it.value(), &text))
+                    return done(fail(400, QStringLiteral("field %1: a string, number, boolean or array of them expected").arg(it.key())));
+                values.insert(it.key(), text);
+            }
+            QString error;
+            if (!values.isEmpty() && !m_host->restSetPageFields(pageId, values, &error))
+                return done(fail(409, error.isEmpty() ? QStringLiteral("refused") : error));
+            if (send.isEmpty())
+                return done(outcome(200, true, {}));
+            return runOp(PlaylistRunner::Op::Update, pageId);
+        }
+        if (n == 6) {
+            if (m != "POST")
+                return only("POST");
+            PlaylistRunner::Op op;
+            if (!PlaylistRunner::opFromWord(seg[5], &op) || !PlaylistRunner::pageOp(op))
+                return done(fail(404, QStringLiteral("unknown page operation %1 (read, take, continue, update, out)").arg(seg[5])));
+            return runOp(op, pageId);
+        }
+    }
+    done(fail(404, QStringLiteral("not found")));
 }
 
 } // namespace obc::control

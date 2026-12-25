@@ -23,6 +23,10 @@ QJsonObject TemplateField::toJson() const
         o.insert(QStringLiteral("upper"), true);
     if (singleLine)
         o.insert(QStringLiteral("singleLine"), true);
+    if (!target.isEmpty() && !property.isEmpty()) {
+        o.insert(QStringLiteral("target"), QJsonArray::fromStringList(target));
+        o.insert(QStringLiteral("property"), property);
+    }
     return o;
 }
 
@@ -37,13 +41,16 @@ TemplateField TemplateField::fromJson(const QJsonObject &o)
     f.description = o.value(QStringLiteral("description")).toString();
     f.upper = o.value(QStringLiteral("upper")).toBool();
     f.singleLine = o.value(QStringLiteral("singleLine")).toBool();
+    for (const QJsonValue &v : o.value(QStringLiteral("target")).toArray())
+        f.target << v.toString();
+    f.property = o.value(QStringLiteral("property")).toString();
     return f;
 }
 
 bool TemplateField::operator==(const TemplateField &o) const
 {
     return id == o.id && type == o.type && min == o.min && max == o.max && maxchar == o.maxchar && description == o.description
-        && upper == o.upper && singleLine == o.singleLine;
+        && upper == o.upper && singleLine == o.singleLine && target == o.target && property == o.property;
 }
 
 namespace {

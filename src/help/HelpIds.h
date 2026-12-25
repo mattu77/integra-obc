@@ -67,6 +67,8 @@ inline constexpr char ControlPickContainer[] = "control-pick-container";
 inline constexpr char ControlDatabaseLogin[] = "control-database-login";
 inline constexpr char ControlTabs[] = "control-tabs";
 inline constexpr char ControlTemplates[] = "control-templates";
+inline constexpr char ControlTlTemplates[] = "control-tl-templates";
+inline constexpr char ControlPlaylists[] = "control-playlists";
 inline constexpr char CommandLine[] = "command-line";
 inline constexpr char TroubleshootingPlugins[] = "troubleshooting-plugins";
 } // namespace id

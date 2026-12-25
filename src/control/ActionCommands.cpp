@@ -1,6 +1,7 @@
 #include "ActionCommands.h"
 
 #include "TemplateFields.h"
+#include "TlTemplate.h"
 
 #include <QJsonArray>
 
@@ -171,6 +172,8 @@ bool takesLayer(const Action &a, Verb v)
 {
     if (v != Verb::Execute && v != Verb::Preview)
         return false;
+    if (tl::isTlTemplate(a))
+        return false; // CT§12.2: a TL layer, not the renderer layer
     return a.kind() == ActionType::SceneLoader || (a.kind() == ActionType::Template && a.flag("loadScene", true));
 }
 
@@ -179,8 +182,11 @@ QStringList clearedLayers(const Action &a, Verb v)
     if (v == Verb::Preview)
         v = Verb::Execute;
     switch (a.kind()) {
-    case ActionType::SceneLoader:
     case ActionType::Template:
+        if (tl::isTlTemplate(a))
+            return {};
+        return v == Verb::Out ? QStringList{layerFrom(a)} : QStringList();
+    case ActionType::SceneLoader:
         return v == Verb::Out ? QStringList{layerFrom(a)} : QStringList();
     case ActionType::SceneOut:
         if (v != Verb::Execute)
@@ -226,7 +232,11 @@ bool supports(const Action &a, Verb v)
     case ActionType::SceneOut:
     case ActionType::Cleanup:
         return v == Verb::Execute;
+    case ActionType::TlInit:
+        return v == Verb::Execute;
     case ActionType::Template:
+        if (tl::isTlTemplate(a)) // CT§12.2: Continue is Toggle's continue
+            return v == Verb::Execute || v == Verb::Update || v == Verb::Out || v == Verb::Continue;
         return v == Verb::Execute || v == Verb::Update || v == Verb::Out
             || (v == Verb::Continue && !a.str("contOp", QStringLiteral("CONTINUE")).isEmpty());
     case ActionType::Group:
@@ -252,6 +262,8 @@ QStringList commandsFor(const Action &a, Verb v, QString *error)
     if (!supports(a, v) || a.kind() == ActionType::Group)
         return fail(QStringLiteral("%1 has no %2").arg(typeTitle(a.kind()), verbName(v)));
     const QString layer = QStringLiteral("RENDERER*") + layerFrom(a);
+    if (tl::isTlTemplate(a) || a.kind() == ActionType::TlInit)
+        return fail(QStringLiteral("Transition Logic runs per renderer (ControlExecutor)"));
     switch (a.kind()) {
     case ActionType::Command: {
         QStringList out;
@@ -401,6 +413,7 @@ QStringList commandsFor(const Action &a, Verb v, QString *error)
     }
     case ActionType::Cleanup:
         return cleanupCommands();
+    case ActionType::TlInit:
     case ActionType::Group:
     case ActionType::Unknown:
         break;
@@ -477,7 +490,13 @@ QString summary(const Action &a)
                                    : QStringLiteral("Out · %1 layer").arg(layerFrom(a).section(u'_', 0, 0).toLower());
     case ActionType::Cleanup:
         return QStringLiteral("Cleanup · all layers, memory");
+    case ActionType::TlInit: {
+        const QString name = scenePath(a.str("scene")).section(u'/', -1).section(u'*', -1);
+        return name.isEmpty() ? QStringLiteral("TL · initialize") : QStringLiteral("TL · initialize · ") + name;
+    }
     case ActionType::Template: {
+        if (tl::isTlTemplate(a))
+            return tl::summary(tl::info(a));
         const QString scene = scenePath(a.str("scene"));
         const QString name = scene.section(u'/', -1).section(u'*', -1);
         return name.isEmpty() ? title : title + QStringLiteral(" · ") + name;
@@ -504,6 +523,7 @@ QString actionIconName(ActionType t)
     case ActionType::Template: return QStringLiteral("sliders");
     case ActionType::SceneOut: return QStringLiteral("close-scene");
     case ActionType::Cleanup: return QStringLiteral("cleanup");
+    case ActionType::TlInit: return QStringLiteral("tl-init");
     case ActionType::Unknown: break;
     }
     return QStringLiteral("properties");

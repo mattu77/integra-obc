@@ -8,6 +8,11 @@
 // canvas runs Execute / Continue / Update / Out / Preview on the selected block. Tile
 // fields keep their values in the project; Enter (Ctrl+Enter in a multi-line field)
 // sends Update while the template is on air. Live through Server-Sent Events.
+//
+// Playlists (specs/control/README.md notes TL-3 web): a second view with the project's playlists through the
+// REST API's playlist calls (under api/playlists): choose a playlist, its pages with their
+// states, a row = the cursor, Read / Take / Continue / Update / Take Out / Take Out All /
+// Initialize on the cursor page, the window's keys (F9 … Shift+F12, Up / Down).
 'use strict';
 (function () {
   // The desktop canvas' geometry (src/controlapp/ActionCanvas).
@@ -27,7 +32,14 @@
   let filter = '';
   const pending = new Map(); // "actionId\u0001fieldId" -> {timer, value}
 
+  let view = 'actions';       // 'actions' | 'playlists'
+  let lists = null;          // GET api/playlists (null = the playlists are not offered)
+  let plId = '';             // the playlist shown
+  let pl = null;             // GET api/playlists/{plId}
+
   try { tab = parseInt(localStorage.getItem('obcPanelTab') || '0', 10) || 0; } catch (e) { /* storage blocked */ }
+  try { view = localStorage.getItem('obcPanelView') === 'playlists' ? 'playlists' : 'actions'; } catch (e) { /* storage blocked */ }
+  try { plId = localStorage.getItem('obcPanelPlaylist') || ''; } catch (e) { /* storage blocked */ }
 
   // --- server -------------------------------------------------------------------------------
 
@@ -56,6 +68,7 @@
       index();
       render();
     } catch (e) { /* the event stream reports the connection */ }
+    loadPlaylists();
   }
 
   let source = null;
@@ -74,6 +87,8 @@
         states[s.id] = s;
         paintState(s.id);
         updateVerbs();
+        // A page's state (its id is the page's): the playlist shown is read again.
+        if (pl && (pl.pages || []).some((p) => p.id === s.id)) reloadPlaylistSoon();
       } catch (e) { /* malformed */ }
     });
     source.onerror = () => {
@@ -510,7 +525,8 @@
     return mods.concat([k]).join('+');
   }
   document.addEventListener('keydown', (ev) => {
-    if (!model || ev.target.closest && ev.target.closest('input, textarea, dialog')) return;
+    if (!model || ev.target.closest && ev.target.closest('input, textarea, select, dialog')) return;
+    if (view === 'playlists') { playlistKey(ev); return; }
     if (ev.key === 'Enter' && selected) { ev.preventDefault(); run(selected, 'execute'); return; }
     if (ev.key === 'F9' && selected && model.preview) { ev.preventDefault(); run(selected, 'preview'); return; }
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'u' || ev.key === 'U') && selected) { ev.preventDefault(); run(selected, 'update'); return; }
@@ -524,6 +540,214 @@
       }
     }
   });
+
+  // --- playlists ------------------------------------------------------------------------------
+
+  const plRows = $('plRows');
+  let plSeq = 0;          // the latest playlist request (older answers are dropped)
+  let plTimer = 0;
+  let plHold = 0;         // cursor moves on their way (the 2 s refresh waits)
+
+  // The view switch: Actions (tabs, verb bar, canvas) or Playlists.
+  function showView(v) {
+    view = v === 'playlists' && lists ? 'playlists' : 'actions';
+    try { localStorage.setItem('obcPanelView', view); } catch (e) { /* storage blocked */ }
+    const p = view === 'playlists';
+    $('playlists').hidden = !p;
+    $('canvas').hidden = p;
+    $('verbs').hidden = p;
+    tabsBar.classList.toggle('off', p);
+    for (const b of document.querySelectorAll('#views button'))
+      b.classList.toggle('current', b.dataset.view === view);
+    $('filter').placeholder = p ? 'Filter pages' : 'Filter by name';
+    if (p) loadPlaylist();
+  }
+  for (const b of document.querySelectorAll('#views button'))
+    b.addEventListener('click', () => showView(b.dataset.view));
+
+  async function loadPlaylists() {
+    try {
+      const r = await api('GET', 'playlists');
+      lists = r.status === 200 && Array.isArray(r.data) ? r.data : null;
+    } catch (e) { return; }
+    $('views').hidden = !lists;
+    const sel = $('plSelect');
+    sel.textContent = '';
+    for (const l of lists || []) {
+      const o = el('option', '', sel);
+      o.value = l.id;
+      o.textContent = l.name;
+    }
+    if (lists && !lists.some((l) => l.id === plId)) plId = lists.length ? lists[0].id : '';
+    sel.value = plId;
+    sel.hidden = !lists || !lists.length;
+    if (!lists && view === 'playlists') showView('actions');
+    else showView(view);
+  }
+  $('plSelect').addEventListener('change', (ev) => {
+    plId = ev.target.value;
+    try { localStorage.setItem('obcPanelPlaylist', plId); } catch (e) { /* storage blocked */ }
+    pl = null;
+    loadPlaylist();
+  });
+
+  async function loadPlaylist() {
+    clearTimeout(plTimer);
+    plTimer = 0;
+    if (view !== 'playlists') return;
+    const seq = ++plSeq;
+    if (!plId) { pl = null; renderPlaylist(); return; }
+    try {
+      const r = await api('GET', 'playlists/' + encodeURIComponent(plId));
+      if (seq !== plSeq) return;
+      if (r.status === 404) { pl = null; loadPlaylists(); return; }
+      if (r.status !== 200) return;
+      pl = r.data;
+      renderPlaylist();
+    } catch (e) { /* reported by the stream */ }
+  }
+  function reloadPlaylistSoon() {
+    if (view !== 'playlists' || plTimer) return;
+    plTimer = setTimeout(loadPlaylist, 120);
+  }
+  // The cursor also moves in the window (a row chosen there): the playlist shown is read
+  // again every 2 s while the page is visible.
+  setInterval(() => { if (view === 'playlists' && !document.hidden && !plHold) loadPlaylist(); }, 2000);
+
+  const cursorPage = () => (pl && (pl.pages || []).find((p) => p.id === pl.cursor)) || null;
+  function layerText(p) {
+    if (p.tl) return (p.tl.layer || '?') + ' \u00b7 ' + (p.tl.state || '?');
+    const w = (p.layer || 'MAIN_LAYER').split('_')[0].toLowerCase();
+    return w ? w[0].toUpperCase() + w.slice(1) : 'Main';
+  }
+  function pageStateText(s, preview) {
+    switch (s) {
+    case 'sending': return 'sending\u2026';
+    case 'onair': return preview ? 'PVW' : 'ON AIR';
+    case 'error': return 'ERROR';
+    default: return '';
+    }
+  }
+  function pageMatches(p) {
+    if (!filter) return true;
+    return [p.number, p.description, p.template].some((t) => (t || '').toLowerCase().includes(filter));
+  }
+
+  function renderPlaylist() {
+    plRows.textContent = '';
+    const empty = $('plEmpty');
+    const adv = $('plAdvance');
+    adv.hidden = !pl;
+    if (pl) {
+      adv.textContent = 'Advance after Take: ' + (pl.advance ? 'on' : 'off');
+      adv.classList.toggle('on', !!pl.advance);
+    }
+    const pages = pl ? pl.pages || [] : [];
+    let shown = 0;
+    for (const p of pages) {
+      if (!pageMatches(p)) continue;
+      ++shown;
+      const tr = el('tr', '', plRows);
+      tr.dataset.id = p.id;
+      if (p.id === pl.cursor) tr.classList.add('cursor');
+      if (p.state && p.state !== 'idle') tr.classList.add('st-' + p.state);
+      const cur = el('td', 'c-cursor', tr);
+      if (p.id === pl.cursor) icon('cursor', '', cur);
+      el('td', 'c-number', tr).textContent = p.number;
+      el('td', 'c-desc', tr).textContent = p.description;
+      const t = el('td', 'c-template', tr);
+      t.textContent = (p.template || '').split('/').pop();
+      t.title = p.template || '';
+      const l = el('td', 'c-layer', tr);
+      if (p.tl) icon('transition-logic', 'tl', l);
+      el('span', '', l).textContent = layerText(p);
+      const pg = el('td', 'c-pgm st st-' + (p.state || 'idle'), tr);
+      pg.textContent = pageStateText(p.state, false);
+      pg.title = p.state === 'error' ? (p.stateError || '') : '';
+      const pv = el('td', 'c-pvw st pvw-' + (p.previewState || 'idle'), tr);
+      pv.textContent = pageStateText(p.previewState, true);
+    }
+    empty.hidden = shown > 0;
+    empty.textContent = !lists || !lists.length ? 'The project has no playlists.'
+      : !pl ? '' : pages.length ? 'No page matches the filter.' : 'This playlist has no pages.';
+    updateOps();
+  }
+
+  function updateOps() {
+    const c = cursorPage();
+    const pages = pl ? pl.pages || [] : [];
+    for (const b of document.querySelectorAll('#plBar button[data-op]')) {
+      const op = b.dataset.op;
+      let ok;
+      if (op === 'outall') ok = pages.length > 0;
+      else if (op === 'initialize') ok = pages.some((p) => !!p.tl);
+      else ok = !!c && (c.verbs || []).includes(op);
+      b.disabled = !ok;
+    }
+  }
+
+  // An op on the cursor page (or on the whole playlist).
+  async function playlistOp(op) {
+    if (!pl) return;
+    const name = pl.name;
+    try {
+      const r = await api('POST', 'playlists/' + encodeURIComponent(pl.id) + '/' + op);
+      if (!r.ok) toast(name + ': ' + (r.data.error || ('failed (' + r.status + ')')), true);
+      if (pl && r.data.cursor !== undefined) pl.cursor = r.data.cursor;
+    } catch (e) { /* reported by the stream */ }
+    loadPlaylist();
+  }
+  for (const b of document.querySelectorAll('#plBar button[data-op]'))
+    b.addEventListener('click', () => playlistOp(b.dataset.op));
+
+  async function setCursor(pageId) {
+    if (!pl || pl.cursor === pageId) return;
+    pl.cursor = pageId; // at once on the page; the answer confirms it
+    ++plSeq;            // an answer on its way from before is not shown
+    ++plHold;
+    renderPlaylist();
+    try {
+      const r = await api('PUT', 'playlists/' + encodeURIComponent(pl.id) + '/cursor', { page: pageId });
+      if (!r.ok) toast(r.data.error || ('Cursor not moved (' + r.status + ')'), true);
+    } catch (e) { /* reported by the stream */ }
+    --plHold;
+    if (!plHold) loadPlaylist();
+  }
+  plRows.addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr');
+    if (tr) setCursor(tr.dataset.id);
+  });
+  // Double-click = Read, as in the window.
+  plRows.addEventListener('dblclick', (ev) => {
+    const tr = ev.target.closest('tr');
+    if (!tr || !pl) return;
+    const p = (pl.pages || []).find((x) => x.id === tr.dataset.id);
+    if (p && (p.verbs || []).includes('read')) playlistOp('read');
+  });
+
+  // The window's default playlist keys.
+  function playlistKey(ev) {
+    const plain = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+    let op = '';
+    if (plain && !ev.shiftKey && ev.key === 'F9') op = 'read';
+    else if (plain && !ev.shiftKey && ev.key === 'F10') op = 'take';
+    else if (plain && !ev.shiftKey && ev.key === 'F11') op = 'continue';
+    else if (plain && !ev.shiftKey && ev.key === 'F12') op = 'out';
+    else if (plain && ev.shiftKey && ev.key === 'F12') op = 'outall';
+    else if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === 'u' || ev.key === 'U')) op = 'update';
+    else if (plain && !ev.shiftKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+      ev.preventDefault();
+      const pages = pl ? (pl.pages || []).filter(pageMatches) : [];
+      const i = pages.findIndex((p) => p.id === pl.cursor);
+      const j = ev.key === 'ArrowDown' ? (i < 0 ? 0 : i + 1) : i - 1;
+      if (j >= 0 && j < pages.length) setCursor(pages[j].id);
+      return;
+    }
+    if (!op) return;
+    ev.preventDefault();
+    const btn = document.querySelector('#plBar button[data-op="' + op + '"]');
+    if (btn && !btn.disabled) playlistOp(op);
+  }
 
   // --- the bar ------------------------------------------------------------------------------
 
@@ -540,6 +764,7 @@
   $('filter').addEventListener('input', (ev) => {
     filter = ev.target.value.trim().toLowerCase();
     if (model) render();
+    if (pl) renderPlaylist();
   });
 
   $('cleanup').addEventListener('click', () => {

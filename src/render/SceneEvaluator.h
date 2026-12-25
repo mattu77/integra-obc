@@ -174,6 +174,9 @@ struct TextureInfo {
     // Texture coordinate transform: st = A·src + b, src = object xy (linear
     // mapping) or the vertex uv (vertex mapping, V4).
     std::array<double, 6> affine{1, 0, 0, 0, 1, 0}; // a00 a01 b0 a10 a11 b1
+    // Classic VERTEX / generated mappings: the texture's position / scaling / rotation in texture
+    // space, applied after the generated (s, t) (`affine` = uvTransform · generated) [I, RT§2.6].
+    std::array<double, 6> uvTransform{1, 0, 0, 0, 1, 0};
     Color4 constant{1, 1, 1, 1};
     // A glyph atlas page of texture text (TE§3.3, TextTexture.h) in place of `image`: the
     // renderer keeps one texture per stream and uploads the cells added to it only.

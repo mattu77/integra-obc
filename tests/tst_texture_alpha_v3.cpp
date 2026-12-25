@@ -34,6 +34,7 @@ struct Variant {
     bool quad = false;       // the image quad (no geometry)
     bool transform = false;  // TEXTURE*POSITION / SCALING
     bool clearHalf = true;   // the left half shows the backdrop
+    bool vertexTransform = false; // the transform with VERTEX mapping (texture space, position 10 = a tile)
 };
 
 static const Variant kVariants[] = {
@@ -49,6 +50,7 @@ static const Variant kVariants[] = {
     {"image quad", 0, nullptr, true},
     {"image quad, unlit", 1, nullptr, true},
     {"texture position", 0, nullptr, false, true},
+    {"texture position, VERTEX", 0, nullptr, false, true, true, true},
 };
 } // namespace
 
@@ -76,7 +78,7 @@ class TstTextureAlphaV3 : public QObject
         }
         s.run(k + QStringLiteral("*IMAGE SET ") + image);
         if (!v.quad)
-            s.run(k + QStringLiteral("*TEXTURE*MAPPING SET ") + (v.transform ? QStringLiteral("LINEAR") : QStringLiteral("VERTEX")));
+            s.run(k + QStringLiteral("*TEXTURE*MAPPING SET ") + (v.transform && !v.vertexTransform ? QStringLiteral("LINEAR") : QStringLiteral("VERTEX")));
         if (v.transform) {
             // LINEAR, 100-unit tile moved by half a tile and scaled 1: the clear half on the right.
             s.run(k + QStringLiteral("*TEXTURE*POSITION SET 5 0"));
@@ -132,6 +134,35 @@ private slots:
                 QVERIFY2(qAlpha(clear) == (v.clearHalf ? 0 : 255), qPrintable(what));
                 QVERIFY2(qAlpha(solid) == 255, qPrintable(what));
             }
+        }
+    }
+
+    // The texture's position / scaling / rotation applies with the generated mappings too
+    // (user request 2026-12-25): moving the texture changes what SPHERE, SPHERIC and CYLINDRIC show.
+    void generatedMappingTransform()
+    {
+        if (!m_renderer)
+            QSKIP("no QRhi backend");
+        for (const char *mapping : {"SPHERE", "SPHERIC", "CYLINDRIC"}) {
+            QImage frames[2];
+            for (int moved = 0; moved < 2; ++moved) {
+                Session s;
+                const QString image = s.addImage(QStringLiteral("half"), halfImage());
+                const QString sc = s.newScene(false);
+                const QString k = masks::container(s, sc, QStringLiteral("front"));
+                s.run(k + QStringLiteral("*GEOM SET BUILT_IN*GEOM*Rectangle"));
+                s.run(k + QStringLiteral("*GEOM*width SET 100"));
+                s.run(k + QStringLiteral("*GEOM*height SET 100"));
+                s.run(k + QStringLiteral("*IMAGE SET ") + image);
+                s.run(k + QStringLiteral("*TEXTURE*MAPPING SET ") + QLatin1String(mapping));
+                if (moved) {
+                    s.run(k + QStringLiteral("*TEXTURE*POSITION SET 3 2"));
+                    s.run(k + QStringLiteral("*TEXTURE*ROTATION SET 0 0 30"));
+                }
+                masks::DrawOptions o;
+                frames[moved] = masks::draw(*m_renderer, s, sc, o).image;
+            }
+            QVERIFY2(frames[0] != frames[1], mapping);
         }
     }
 

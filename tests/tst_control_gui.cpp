@@ -49,6 +49,9 @@
 #include "ControlWindow.h"
 #include "FakeEngine.h"
 #include "LivePreview.h"
+#include "Playlist.h"
+#include "PlaylistView.h"
+#include "TlTemplate.h"
 #include "RestDialog.h"
 #include "WebPanel.h"
 #include "TileFields.h"
@@ -62,6 +65,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QKeySequenceEdit>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -73,6 +77,7 @@
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QHeaderView>
 #include <QTreeWidget>
 #include <QMenuBar>
 #include <QTimer>
@@ -366,7 +371,7 @@ private slots:
     void editorWritesProject()
     {
         m_window->selectAction(m_dir1);
-        auto *form = m_window->findChild<ActionForm *>();
+        auto *form = m_window->form();
         QVERIFY(form);
         QCOMPARE(form->action().id, m_dir1);
         QLineEdit *name = form->findChild<QLineEdit *>();
@@ -2332,6 +2337,430 @@ private slots:
     }
 
     // F1 in OBC Control's own dialogs: the database login, the tab name, the field label.
+    // CT§13: the Playlists tab next to Actions: playlists, pages (add, edit, duplicate, move,
+    // delete), the operations by button and key, Advance after Take, the TL layers bar, On Air,
+    // the keys dialog.
+    void playlistsTab()
+    {
+        QTabWidget *main = m_window->mainTabs();
+        QVERIFY(main);
+        QCOMPARE(main->count(), 2);
+        QCOMPARE(main->tabText(0), QStringLiteral("Actions"));
+        QCOMPARE(main->tabText(1), QStringLiteral("Playlists"));
+        QVERIFY(!main->tabIcon(0).isNull() && !main->tabIcon(1).isNull());
+        PlaylistView *view = m_window->playlistView();
+        const bool dockShown = !m_window->formDock()->isHidden();
+        m_window->showPlaylists(true);
+        QVERIFY(view->isVisible());
+        // The page editor replaces the Action editor on this tab.
+        QVERIFY(m_window->formDock()->isHidden());
+        m_window->showPlaylists(false);
+        QCOMPARE(!m_window->formDock()->isHidden(), dockShown);
+        m_window->showPlaylists(true);
+        QCOMPARE(obc::help::helpIdAt(view), QString::fromLatin1(obc::help::id::ControlPlaylists));
+        // No playlist yet: the operations are off.
+        QVERIFY(!view->opButton(PlaylistRunner::Op::Take)->isEnabled());
+        QVERIFY(!view->addPageButton()->isEnabled());
+
+        // A playlist (the name asked through the hook).
+        view->askName = [](const QString &, QString *name) {
+            *name = QStringLiteral("Evening show");
+            return true;
+        };
+        view->findChild<QToolButton *>(QStringLiteral("newPlaylist"))->click();
+        QCOMPARE(m_window->project().playlists.size(), 1);
+        QCOMPARE(view->playlistCombo()->currentText(), QStringLiteral("Evening show"));
+        QVERIFY(m_window->isWindowModified());
+
+        // An empty page, its template typed in the page editor.
+        const QString p1 = view->addPage();
+        QVERIFY(!p1.isEmpty());
+        QCOMPARE(view->selectedPageId(), p1);
+        QCOMPARE(view->numberEdit()->text(), QStringLiteral("1000"));
+        QVERIFY(view->pageForm()->hasAction());
+        ScenePathEdit *scene = view->pageForm()->templateSceneEdit();
+        QVERIFY(scene->isVisible());
+        scene->lineEdit()->setFocus();
+        QTest::keyClicks(scene->lineEdit(), QStringLiteral("show/lower"));
+        QTRY_COMPARE(m_window->project().playlists[0].pages[0].data.value(QStringLiteral("scene")).toString(), QStringLiteral("show/lower"));
+        // Page mode: the Action editor's Type combo stays hidden (it was once shown unlaid out, 640x480, over the page).
+        for (QComboBox *c : view->pageForm()->findChildren<QComboBox *>())
+            if (c->count() && c->itemText(0) == QLatin1String("Scene Loader"))
+                QVERIFY(!c->isVisible());
+        view->numberEdit()->selectAll();
+        QTest::keyClicks(view->numberEdit(), QStringLiteral("101"));
+        QTest::keyClicks(view->descriptionEdit(), QStringLiteral("Anna Smith"));
+        QCOMPARE(m_window->project().playlists[0].pages[0].number, QStringLiteral("101"));
+        QCOMPARE(m_window->project().playlists[0].pages[0].description, QStringLiteral("Anna Smith"));
+        QCOMPARE(view->pageTree()->topLevelItem(0)->text(1), QStringLiteral("101"));
+        QCOMPARE(view->pageTree()->topLevelItem(0)->text(4), QStringLiteral("lower"));
+        // Duplicate (after it, the next number), an empty page, move, delete.
+        const QString p2 = view->duplicatePage();
+        QCOMPARE(m_window->project().playlists[0].pages[1].id, p2);
+        QCOMPARE(m_window->project().playlists[0].pages[1].number, QStringLiteral("102"));
+        const QString p3 = view->addPage();
+        QCOMPARE(m_window->project().playlists[0].pages.size(), 3);
+        QVERIFY(view->movePage(-1));
+        QCOMPARE(m_window->project().playlists[0].pages[1].id, p3);
+        QCOMPARE(view->selectedPageId(), p3);
+        view->confirm = [](const QString &) { return true; };
+        QVERIFY(view->deletePage());
+        QCOMPARE(m_window->project().playlists[0].pages.size(), 2);
+        QCOMPARE(view->selectedPageId(), p2); // the next page
+        // New page: "Empty page" and the scenes already on the playlist (once each), never the
+        // project's Template actions; a scene entry copies its first page's template.
+        {
+            Project &proj = const_cast<Project &>(m_window->project());
+            Action tpl = Action::create(ActionType::Template, QStringLiteral("Logo template"));
+            tpl.setStr("scene", QStringLiteral("show/logo"));
+            proj.tabs[0].actions << tpl;
+            QMenu *menu = view->addPageButton()->menu();
+            emit menu->aboutToShow();
+            QStringList texts;
+            QAction *entry = nullptr;
+            for (QAction *a : menu->actions())
+                if (!a->isSeparator()) {
+                    texts << a->text();
+                    if (a->text() == QStringLiteral("show/lower"))
+                        entry = a;
+                }
+            QCOMPARE(texts, (QStringList{QStringLiteral("Empty page"), QStringLiteral("show/lower")}));
+            QVERIFY(entry);
+            entry->trigger();
+            QCOMPARE(m_window->project().playlists[0].pages.size(), 3);
+            QCOMPARE(m_window->project().playlists[0].pages[2].description, QStringLiteral("lower"));
+            QCOMPARE(m_window->project().playlists[0].pages[2].data.value(QStringLiteral("scene")).toString(), QStringLiteral("show/lower"));
+            proj.tabs[0].actions.removeLast();
+        }
+
+        // Take by key on page 101: Program loads the scene; the cursor advances to 102, read on Preview.
+        view->selectPage(p1);
+        view->pageTree()->setFocus();
+        m_pgm->clearReceived();
+        m_pvw->clearReceived();
+        QTest::keyClick(view->pageTree(), Qt::Key_F10);
+        QVERIFY(waitFor(m_pgm, 1));
+        QVERIFY(m_pgm->receivedNormalized().contains(QStringLiteral("N RENDERER*MAIN_LAYER SET_OBJECT SCENE*show/lower")));
+        QTRY_COMPARE(view->pageTree()->topLevelItem(0)->text(6), QStringLiteral("ON AIR"));
+        QTRY_COMPARE(view->selectedPageId(), p2);
+        QTRY_COMPARE(view->pageTree()->topLevelItem(1)->text(7), QStringLiteral("PVW"));
+        // Up = previous page (in the list), F12 = Take Out.
+        QTest::keyClick(view->pageTree(), Qt::Key_Up);
+        QCOMPARE(view->selectedPageId(), p1);
+        QTest::keyClick(view->pageTree(), Qt::Key_F12);
+        QTRY_COMPARE(view->pageTree()->topLevelItem(0)->text(6), QString());
+        // Advance after Take off: the cursor stays.
+        view->advanceCheck()->setChecked(false);
+        QVERIFY(!m_window->project().playlists[0].advance);
+        view->opButton(PlaylistRunner::Op::Take)->click();
+        QTRY_COMPARE(view->pageTree()->topLevelItem(0)->text(6), QStringLiteral("ON AIR"));
+        QCOMPARE(view->selectedPageId(), p1);
+        // Take Out All.
+        QVERIFY(view->opButton(PlaylistRunner::Op::OutAll)->isEnabled());
+        view->opButton(PlaylistRunner::Op::OutAll)->click();
+        QTRY_COMPARE(view->pageTree()->topLevelItem(0)->text(6), QString());
+        // No Transition Logic page: Initialize is off, the bar says so.
+        QVERIFY(!view->opButton(PlaylistRunner::Op::Initialize)->isEnabled());
+        QVERIFY(view->layersBar()->text().contains(QStringLiteral("No Transition Logic layer")));
+
+        // A Transition Logic page: the bar shows the layer on air.
+        {
+            const QString tree = QStringLiteral(" {1 200 lower 1 0 {1 0 #200*FUNCTION*Toggle}} {1/1 201 h 1} {1/1/1 202 current 1} {1/1/2 203 other 1}");
+            m_pgm->setReply(QStringLiteral("RENDERER*MAIN_LAYER*TREE GET_EX 1 1 0 1"), tree);
+            Project &proj = const_cast<Project &>(m_window->project());
+            Action tl = Action::create(ActionType::Template, QStringLiteral("Name TL"));
+            tl.setStr("scene", QStringLiteral("show/name"));
+            obc::control::tl::Info i;
+            i.on = true;
+            i.layer = QStringLiteral("lower");
+            i.state = QStringLiteral("A");
+            i.master = QStringLiteral("show/master");
+            obc::control::tl::setInfo(tl, i);
+            Page pg = playlist::fromTemplate(tl, QStringLiteral("200"));
+            const QString tlId = playlist::add(proj.playlists[0], pg);
+            view->reload();
+            view->selectPage(tlId);
+            QVERIFY(view->opButton(PlaylistRunner::Op::Initialize)->isEnabled());
+            QVERIFY(view->opButton(PlaylistRunner::Op::Continue)->isEnabled());
+            QVERIFY(view->pageTree()->currentItem()->text(5).contains(QStringLiteral("lower · A")));
+            // The page editor hides the renderer layer rows of a TL template and shows its line.
+            QVERIFY(view->pageForm()->tlInfoLabel()->isVisible());
+            QVERIFY(view->runOp(PlaylistRunner::Op::Take));
+            QTRY_VERIFY(view->layersBar()->text().contains(QStringLiteral("<b>lower</b>: A")));
+            QVERIFY(view->layersBar()->text().contains(QStringLiteral("200 Name TL")));
+            QVERIFY(view->runOp(PlaylistRunner::Op::Out));
+            QTRY_VERIFY(view->layersBar()->text().contains(QStringLiteral("No Transition Logic layer")));
+        }
+
+        // On Air: no structure changes, values stay editable, ops run.
+        m_window->setOnAir(true);
+        QVERIFY(view->addPage().isEmpty());
+        QVERIFY(!view->addPageButton()->isEnabled());
+        QVERIFY(view->numberEdit()->isReadOnly());
+        QVERIFY(!view->movePage(1));
+        QVERIFY(view->opButton(PlaylistRunner::Op::Take)->isEnabled());
+        m_window->setOnAir(false);
+        QVERIFY(view->addPageButton()->isEnabled());
+
+        // Settings → Playlist Keys…: Take on F5, then the defaults again.
+        QCOMPARE(PlaylistView::key(PlaylistRunner::Op::Take), QKeySequence(Qt::Key_F10));
+        {
+            PlaylistKeysDialog d(m_window);
+            QCOMPARE(obc::help::helpIdAt(&d), QString::fromLatin1(obc::help::id::ControlPlaylists));
+            d.edit(PlaylistRunner::Op::Take)->setKeySequence(QKeySequence(Qt::Key_F5));
+            d.store();
+        }
+        view->applyKeys();
+        QCOMPARE(PlaylistView::key(PlaylistRunner::Op::Take), QKeySequence(Qt::Key_F5));
+        QVERIFY(view->opButton(PlaylistRunner::Op::Take)->toolTip().contains(QStringLiteral("F5")));
+        {
+            PlaylistKeysDialog d(m_window);
+            d.restoreDefaults();
+            d.store();
+        }
+        view->applyKeys();
+        QCOMPARE(PlaylistView::key(PlaylistRunner::Op::Take), QKeySequence(Qt::Key_F10));
+        QVERIFY(menuAction(QStringLiteral("&Playlist Keys…")));
+
+        // Saved with the project and read back.
+        const QString path = m_dir.filePath(QStringLiteral("playlists.obcctl"));
+        QVERIFY(m_window->project().save(path));
+        Project back;
+        QVERIFY(back.load(path));
+        QCOMPARE(back.playlists.size(), 1);
+        QCOMPARE(back.playlists[0].pages.size(), 4);
+        QCOMPARE(back.playlists[0].name, QStringLiteral("Evening show"));
+
+        // CT§13.1a groups: the selected pages into a group (Ctrl+G), a group row with its pages.
+        Project &proj = const_cast<Project &>(m_window->project());
+        {
+            Playlist &pl0 = proj.playlists[0];
+            const QString a = pl0.pages[0].id, b = pl0.pages[1].id;
+            view->selectPage(a);
+            view->pageItem(b)->setSelected(true);
+            QCOMPARE(view->selectedPageIds(), (QStringList{a, b}));
+            view->askName = [](const QString &, QString *name) {
+                *name = QStringLiteral("Names");
+                return true;
+            };
+            view->pageTree()->setFocus();
+            QTest::keyClick(view->pageTree(), Qt::Key_G, Qt::ControlModifier);
+            QCOMPARE(pl0.groups.size(), 1);
+            const QString gid = pl0.groups[0].id;
+            QTreeWidgetItem *gi = view->groupItem(gid);
+            QVERIFY(gi);
+            QCOMPARE(gi->childCount(), 2);
+            QCOMPARE(gi->text(2), QStringLiteral("Names"));
+            QCOMPARE(view->pageTree()->topLevelItemCount(), 3);
+            QCOMPARE(view->selectedPageId(), a);
+            // Collapsed with the project; the cursor moving into it opens it again.
+            gi->setExpanded(false);
+            QVERIFY(pl0.groups[0].collapsed);
+            view->selectGroup(gid);
+            QVERIFY(view->selectedPageId().isEmpty());
+            QVERIFY(!view->opButton(PlaylistRunner::Op::Take)->isEnabled()); // a group row is no page
+            view->selectPage(b);
+            QVERIFY(view->groupItem(gid)->isExpanded());
+            // Out of the group and back by the menu functions; Ctrl+Up at the group's top leaves it.
+            QVERIFY(view->moveToGroup({}));
+            QCOMPARE(pl0.page(b)->group, QString());
+            QVERIFY(view->moveToGroup(gid));
+            view->selectPage(a);
+            QVERIFY(view->movePage(-1));
+            QCOMPARE(pl0.page(a)->group, QString());
+            QVERIFY(view->movePage(1));
+            QCOMPARE(pl0.page(a)->group, gid);
+            // A new page after a grouped page joins the group.
+            const QString np = view->addPage();
+            QCOMPARE(pl0.page(np)->group, gid);
+            view->confirm = [](const QString &) { return true; };
+            QVERIFY(view->deletePage());
+            // Rename; Delete on the group row removes the group, not its pages.
+            view->selectGroup(gid);
+            QVERIFY(view->renameGroup(QStringLiteral("Guests")));
+            QCOMPARE(view->groupItem(gid)->text(2), QStringLiteral("Guests"));
+            const int pages = int(pl0.pages.size());
+            view->pageTree()->setFocus();
+            QTest::keyClick(view->pageTree(), Qt::Key_Delete);
+            QVERIFY(pl0.groups.isEmpty());
+            QCOMPARE(pl0.pages.size(), pages);
+            QCOMPARE(view->pageTree()->topLevelItemCount(), pages);
+        }
+
+        // CT§13.1b sorting: a header click sorts the shown list, not the stored one; no drag then.
+        {
+            Playlist &pl0 = proj.playlists[0];
+            const QStringList stored = [&] {
+                QStringList ids;
+                for (const Page &pg : pl0.pages)
+                    ids << pg.id;
+                return ids;
+            }();
+            emit view->pageTree()->header()->sectionClicked(2); // Description
+            QCOMPARE(pl0.sortColumn, QStringLiteral("description"));
+            QVERIFY(view->pageTree()->header()->isSortIndicatorShown());
+            QCOMPARE(view->pageTree()->dragDropMode(), QAbstractItemView::NoDragDrop);
+            const QStringList shown = playlist::order(pl0);
+            for (int i = 0; i < shown.size(); ++i)
+                QCOMPARE(view->pageTree()->topLevelItem(i)->data(1, Qt::UserRole + 1).toString(), shown[i]);
+            QStringList after;
+            for (const Page &pg : pl0.pages)
+                after << pg.id;
+            QCOMPARE(after, stored);
+            view->selectPage(shown[0]);
+            QVERIFY(!view->movePage(1));
+            emit view->pageTree()->header()->sectionClicked(2); // descending
+            QVERIFY(pl0.sortDescending);
+            QCOMPARE(view->pageTree()->header()->sortIndicatorOrder(), Qt::DescendingOrder);
+            emit view->pageTree()->header()->sectionClicked(2); // the stored order
+            QCOMPARE(pl0.sortColumn, QString());
+            QCOMPARE(view->pageTree()->dragDropMode(), QAbstractItemView::InternalMove);
+            // "Sort Playlist By" stores the order.
+            QMenu *sm = view->sortButton()->menu();
+            emit sm->aboutToShow();
+            QAction *byNumberDesc = nullptr;
+            for (QAction *x : sm->actions())
+                if (x->menu())
+                    for (QAction *y : x->menu()->actions())
+                        if (y->text() == QStringLiteral("Page, Descending"))
+                            byNumberDesc = y;
+            QVERIFY(byNumberDesc);
+            byNumberDesc->trigger();
+            QCOMPARE(pl0.pages.first().number, QStringLiteral("200"));
+            QCOMPARE(pl0.sortColumn, QString());
+        }
+
+        // CT§13.1d Ctrl+C / Ctrl+V: a copy after the selected page with a new id and the next number;
+        // Ctrl+X, then Ctrl+V in another playlist.
+        {
+            Playlist &pl0 = proj.playlists[0];
+            const int n = int(pl0.pages.size());
+            const QString src = pl0.pages[0].id;
+            view->selectPage(src);
+            view->pageTree()->setFocus();
+            QTest::keyClick(view->pageTree(), Qt::Key_C, Qt::ControlModifier);
+            QTest::keyClick(view->pageTree(), Qt::Key_V, Qt::ControlModifier);
+            QCOMPARE(pl0.pages.size(), n + 1);
+            QCOMPARE(pl0.pages[1].number, QStringLiteral("201"));
+            QCOMPARE(pl0.pages[1].data, pl0.pages[0].data);
+            QCOMPARE(view->selectedPageId(), pl0.pages[1].id);
+            const QString cut = pl0.pages[1].id;
+            QTest::keyClick(view->pageTree(), Qt::Key_X, Qt::ControlModifier);
+            QCOMPARE(pl0.pages.size(), n);
+            QVERIFY(!pl0.page(cut));
+            view->askName = [](const QString &, QString *name) {
+                *name = QStringLiteral("Late show");
+                return true;
+            };
+            view->findChild<QToolButton *>(QStringLiteral("newPlaylist"))->click();
+            QCOMPARE(view->playlistCombo()->currentText(), QStringLiteral("Late show"));
+            const QStringList pasted = view->pastePages();
+            QCOMPARE(pasted.size(), 1);
+            QCOMPARE(proj.playlists[1].pages[0].number, QStringLiteral("1000"));
+            QVERIFY(proj.playlists[1].pages[0].id != cut);
+            // On Air: copy works, paste and cut are refused.
+            m_window->setOnAir(true);
+            QVERIFY(view->copyPages());
+            QVERIFY(view->pastePages().isEmpty());
+            QVERIFY(!view->cutPages());
+            m_window->setOnAir(false);
+            QVERIFY(view->deletePlaylist());
+            view->selectPlaylist(proj.playlists[0].id);
+        }
+
+        // CT§13.1c the carousel: durations in the editor and the column, Start, the indicator,
+        // stopped by Take Out All.
+        {
+            Playlist &pl0 = proj.playlists[0];
+            view->selectPage(pl0.pages[0].id);
+            view->pageDurationSpin()->setValue(2.5);
+            QCOMPARE(pl0.pages[0].duration, 2.5);
+            QCOMPARE(view->pageItem(pl0.pages[0].id)->text(8), QStringLiteral("2.5 s"));
+            view->carouselDurationSpin()->setValue(0.5);
+            QCOMPARE(pl0.carouselDuration, 0.5);
+            QCOMPARE(view->pageItem(pl0.pages[1].id)->text(8), QStringLiteral("0.5 s"));
+            view->loopCheck()->setChecked(false);
+            QVERIFY(!pl0.carouselLoop);
+            view->loopCheck()->setChecked(true);
+            view->pageDurationSpin()->setValue(0);
+            QVERIFY(view->carouselButton()->isEnabled());
+            view->carouselButton()->click();
+            QVERIFY(view->carouselButton()->isChecked());
+            QVERIFY(view->carouselLabel()->text().contains(QStringLiteral("CAROUSEL")));
+            QTRY_VERIFY(m_pgm->receivedNormalized().size() > 0);
+            view->opButton(PlaylistRunner::Op::OutAll)->click();
+            QTRY_VERIFY(!view->carouselButton()->isChecked());
+            QVERIFY(view->carouselLabel()->text().isEmpty());
+        }
+
+        // The editing keys are configurable with the playlist keys.
+        {
+            PlaylistKeysDialog d(m_window);
+            QVERIFY(d.edit(PlaylistView::EditKey::Copy));
+            QCOMPARE(d.edit(PlaylistView::EditKey::Copy)->keySequence(), QKeySequence(Qt::CTRL | Qt::Key_C));
+            d.edit(PlaylistView::EditKey::Carousel)->setKeySequence(QKeySequence(Qt::CTRL | Qt::Key_F10));
+            d.store();
+            view->applyKeys();
+            QCOMPARE(PlaylistView::editKey(PlaylistView::EditKey::Carousel), QKeySequence(Qt::CTRL | Qt::Key_F10));
+            QVERIFY(view->carouselButton()->toolTip().contains(QKeySequence(Qt::CTRL | Qt::Key_F10).toString(QKeySequence::NativeText)));
+            d.restoreDefaults();
+            d.store();
+            view->applyKeys();
+            QVERIFY(PlaylistView::editKey(PlaylistView::EditKey::Carousel).isEmpty());
+        }
+
+        // Delete the playlist.
+        QVERIFY(view->deletePlaylist());
+        QCOMPARE(m_window->project().playlists.size(), 0);
+        m_window->showPlaylists(false);
+        m_window->openProject(m_dir.filePath(QStringLiteral("show.obcctl")));
+    }
+
+    // Page editor: a chosen scene reads its first ControlObject and fields at once, and the
+    // ControlObject's description becomes the page's (user request 2026-12-25).
+    void pageSceneAutoRead()
+    {
+        Project p = Project::createDefault();
+        const QString path = m_dir.filePath(QStringLiteral("autoread.obcctl"));
+        QVERIFY(p.save(path));
+        QVERIFY(m_window->openProject(path));
+        PlaylistView *view = m_window->playlistView();
+        m_window->showPlaylists(true);
+        view->askName = [](const QString &, QString *name) {
+            *name = QStringLiteral("Auto");
+            return true;
+        };
+        view->findChild<QToolButton *>(QStringLiteral("newPlaylist"))->click();
+        QVERIFY(!view->addPage().isEmpty());
+        const QString C = QStringLiteral("#5*TREE*$Lower*FUNCTION*ControlObject");
+        m_pvw->setReply(QStringLiteral("SCENE LOAD SCENE*show/auto"), QStringLiteral("#5"));
+        m_pvw->setReply(QStringLiteral("#5*TREE GET_EX 1 1 0 1"),
+                        QStringLiteral(" {1 4 Back -1 0 {1 0 #4*TRANSFORMATION}} {2 6 Lower 1 0 {1 0 #6*TRANSFORMATION #6*FUNCTION*ControlObject}}"
+                                       " {2/1 7 Name -1 0 {1 0 #7*TRANSFORMATION GEOM*#8 #7*FUNCTION*ControlText}}"));
+        m_pvw->setReply(C + QStringLiteral("*result GET"), QStringLiteral("name:#7*GEOM*FUSION_TEXT*UTF8_TEXT:text:::5:Name:location=2/1"));
+        m_pvw->addReply(C + QStringLiteral("*result GET"), QStringLiteral("ANNA"));
+        m_pvw->setReply(C + QStringLiteral("*description GET"), QStringLiteral("Lower third, one line"));
+        ScenePathEdit *scene = view->pageForm()->templateSceneEdit();
+        QVERIFY(scene->isVisible());
+        scene->lineEdit()->setFocus();
+        QTest::keyClicks(scene->lineEdit(), QStringLiteral("show/auto"));
+        QTest::keyClick(scene->lineEdit(), Qt::Key_Return); // confirmed: no Read fields click
+        QTRY_COMPARE(view->pageForm()->fieldsForm()->rowCount(), 1);
+        QCOMPARE(view->pageForm()->controlObjectEdit()->lineEdit()->text(), QStringLiteral("$Lower"));
+        QTRY_COMPARE(view->descriptionEdit()->text(), QStringLiteral("Lower third, one line"));
+        QCOMPARE(m_window->project().playlists[0].pages[0].description, QStringLiteral("Lower third, one line"));
+        // The Fields column: the values joined by "|".
+        QTRY_COMPARE(view->pageTree()->topLevelItem(0)->text(3), QStringLiteral("ANNA"));
+        // On air the page editor column is hidden; back in Builder it returns.
+        QWidget *editor = view->pageForm();
+        QVERIFY(editor->isVisible());
+        m_window->setOnAir(true);
+        QVERIFY(!editor->isVisible());
+        m_window->setOnAir(false);
+        QVERIFY(editor->isVisible());
+        m_window->showPlaylists(false);
+    }
+
     void dialogHelpIds()
     {
         m_window->database()->showLoginDialog(m_window);

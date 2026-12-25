@@ -51,6 +51,7 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     docks/SceneEditorDock.cpp docks/SceneEditorDock.h
     docks/PreviewDock.cpp docks/PreviewDock.h
     docks/RendererConsoleDock.cpp docks/RendererConsoleDock.h
+    docks/TransitionLogicDock.cpp docks/TransitionLogicDock.h
     docks/PropertyPanels.cpp docks/PropertyPanels.h
     props/PropWidgets.cpp props/PropWidgets.h
     props/EditorForm.cpp props/EditorForm.h

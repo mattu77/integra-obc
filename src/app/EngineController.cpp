@@ -94,6 +94,7 @@ EngineController::EngineController(QObject *parent)
     // Stage edits refresh the scene's undo stack; our own undo / redo re-reads the stage (A§9).
     m_stage.setStackRefresher([this] { m_session.refreshUndoStack(); });
     connect(&m_session, &SceneSession::undoRedoApplied, &m_stage, &anim::StageSession::notifyUndoRedo);
+    connect(&m_session, &SceneSession::stageMayHaveChanged, &m_stage, &anim::StageSession::scheduleRefresh);
     connect(&m_session, &SceneSession::undoRedoApplied, this, &EngineController::queryRenderEngine);
     connect(&m_session, &SceneSession::statusMessage, this,
             [this](const QString &t) { emit statusMessage(t, 4000); });
@@ -542,6 +543,37 @@ void EngineController::switchToScene(const QString &handle)
         return;
     ++m_sceneRequest;
     setSceneOnEditor(handle); // keeps the current scene in memory (E§3.5)
+}
+
+void EngineController::showRendererScene(const QString &handle)
+{
+    if (handle.isEmpty() || handle == m_scene || m_editor.isEmpty())
+        return;
+    if (openScene(handle)) {
+        switchToScene(handle);
+        return;
+    }
+    const int generation = ++m_sceneRequest;
+    m_backend->send(scmd::sceneInfo(), this, [this, handle, generation](const EngineReply &info) {
+        if (generation != m_sceneRequest || handle == m_scene)
+            return;
+        OpenScene os;
+        os.handle = handle;
+        os.shared = true;
+        bool found = false;
+        if (info.ok())
+            for (const SceneInfoEntry &e : parseSceneInfoEntries(info.payload))
+                if (e.handle == handle) {
+                    if (e.saved())
+                        os.uuid = normalizeUuid(e.uuid);
+                    found = true;
+                }
+        if (!found)
+            return; // not a scene (or gone meanwhile)
+        addOpen(os);
+        setSceneOnEditor(handle, {}, m_loadBusy.begin(os.displayName()));
+        emit statusMessage(QStringLiteral("Showing %1, the scene on the renderer's main layer (shared, not locked)").arg(os.displayName()), 6000);
+    });
 }
 
 void EngineController::closeScene(const QString &handle, std::function<void()> done)

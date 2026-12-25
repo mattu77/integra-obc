@@ -1,4 +1,4 @@
-/* OBC Plugin SDK: the C ABI, version 1.20 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
+/* OBC Plugin SDK: the C ABI, version 1.21 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
  * table, OBCCallbacks.on_data / adjust_texture and OBC_CLASS_ADJUST_CHILDREN, SKA§13; 1.2 appends the
  * per-character text interface, TEXT version 2, SKA§14 / SK-Q22; 1.3 appends the draw-time colour hook
  * adjust_color and the SCEN version 3 tree edits (copy_node, remove_node, set_name, add_function),
@@ -24,8 +24,10 @@
  * (the texel hook obc_stage_texel, GSTG version 2; no struct changed), SKA§30 / PSH§1, PB4G§2.1; 1.19 appends
  * stage template 4 (the classic texture units obc_stage_unit_present / obc_stage_unit_texture and the
  * material alpha, GSTG version 3; no struct changed), SKA§31 / MTX§6; 1.20 appends the class flag
- * OBC_CLASS_STAGE_ALPHA (a shader stage that lowers the drawing's alpha), SKA§32 / PSH§0.1; 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
- * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.19 keep loading).
+ * OBC_CLASS_STAGE_ALPHA (a shader stage that lowers the drawing's alpha), SKA§32 / PSH§0.1; 1.21 appends the
+ * scene event OBC_EVENT_ADDED and the push-button keys (a key on a PUSHBUTTON parameter's animation channel
+ * calls on_button when a director run passes it; no struct changed), SKA§33 / TL§6.1; 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
+ * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.20 keep loading).
  *
  * Plain C99, includes only <stdint.h> and <stddef.h>. A plugin module exports exactly
  * the three entry points of SKA§1 and talks to the host only through the interface
@@ -45,7 +47,7 @@ extern "C" {
 #endif
 
 #define OBC_PLUGIN_ABI_MAJOR 1
-#define OBC_PLUGIN_ABI_MINOR 20
+#define OBC_PLUGIN_ABI_MINOR 21
 #define OBC_ABI_VERSION(maj, min) (((uint32_t)(maj) << 16) | (uint32_t)(min))
 #define OBC_MAKE_VERSION(maj, min, patch) (((uint32_t)(maj) << 16) | ((uint32_t)(min) << 8) | (uint32_t)(patch))
 #ifndef OBC_VERSION /* the OBC sources define their own release string under this name */
@@ -179,7 +181,14 @@ enum OBCEngine { OBC_ENGINE_V3 = 1u << 0, OBC_ENGINE_V4 = 1u << 1 };
 
 typedef struct OBCGuiFlags { obc_bool show, enabled, update, _pad; } OBCGuiFlags;
 
-enum OBCSceneEvent { OBC_EVENT_POST_LOAD = 1, OBC_EVENT_PRE_SAVE = 2, OBC_EVENT_POST_SAVE = 3, OBC_EVENT_CLOSE = 4 };
+enum OBCSceneEvent {
+    OBC_EVENT_POST_LOAD = 1,
+    OBC_EVENT_PRE_SAVE = 2,
+    OBC_EVENT_POST_SAVE = 3,
+    OBC_EVENT_CLOSE = 4,
+    OBC_EVENT_ADDED = 5 /* ABI 1.21: a client added this container function (FUNCTION SET); delivered once to a
+                           logic-domain class, with CMND.execute_command answered (SKA§33) */
+};
 
 struct OBCGeomInput;
 struct OBCMeshBuilder;

@@ -731,6 +731,55 @@ on another. Nothing has to be configured for either. For Modern scenes:
   when the card can trace rays; it takes effect when the renderer starts again.
 * **Anti-aliasing** follows the editor's view unless `program.msaa` sets the samples.
 
+## Transition Logic {#renderer-transition-logic}
+
+Transition Logic plays graphics through one **master scene** that stays on a renderer layer,
+with **layers** that each show one object at a time and move between **states**. It is built
+with the [Toggle](#plugin-toggle) plugin and ordinary directors:
+
+* **Layer**: a container with a unique name and the Toggle function. Adding Toggle to an empty
+  container gives it two sides, `<layer>,A` and `<layer>,B`, with a placeholder each (`current`
+  and `other`), and the directors `<layer>,AX` and `<layer>,BX` (a one-second fade of each side)
+  and `<layer>,AO` and `<layer>,BO` (they hold the loaded objects' directors). Nothing is
+  created that is already there. In a nested container the prefix is the comma-joined path of
+  names, at most its last 19 characters.
+* **Layer director**: a director named exactly like the layer container. Its stops are the
+  layer's states; the stop `O` is the out state, normally at time 0. The master is saved with
+  every layer director at `O`.
+* **Toggle keys**: **Default Keyframes** puts keys on the layer director that press **Out** just
+  after leaving a stop and **Switch in** just before reaching the next one (in the other
+  direction when the director plays backwards). A key acts only when the director plays over
+  it in its direction; moving the director with `SHOW` presses nothing.
+* **Objects**: scenes (or merged geometries) that the layer shows. Setting Toggle's **Object**
+  loads one into the hidden side; it comes in at the next **Switch** or **Switch in** key.
+  Of an object scene only the container with the **ControlObject** and everything below it
+  is loaded; other containers of the scene stay out (all its directors are loaded). A scene
+  without a ControlObject is loaded whole.
+  Loaded objects are kept for reuse and are not saved with the master. An object whose root
+  has a ControlObject with **Filter Continues** on ignores **Continue**.
+
+A control program drives a master with commands of the Viz Engine family, for example
+(`L` the layer container's name, `S` a state, the master on the main layer):
+
+| Step | Commands |
+|------|----------|
+| Load the master | `RENDERER*MAIN_LAYER SET_OBJECT SCENE*<folder>/<master>` |
+| Take an object into state S | `RENDERER*MAIN_LAYER*TREE*$L*FUNCTION*Toggle*object SET SCENE*<folder>/<object>`, then `RENDERER*MAIN_LAYER*STAGE*DIRECTOR*L GOTO_TRIO $<current state> $S` |
+| Another object in the same state | `…*object SET …`, then `RENDERER*MAIN_LAYER*TREE*$L*FUNCTION*Toggle*switch INVOKE` |
+| Continue the object | `RENDERER*MAIN_LAYER*TREE*$L*FUNCTION*Toggle*continue INVOKE` |
+| Take the layer out | `…*object SET` with an empty value, then `…*STAGE*DIRECTOR*L GOTO_TRIO $<current state> $O` |
+
+`GOTO_TRIO $A $B` finds the first place where the events A and B follow each other on the
+director (stops, tags and pauses all count), jumps to A and plays to the next stop; when B comes
+first it plays that part backwards from A. A pair that is not next to each other anywhere
+answers *Could not find a valid section for the GOTO request*. The renderer does not remember a
+layer's state: the control program passes both names.
+
+OBC Editor builds and tries out such scenes in its [Transition Logic](#editor-transition-logic)
+panel.
+
+Not available yet: `GOTO_REL`; video channel control by Toggle (**Controls video**).
+
 ## Graphics cards and APIs {#renderer-gpu}
 
 The renderer draws with **Vulkan** on Linux and Windows and with **Metal** on macOS

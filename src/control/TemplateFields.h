@@ -27,6 +27,11 @@ struct TemplateField
     bool upper = false;      // aux `upper` (ControlText upper_case)
     bool singleLine = false; // aux `single_line`
     QString location;    // as listed (session handles: shown, never sent)
+    // CT§12.1: where a Transition Logic take sets this field in the loaded copy: the
+    // container's name path from the object scene's root and the property below it
+    // (`FUNCTION*ControlText*input`, `GEOM*UTF8_TEXT`). Empty = no target.
+    QStringList target;
+    QString property;
 
     QJsonObject toJson() const; // without `location`
     static TemplateField fromJson(const QJsonObject &o);

@@ -96,8 +96,36 @@ public:
     // that is not a template.
     bool templateOnAir(const Project &p, const QString &id) const;
 
+    // CT§12.2, §13.4: Transition Logic per renderer. The master OBC Control loaded on a renderer's
+    // MAIN_LAYER and the state it keeps per TL layer (S₀; `O` when unknown).
+    QString tlMaster(const QString &engineId) const { return m_tl.value(engineId).master; }
+    QString tlState(const QString &engineId, const QString &layer) const;
+    // The TL layers of a channel that hold a taken object: layer → the action (or page) that took
+    // it; the state as the channel's first renderer has it.
+    struct TlLayerOnAir {
+        QString layer;
+        QString state;
+        QString owner;
+    };
+    QList<TlLayerOnAir> tlLayersOnAir(const QString &channel = {}) const;
+    // The owner of a TL layer on a channel ("" = none).
+    QString tlOwner(const QString &channel, const QString &layer) const { return m_tlOwner.value(channel).owners.value(layer); }
+    // CT§12.2: the object on air on a TL layer of a channel was taken from a template whose
+    // ControlObject has `cancel_continues` (Filter Continues): Continue is not sent to that layer.
+    bool tlContinuesFiltered(const QString &channel, const QString &layer) const
+    {
+        return m_tlOwner.value(channel).filtered.contains(layer);
+    }
+    // The reason a Continue of `a` on its channel is refused for Filter Continues ("" = it is not).
+    QString tlContinueRefusal(const Action &a, const QString &channel) const;
+    // The renderers (connections) of a channel that are enabled.
+    QList<EngineConnection *> channelTargets(const QString &channel) const;
+    QString channelName(const QString &channel) const { return channel.isEmpty() ? programName() : channel; }
+
 signals:
     void stateChanged(const QString &actionId);
+    // A TL layer state, a master or an owner changed (CT§12.2).
+    void tlChanged();
     void logged(const obc::control::LogEntry &entry);
     void finished(const QString &actionId, obc::control::Verb verb, bool ok, const QString &error);
 
@@ -106,6 +134,10 @@ private:
     void runAction(const std::shared_ptr<Run> &run, const Action &a, Verb v, const QString &channel, bool waitDelay, DoneFn done);
     void runGroup(const std::shared_ptr<Run> &run, const Action &g, Verb v, const QString &channel, DoneFn done);
     void runLeaf(const std::shared_ptr<Run> &run, const Action &a, Verb v, const QString &channel, DoneFn done);
+    void runTl(const std::shared_ptr<Run> &run, const Action &a, Verb v, const QString &channel, DoneFn done);
+    // Something else took or emptied MAIN_LAYER of the channel: its TL masters are gone.
+    void tlInvalidate(const QString &channel);
+    void setTlOwner(const QString &channel, const QString &master, const QString &layer, const QString &owner, bool filtered = false);
     void log(const QString &action, const QString &engine, const QString &command, const QString &reply, bool error);
     void setLayerOwner(const QString &channel, const QString &layer, const QString &owner);
     bool ownsLayer(const QString &actionId, const QString &channel) const;
@@ -115,6 +147,17 @@ private:
     QPointer<EnginePool> m_pool;
     QHash<QString, QHash<QString, ActionState>> m_states;            // action → channel → state
     QHash<QString, QHash<QString, QString>> m_layerOwner;            // channel → layer → top-level action
+    struct TlEngine {
+        QString master;                 // scene path of the master on MAIN_LAYER
+        QHash<QString, QString> states; // TL layer → state
+    };
+    QHash<QString, TlEngine> m_tl; // engine id → its TL state
+    struct TlChannel {
+        QString master;
+        QHash<QString, QString> owners; // TL layer → top-level action / page
+        QSet<QString> filtered;         // TL layers whose object filters continues
+    };
+    QHash<QString, TlChannel> m_tlOwner; // channel → owners
 };
 
 } // namespace obc::control

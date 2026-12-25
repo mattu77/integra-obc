@@ -66,8 +66,8 @@ QList<StageRow> parseStageAll(const QString &payload)
         r.mark = g[7].toInt();
         if (r.cls == QLatin1String("CDirectorTree"))
             r.kind = RowKind::Director;
-        else if (r.cls.startsWith(QLatin1String("CChannel")))
-            r.kind = RowKind::Channel;
+        else if (r.cls.startsWith(QLatin1String("CChannel")) || r.cls.startsWith(QLatin1String("CVChannel")))
+            r.kind = RowKind::Channel; // CVChannelPushButton (TL§1.5), CVChannelTarga3200Clip (CL§4.1)
         else if (isActorClass(r.cls))
             r.kind = RowKind::Actor;
         else
@@ -181,6 +181,9 @@ std::optional<KeyData> parseKeyData(const QString &payload)
     } else if (c == QLatin1String("CKeyframeMaterial")) {
         // ambient(3) diffuse(3) specular(3) emission(3) shininess alpha% 0
         k.values = {at(3), at(4), at(5), at(13)};
+    } else if (c == QLatin1String("CVKeyframePushButton")) {
+        // A plugin button's key: a time and a direction, no value (TL§1.5 [V]).
+        k.eventDirection = rest.value(0).toString();
     } else if (c == QLatin1String("CKeyframeEvent")) {
         k.eventType = rest.value(0).toString();
         k.eventDirection = rest.value(1).toString();

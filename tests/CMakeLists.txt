@@ -378,9 +378,38 @@ macro(obc_tests_after_plugins)
     add_test(NAME tst_control_renderer COMMAND tst_control_renderer)
     set_tests_properties(tst_control_renderer PROPERTIES TIMEOUT 300 RUN_SERIAL ON
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
+    # OBC Control's Transition Logic templates and Playlists on a real obc-renderer (control CT§12, §13.7).
+    add_executable(tst_control_tl_renderer tst_control_tl_renderer.cpp)
+    target_link_libraries(tst_control_tl_renderer PRIVATE obccontrol Qt6::Test)
+    target_compile_definitions(tst_control_tl_renderer PRIVATE OBC_RENDERER_EXE="$<TARGET_FILE:obc-renderer>")
+    target_compile_options(tst_control_tl_renderer PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+    add_dependencies(tst_control_tl_renderer obc-renderer)
+    add_test(NAME tst_control_tl_renderer COMMAND tst_control_tl_renderer)
+    set_tests_properties(tst_control_tl_renderer PROPERTIES TIMEOUT 300 RUN_SERIAL ON
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
+    # Transition Logic on a real obc-renderer (plugins/transition-logic.md TL§6.6 item 3): OBC-made
+    # scenes only (a master with two Toggle layers, object scenes).
+    add_executable(tst_tl_renderer tst_tl_renderer.cpp)
+    target_link_libraries(tst_tl_renderer PRIVATE Qt6::Network Qt6::Test)
+    target_compile_definitions(tst_tl_renderer PRIVATE OBC_RENDERER_EXE="$<TARGET_FILE:obc-renderer>")
+    target_compile_options(tst_tl_renderer PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+    add_dependencies(tst_tl_renderer obc-renderer)
+    add_test(NAME tst_tl_renderer COMMAND tst_tl_renderer)
+    set_tests_properties(tst_tl_renderer PROPERTIES TIMEOUT 300 RUN_SERIAL ON
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
+    # The editor's Transition Logic dock model on a real obc-renderer (TL§4, §6.3): build a master,
+    # an object scene, take, the same state again, out.
+    add_executable(tst_tl_editor_renderer tst_tl_editor_renderer.cpp)
+    target_link_libraries(tst_tl_editor_renderer PRIVATE obccore Qt6::Network Qt6::Test)
+    target_compile_definitions(tst_tl_editor_renderer PRIVATE OBC_RENDERER_EXE="$<TARGET_FILE:obc-renderer>")
+    target_compile_options(tst_tl_editor_renderer PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+    add_dependencies(tst_tl_editor_renderer obc-renderer)
+    add_test(NAME tst_tl_editor_renderer COMMAND tst_tl_editor_renderer)
+    set_tests_properties(tst_tl_editor_renderer PROPERTIES TIMEOUT 300 RUN_SERIAL ON
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
 endmacro()
 # OBC Control's core (specs/control/README.md CT§10): the model and the execution against fake engines.
-foreach(t model exec gui template rest web)
+foreach(t model exec gui template rest web tl playlist)
     add_executable(tst_control_${t} tst_control_${t}.cpp)
     target_link_libraries(tst_control_${t} PRIVATE obccontrol bcfakeengine Qt6::Test)
     target_compile_options(tst_control_${t} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
@@ -440,6 +469,23 @@ obc_add_test(tst_script_rules obcnativetesting)
 target_compile_options(tst_script_rules PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 set_tests_properties(tst_script_rules PROPERTIES TIMEOUT 120
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
+# Transition Logic on the native interpreter (plugins/transition-logic.md TL§6.6): GOTO_TRIO, the
+# push-button channels and keys, the Toggle plugin; OBC-made scenes in a private in-memory store.
+obc_add_test(tst_transition_logic obcnative)
+target_compile_options(tst_transition_logic PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+set_tests_properties(tst_transition_logic PROPERTIES TIMEOUT 180)
+# The editor side of Transition Logic (plugins/transition-logic.md TL§4, §6.3): the dock's model,
+# the stage's push-button keys, the Toggle and ControlObject pages; native backend in process.
+add_executable(tst_tl_editor tst_tl_editor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/docks/TransitionLogicDock.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp ${PROJECT_SOURCE_DIR}/src/app/Widgets.cpp
+    ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
+set_target_properties(tst_tl_editor PROPERTIES AUTORCC ON)
+target_include_directories(tst_tl_editor PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(tst_tl_editor PRIVATE obccore obcnativetesting Qt6::Test Qt6::Widgets Qt6::Svg)
+target_compile_options(tst_tl_editor PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_tl_editor COMMAND tst_tl_editor)
+set_tests_properties(tst_tl_editor PROPERTIES TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
 if(NOT OBC_PRIVATE_TESTS)
     obc_tests_after_plugins()
     return()

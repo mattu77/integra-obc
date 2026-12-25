@@ -177,7 +177,8 @@ void StageViewState::rebuildRows()
         hideDepth = INT_MAX;
         if (r.kind == RowKind::Channel && !m_showEmpty) {
             const Channel *c = m.channel(r.handle);
-            bool empty = c && c->keysLoaded && c->keys.isEmpty() && !c->isAction();
+            // Action and button channels stay: keys are added to them on the stage.
+            bool empty = c && c->keysLoaded && c->keys.isEmpty() && !c->isAction() && !c->isButton();
             for (const QString &sub : c ? c->subChannels : QStringList{}) // a split channel: its X Y Z count
                 if (const Channel *sc = m.channel(sub); !sc || !sc->keysLoaded || !sc->keys.isEmpty())
                     empty = false;
@@ -711,7 +712,7 @@ void StageTreePane::paintEvent(QPaintEvent *)
             break;
         case RowKind::Channel: {
             const Channel *c = m.channel(v.handle);
-            p.setBrush(c && c->isAction() ? kAction : kKeyBar);
+            p.setBrush(c && (c->isAction() || c->isButton()) ? kAction : kKeyBar);
             p.setPen(Qt::NoPen);
             p.drawEllipse(g.center(), 3, 3);
             break;
@@ -1062,6 +1063,30 @@ void DopesheetPane::paintEvent(QPaintEvent *)
                 p.setBrush(ev.type == QLatin1String("LOCAL_STOP") ? QBrush(Qt::NoBrush) : QBrush(c));
                 p.drawPath(path);
             }
+            // The names of stops and tags next to their marks (a Transition Logic state is a
+            // stop's name, `O` the out state), as far as the next event leaves room.
+            QList<QPair<double, QString>> named;
+            for (const Event &ev : d->events) {
+                const bool sel = m_s->selectedEvents().contains(ev.handle);
+                named.append({m_s->xAt(off + ev.time + (sel && !moves ? delta : 0.0)), ev.name});
+            }
+            std::sort(named.begin(), named.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+            p.save();
+            QFont small = p.font();
+            small.setPointSizeF(std::max(6.0, small.pointSizeF() - 1.5));
+            p.setFont(small);
+            p.setPen(theme::kText);
+            for (int e = 0; e < named.size(); ++e) {
+                if (named[e].second.isEmpty())
+                    continue;
+                const double from = named[e].first + 7;
+                const double room = (e + 1 < named.size() ? named[e + 1].first - 6 : width()) - from;
+                if (room < 8 || from > width())
+                    continue;
+                p.drawText(QRectF(from, y, room, rh), Qt::AlignLeft | Qt::AlignVCenter,
+                           p.fontMetrics().elidedText(named[e].second, Qt::ElideRight, int(room)));
+            }
+            p.restore();
             continue;
         }
         // Actor / sub-object rows: a bar over the key span of their channels.
@@ -1149,6 +1174,38 @@ void DopesheetPane::paintEvent(QPaintEvent *)
                 p.drawRect(QRectF(m_s->xAt(t), cy - 2, m_s->xAt(tn) - m_s->xAt(t), 4));
             }
             const double x = m_s->xAt(t);
+            if (c->isButton()) {
+                // A plugin button's key (TL§1.5): a triangle in its direction, both ways a diamond.
+                QColor col = kAction;
+                if (key.handle.isEmpty())
+                    col = col.darker(170);
+                QPainterPath mark;
+                const QString &dir = key.data.eventDirection;
+                if (dir == QLatin1String("NORMAL")) {
+                    mark.moveTo(x - 4, cy - 5);
+                    mark.lineTo(x + 4, cy);
+                    mark.lineTo(x - 4, cy + 5);
+                } else if (dir == QLatin1String("REVERSE")) {
+                    mark.moveTo(x + 4, cy - 5);
+                    mark.lineTo(x - 4, cy);
+                    mark.lineTo(x + 4, cy + 5);
+                } else {
+                    mark.moveTo(x, cy - 5);
+                    mark.lineTo(x + 4, cy);
+                    mark.lineTo(x, cy + 5);
+                    mark.lineTo(x - 4, cy);
+                }
+                mark.closeSubpath();
+                p.setPen(Qt::NoPen);
+                p.setBrush(sel && !copying ? theme::kSelection : col);
+                p.drawPath(mark);
+                if (key.handle == m_s->currentKey() && sel && !copying) {
+                    p.setPen(QPen(Qt::white, 1));
+                    p.setBrush(Qt::NoBrush);
+                    p.drawPath(mark);
+                }
+                continue;
+            }
             const bool unlocked = key.data.cls == QLatin1String("CKeyframePos") && !key.data.locked;
             const QRectF kr(x - 3, unlocked ? cy - 2.5 : cy - 5, 6, unlocked ? 5 : 10);
             QColor col = c->isAction() ? kAction : kKey;

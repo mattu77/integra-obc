@@ -598,6 +598,9 @@ original plugin is a loadable module. Implementation notes and deviations: `spec
   loaded machine; the read signature is now a word-wise 64-bit mix (was byte-serial FNV-1a).
   A11 pass: 0 allocations in the hot callbacks over 600 frames of NB-2, NB-P (V4) and NB-P (V3),
   host and modules; the `alloc_execute` fixture is detected.
+  `tst_plugin_perf` takes about a minute (was about 20 minutes with engine data): NB-P's function
+  commands now follow the tree in the generator, A10 uses the full 10 000 instances, and NB-P is
+  generated with the modules loaded (without engine data it had come out with no plugins at all).
   A12 **not demonstrated**: NB-P (`obcnativegen nbp|nbp3`: 4 320 containers, 3 000 geometry
   instances with 300 animated, 2 000 function instances, 500 texts, 920 channels; V3 with 300
   stage instances) in `obcrender pass-bench --prebuild --async`: animation + pass median 3.5 ms,

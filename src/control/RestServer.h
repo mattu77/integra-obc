@@ -12,6 +12,15 @@
 //   GET  /api/actions/{id|name}/fields        the value fields with their values
 //   PUT  /api/actions/{id|name}/fields        {fieldId: value}; ?send=update also sends Update
 //   POST /api/cleanup                         Clean Up All Channels (no confirmation)
+//   GET  /api/playlists                       CT§13.5: the playlists
+//   GET  /api/playlists/{pl}                  one playlist with its pages and their states
+//   POST /api/playlists/{pl}/{op}             read | take | continue | update | out | outall |
+//                                             initialize | next | previous (the cursor page)
+//   POST /api/playlists/{pl}/pages/{page}/{op} read | take | continue | update | out (that page)
+//   PUT  /api/playlists/{pl}/cursor           {page: id|number}
+//   GET  /api/playlists/{pl}/pages/{page}/fields, PUT … (?send=update) as the action fields
+//   GET  /api/playlists/{pl}/carousel          the carousel's settings and state
+//   POST /api/playlists/{pl}/carousel/start    {group?, page?}; …/carousel/stop
 //
 // A verb answers after the renderers' replies. Over REST an action runs alone,
 // also a group member On Air (the whole-group rule of notes C1.4 is for the
@@ -40,6 +49,7 @@ struct HttpResponse;
 namespace obc::control {
 
 class WebPanel;
+class PlaylistRunner;
 
 // Settings → Remote Access… (group `control`): the REST API (keys `rest/…`, notes C3a)
 // and the web panel (keys `web/…`, notes C4) share one HTTP server on one port and
@@ -81,6 +91,24 @@ public:
     virtual bool panelSetFields(const QString &actionId, const QHash<QString, QString> &values, QString *error)
     {
         return restSetFields(actionId, values, error);
+    }
+    // CT§13.5: the playlists' runner (it changes the cursor of the host's project); nullptr = no
+    // playlist endpoints.
+    virtual PlaylistRunner *restPlaylists() { return nullptr; }
+    // Stores a page's field values (On Air too). False (and `error`) when refused.
+    virtual bool restSetPageFields(const QString &pageId, const QHash<QString, QString> &values, QString *error)
+    {
+        Q_UNUSED(pageId);
+        Q_UNUSED(values);
+        if (error)
+            *error = QStringLiteral("not supported");
+        return false;
+    }
+    // A playlist's cursor moved by REST (the window shows it).
+    virtual void restCursorSet(const QString &playlistId, const QString &pageId)
+    {
+        Q_UNUSED(playlistId);
+        Q_UNUSED(pageId);
     }
 };
 
@@ -134,6 +162,9 @@ private:
     void fields(const QString &key, const Respond &done);
     void putFields(const QString &key, const obc::http::HttpRequest &r, const Respond &done);
     void cleanup(const Respond &done);
+    void playlists(const obc::http::HttpRequest &r, const QStringList &seg, const QByteArray &method, const Respond &done);
+    QJsonObject pageJson(const Page &p) const;
+    static QJsonObject carouselJson(PlaylistRunner *runner, const Playlist &pl);
     QString stateWord(const QString &actionId, const QString &channel) const;
     void waitFor(const std::function<void(ControlExecutor::DoneFn)> &start, const QString &actionName, const QString &call,
                  const Respond &done);

@@ -57,6 +57,16 @@ public:
         return r.error ? QString() : r.payload;
     }
     QString f(double v) const { return QString::number(v, 'f', 3); }
+    // A command run by runLater(), after the commands of every earlier list (`list` 0 or 1).
+    void later(const QString &command, int list = 0) { m_later[list] << command; }
+    void runLater()
+    {
+        for (QStringList &l : m_later) {
+            for (const QString &command : std::as_const(l))
+                run(command);
+            l.clear();
+        }
+    }
 
     // A container under `parent` (0 = top level), after its last child.
     QString create(int parent)
@@ -240,6 +250,7 @@ public:
     int m_channels = 0;
     int m_commands = 0;
     QString m_firstError;
+    QStringList m_later[2];
     bool m_profile = qEnvironmentVariableIntValue("OBC_GEN_PROFILE") != 0;
     QHash<QString, QPair<qint64, int>> m_times; // command shape → total ns, count
 
@@ -542,15 +553,16 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
         ++texts;
     };
     auto function = [&](const QString &c, const QString &cls) {
-        g.run(QStringLiteral("%1*FUNCTION SET BUILT_IN*FUNCTION*%2").arg(c, cls));
+        g.later(QStringLiteral("%1*FUNCTION SET BUILT_IN*FUNCTION*%2").arg(c, cls));
         ++functions;
     };
+    // A function parameter's channel: after the functions (the second deferred list).
     auto animateParam = [&](const QString &c, const QString &slot, const QString &param, double lo, double hi) {
         const QString ch = QStringLiteral("%1*%2*ANIMATION*CHANNEL_FORCED*$%3$%4").arg(c, slot, g.m_dirs[g.m_channels % g.m_dirs.size()], param);
         for (int key = 0; key < 6; ++key)
-            g.run(QStringLiteral("%1 ADD_VALUE %2 %3").arg(ch, g.f(key * 0.8), g.f(g.uniform(lo, hi))));
-        g.run(QStringLiteral("%1*POST_LOOP SET 1").arg(ch));
-        g.run(QStringLiteral("%1*POST_LOOP_INFINITE SET 1").arg(ch));
+            g.later(QStringLiteral("%1 ADD_VALUE %2 %3").arg(ch, g.f(key * 0.8), g.f(g.uniform(lo, hi))), 1);
+        g.later(QStringLiteral("%1*POST_LOOP SET 1").arg(ch), 1);
+        g.later(QStringLiteral("%1*POST_LOOP_INFINITE SET 1").arg(ch), 1);
         ++g.m_channels;
     };
     auto moving = [&](const QString &c) { // a position channel: boxes and layouts change every frame
@@ -578,7 +590,7 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
             if (k == 0)
                 moving(c);
             function(c, QStringLiteral("Autofollow"));
-            g.run(QStringLiteral("%1*FUNCTION*Autofollow*DEFAULT_DISTANCE SET 5").arg(c));
+            g.later(QStringLiteral("%1*FUNCTION*Autofollow*DEFAULT_DISTANCE SET 5").arg(c));
         }
     }
     // 100 Grid and 100 CircleArrange groups of 8 geometry children.
@@ -590,12 +602,12 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
             const int parent = int(g.m_nodes.size()) - 1;
             function(grp, arrange);
             if (arrange == QLatin1String("Grid")) {
-                g.run(QStringLiteral("%1*FUNCTION*Grid*num_row SET 3").arg(grp));
-                g.run(QStringLiteral("%1*FUNCTION*Grid*num_col SET 3").arg(grp));
-                g.run(QStringLiteral("%1*FUNCTION*Grid*row_offset SET 120").arg(grp));
-                g.run(QStringLiteral("%1*FUNCTION*Grid*col_offset SET 120").arg(grp));
+                g.later(QStringLiteral("%1*FUNCTION*Grid*num_row SET 3").arg(grp));
+                g.later(QStringLiteral("%1*FUNCTION*Grid*num_col SET 3").arg(grp));
+                g.later(QStringLiteral("%1*FUNCTION*Grid*row_offset SET 120").arg(grp));
+                g.later(QStringLiteral("%1*FUNCTION*Grid*col_offset SET 120").arg(grp));
             } else {
-                g.run(QStringLiteral("%1*FUNCTION*CircleArrange*n_of_el SET 8").arg(grp));
+                g.later(QStringLiteral("%1*FUNCTION*CircleArrange*n_of_el SET 8").arg(grp));
             }
             for (int k = 0; k < 8; ++k)
                 setGeometry(make(parent, nextName("ag")), animated < g.count(300) && k == 0);
@@ -623,7 +635,7 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
         setText(t, words.mid(g.pick(int(words.size()) - 24), 24));
         moving(t);
         function(t, QStringLiteral("Maxsize"));
-        g.run(QStringLiteral("%1*FUNCTION*Maxsize*WIDTH_X SET 300").arg(t));
+        g.later(QStringLiteral("%1*FUNCTION*Maxsize*WIDTH_X SET 300").arg(t));
         const QString bg = make(parent, nextName("bg"));
         g.run(QStringLiteral("%1*GEOM SET BUILT_IN*GEOM*Rectangle").arg(bg));
         ++geometry;
@@ -637,7 +649,7 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
         setText(t, words.mid(g.pick(int(words.size()) - 30), 30));
         if (maxsize < g.count(200)) {
             function(t, QStringLiteral("Maxsize"));
-            g.run(QStringLiteral("%1*FUNCTION*Maxsize*WIDTH_X SET 250").arg(t));
+            g.later(QStringLiteral("%1*FUNCTION*Maxsize*WIDTH_X SET 250").arg(t));
             ++maxsize;
         }
     }
@@ -652,7 +664,7 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
         const QString mark = make(0, nextName("bam"));
         setGeometry(mark, false);
         function(grp, QStringLiteral("BoundingActions"));
-        g.run(QStringLiteral("%1*FUNCTION*BoundingActions*commands SET \"THIS_SCENE*TREE*$%2*TRANSFORMATION*SCALING SET 1 %%dy 1\"")
+        g.later(QStringLiteral("%1*FUNCTION*BoundingActions*commands SET \"THIS_SCENE*TREE*$%2*TRANSFORMATION*SCALING SET 1 %%dy 1\"")
                   .arg(grp, mark.isEmpty() ? QString() : QStringLiteral("bam%1").arg(n - 1)));
     }
     for (int i = 0; i < g.count(50); ++i) {
@@ -674,8 +686,8 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
             ++maxsize;
         }
         function(c, QStringLiteral("Justifier"));
-        g.run(QStringLiteral("%1*FUNCTION*Justifier*aox SET 1").arg(c));
-        g.run(QStringLiteral("%1*FUNCTION*Justifier*xan SET %2").arg(c, g.f(g.uniform(-800, 800))));
+        g.later(QStringLiteral("%1*FUNCTION*Justifier*aox SET 1").arg(c));
+        g.later(QStringLiteral("%1*FUNCTION*Justifier*xan SET %2").arg(c, g.f(g.uniform(-800, 800))));
         justified << c;
     }
     // The rest: plain geometry (animated until 300) to 3000 geometry plugins and 4000 containers.
@@ -690,6 +702,12 @@ BenchSceneResult pluginScale(Gen &g, const QString &outDir, QElapsedTimer &timer
             setGeometry(c, animated < g.count(300));
         plain << c;
     }
+    // The function plugins, their parameters, then their parameters' channels, once the tree is
+    // complete: a function parameter SET reaches the plugin through the interpreter's mirror of
+    // the scene, which every structure change (a container, a channel) discards, so interleaved
+    // with the tree they rebuilt the whole mirror each time (quadratic: minutes). The values were
+    // drawn above, in the same order as before.
+    g.runLater();
     // V3: 300 shader stages over plain geometry.
     if (v3) {
         const QStringList imgs = g.images(0, 1, 256);
@@ -731,8 +749,11 @@ BenchSceneResult generateBenchScene(const BenchSceneOptions &options, const QStr
         g.printProfile();
         return r;
     }
-    if (options.kind == QLatin1String("nbp") || options.kind == QLatin1String("nbp3"))
-        return pluginScale(g, outDir, timer, options.kind == QLatin1String("nbp3"));
+    if (options.kind == QLatin1String("nbp") || options.kind == QLatin1String("nbp3")) {
+        BenchSceneResult r = pluginScale(g, outDir, timer, options.kind == QLatin1String("nbp3"));
+        g.printProfile();
+        return r;
+    }
     BenchSceneResult r;
     r.error = QStringLiteral("unknown benchmark scene %1 (nb2, nb3, ns1, nbp, nbp3)").arg(options.kind);
     return r;

@@ -12,6 +12,7 @@ add_library(obccontrolui STATIC
     ContainerPick.cpp ContainerPick.h
     TemplateFieldsForm.cpp TemplateFieldsForm.h
     RestDialog.cpp    RestDialog.h
+    PlaylistView.cpp  PlaylistView.h
     DragValue.cpp     DragValue.h
     ${PROJECT_SOURCE_DIR}/resources/control.qrc
 )

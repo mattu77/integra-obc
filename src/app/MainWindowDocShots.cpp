@@ -9,6 +9,7 @@
 #include "docks/PluginOverlay.h"
 #include "docks/PropertyPanels.h"
 #include "docks/RendererConsoleDock.h"
+#include "docks/TransitionLogicDock.h"
 #include "docks/SceneTreeDock.h"
 #include "help/HelpIds.h"
 #include "engine/CommandBackend.h"
@@ -27,6 +28,7 @@
 #include "m6/ScriptEditorDock.h"
 #include "stage/PlaybackBar.h"
 #include "stage/StageDock.h"
+#include "stage/StageView.h"
 
 #include <DockAreaWidget.h>
 #include <DockManager.h>
@@ -107,7 +109,7 @@ void MainWindow::saveDocShots(const QString &dir, std::function<void()> done)
     // Every dock, raised in its area; the hidden ones are shown for the picture.
     for (const QString &id : help::editorDockIds()) {
         ads::CDockWidget *d = m_docks.value(id);
-        if (!d)
+        if (!d || id == QLatin1String("TransitionLogic")) // taken with a layer below
             continue;
         steps->append({0, [this, id] { showDockTab(id); }});
         if (id == QLatin1String("RendererConsole") && m_rendererConsole) {
@@ -797,6 +799,51 @@ void MainWindow::saveDocShots(const QString &dir, std::function<void()> done)
     shotDialog(QStringLiteral("editor-snapshot"), [this]() -> QDialog * {
         return new SnapshotDialog(m_engine.link()->engineInfo().outputSize, QStringLiteral("/Demo"), QStringLiteral("simple_vs"), this);
     });
+    steps->append({500, [this] { m_dm->restoreState(m_startupState, 1); }});
+
+    // --- Transition Logic (last: it adds a layer to the scene, not saved) -------------------
+    // A layer "Lower" with the states LOWER and FULL, animated to LOWER; the dock, then the
+    // Stage with Toggle's button keys on the layer director.
+    steps->append({0, [this, floatDock] {
+                       showDockTab(QStringLiteral("TransitionLogic"));
+                       floatDock(QStringLiteral("TransitionLogic"), QSize(900, 430));
+                       tl::Session *s = m_transitionLogic->session();
+                       s->addLayer(QStringLiteral("Lower"), [s](bool, const QString &) {
+                           s->addState(QStringLiteral("Lower"), QStringLiteral("LOWER"), [s](bool, const QString &) {
+                               s->addState(QStringLiteral("Lower"), QStringLiteral("FULL"), [s](bool, const QString &) {
+                                   s->animate(QStringLiteral("Lower"), QStringLiteral("LOWER"));
+                               });
+                           });
+                       });
+                   }});
+    steps->append({3500, [this, save] {
+                       m_transitionLogic->selectLayer(QStringLiteral("Lower"));
+                       m_transitionLogic->selectState(QStringLiteral("LOWER"));
+                       if (ads::CDockWidget *d = m_docks.value(QStringLiteral("TransitionLogic")))
+                           save(help::editorDockAnchor(QStringLiteral("TransitionLogic")), d->widget()->grab());
+                   }});
+    steps->append({0, [this, floatDock] {
+                       showDockTab(QStringLiteral("Stage"));
+                       floatDock(QStringLiteral("Stage"), QSize(1100, 420));
+                       m_engine.stage()->refresh();
+                   }});
+    steps->append({2000, [this] {
+                       const anim::StageModel &m = m_engine.stage()->model();
+                       for (const QString &h : m.channelHandles())
+                           if (const anim::Channel *c = m.channel(h); c && c->isButton() && c->name == QLatin1String("out")) {
+                               m_stageDock->showChannel(h);
+                               break;
+                           }
+                       // The layer director's two seconds across the time line.
+                       if (auto *state = m_stageDock->findChild<stage::StageViewState *>()) {
+                           const auto *dope = m_stageDock->findChild<stage::DopesheetPane *>();
+                           state->zoomToRange(-0.1, 2.2, dope ? dope->width() : 600);
+                       }
+                   }});
+    steps->append({1500, [this, save] {
+                       if (ads::CDockWidget *d = m_docks.value(QStringLiteral("Stage")))
+                           save(QStringLiteral("editor-stage-toggle-keys"), d->widget()->grab());
+                   }});
     steps->append({500, [this] { m_dm->restoreState(m_startupState, 1); }});
 
     auto run = std::make_shared<std::function<void(int)>>();

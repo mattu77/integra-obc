@@ -59,6 +59,7 @@ add_library(obccore STATIC
     model/AssetExport.cpp     model/AssetExport.h
     model/EngineConfig.cpp    model/EngineConfig.h
     model/MediaAssets.cpp     model/MediaAssets.h
+    model/TransitionLogic.cpp model/TransitionLogic.h
 )
 target_include_directories(obccore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(obccore PUBLIC obcgiop obcghclient Qt6::Core Qt6::Network Qt6::Gui)

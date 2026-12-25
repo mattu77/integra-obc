@@ -147,6 +147,10 @@
     <file>icons/key-delete.svg</file>
     <file>icons/event-add.svg</file>
     <file>icons/event-delete.svg</file>
+    <file>icons/transition-logic.svg</file>
+    <file>icons/tl-layer-add.svg</file>
+    <file>icons/tl-state-add.svg</file>
+    <file>icons/tl-object-scene.svg</file>
     <file>icons/interp-ll.svg</file>
     <file>icons/interp-sl.svg</file>
     <file>icons/interp-ls.svg</file>

@@ -73,8 +73,8 @@ the shared login settings or asks for it.
 |---|---|
 | Menu bar | **File**, **Actions**, **Tabs**, **Settings**, **View**, **Help** ([Menus](#control-menus)). |
 | Toolbar | **New project**, **Open**, **Save**, **Renderers & Channels**, **New action** (a menu of the action types), the filter and the mode button ([The toolbar](#control-toolbar)). |
-| Tabs and canvas | One tab per tab of the project; on each, the actions' tiles on a grid ([Tabs and the canvas](#control-canvas)). |
-| **Action editor** | The fields of the selected action (right; Builder mode only) ([The Action editor](#control-action-editor)). |
+| **Actions** and **Playlists** | Two tabs. **Actions**: one tab per tab of the project; on each, the actions' tiles on a grid ([Tabs and the canvas](#control-canvas)). **Playlists**: lists of pages taken one after the other, as in a newsroom rundown ([Playlists](#control-playlists)). |
+| **Action editor** | The fields of the selected action (right; Builder mode only, hidden while the Playlists tab is shown) ([The Action editor](#control-action-editor)). |
 | **Log** | Every command sent, its renderer and its answer (bottom) ([The log](#control-log)). |
 | Status bar | Messages on the left; on the right the REST API, the web panel, the database and one light per renderer ([The status bar](#control-status-bar)). |
 
@@ -143,6 +143,7 @@ tab.
 | **Renderers & Channels…** | The renderers and channels ([Renderers and channels](#control-renderers-channels)). |
 | **Remote Access (REST API, Web Panel)…** | The REST API and the web panel ([Remote access](#control-remote-access)). |
 | **Open Web Panel in Browser** | Opens the web panel's address in the default browser. Enabled while the panel runs. |
+| **Playlist Keys…** | The keys of the playlist operations ([Playlist keys](#control-playlist-keys)). |
 | **Reopen Last Project at Start** | On (default): the next start opens the project open now. Off: the next start has an empty project. |
 
 **View**
@@ -306,6 +307,7 @@ A project file is JSON text:
             ]
         }
     ],
+    "playlists": [],
     "settings": {}
 }
 ```
@@ -316,10 +318,11 @@ A project file is JSON text:
 | `tabs` | The tabs in order, each with its `name` and `actions`. |
 | `id` | The action's identifier (a UUID); REST calls may use it. |
 | `name`, `colour`, `delay`, `shortcut`, `tooltip`, `channel`, `titleSize` | The common fields of the [Action editor](#control-action-editor) (`delay` in milliseconds; `channel` empty = Program; `titleSize` `large` or `xlarge`, absent = normal). |
-| `type` | `sceneLoader`, `sceneOut`, `template`, `director`, `visibility`, `transformation`, `text`, `image`, `alpha`, `omo`, `camera`, `cleanupRenderer`, `command` or `group`. |
+| `type` | `sceneLoader`, `sceneOut`, `template`, `director`, `visibility`, `transformation`, `text`, `image`, `alpha`, `omo`, `camera`, `cleanupRenderer`, `tlInit` (Initialize Transition Logic), `command` or `group`. |
 | `link` | The link of [linked actions](#control-linked) (absent when not linked). |
 | `data` | The fields of the type; a group's actions are in `data.children`. |
 | `layout` | The tile's cell and size on the grid (for a group's action: on the group's inner grid). |
+| `playlists` | The [playlists](#control-playlists), written only when there is one: each with `id`, `name`, `cursor` (the page id of the cursor), `advance` (Advance after Take), `pages`, `groups` (`id`, `name`, `collapsed`), `sort` (`column`: empty, `number`, `description`, `template`, `layer` or `duration`; `descending`) and `carousel` (`duration` in seconds, `loop`); a page has `id`, `number`, `description`, `channel` (empty = Program), `group` (its group's id, when it has one), `duration` (seconds in the carousel, when set) and `data` (the fields of a Template action: scene, fields, values, Transition Logic). The pages are in their stored order; a group's pages follow each other. |
 
 Keys that this version does not know, anywhere in the file, are kept and written back on
 save, so that a project made by a newer OBC Control survives a save by an older one. An
@@ -450,7 +453,7 @@ in the order of the New action menus:
 |---|---|---|
 | **Scene Loader** | Puts a scene on a layer and starts it, or shows its first frame. | Execute, Continue, Out |
 | **Scene Out** | Takes the scene off a layer, or off all three. | Execute |
-| **Template** | Fills the fields of a template scene and takes it on air. | Execute, Continue, Update, Out |
+| **Template** | Fills the fields of a template scene and takes it on air; a [Transition Logic template](#control-tl-templates) goes into a layer of its master scene. | Execute, Continue, Update, Out |
 | **Director** | Runs an animation director: start, stop, continue, reverse, go to, show a time. | Execute, Continue |
 | **Visibility** | Shows, hides or toggles a container. | Execute (On / Off: Continue too) |
 | **Transformation** | Sets a container's position, rotation and scaling. | Execute, Update |
@@ -460,6 +463,7 @@ in the order of the New action menus:
 | **Omo** | Chooses the visible child of a container's Omo. | Execute, Update |
 | **Camera** | Switches the camera of a layer. | Execute |
 | **Cleanup Renderer** | Empties all layers and frees the renderers' memory. | Execute |
+| **Initialize Transition Logic** | Puts a Transition Logic master on the renderers and every layer of it to its out state. | Execute |
 | **Command** | Sends commands typed by the user. | Execute |
 | **Action Group** | Runs its actions in order. | Every verb one of its actions has |
 
@@ -530,7 +534,7 @@ form of the fields by itself ([Templates and their fields](#control-templates)).
 |---|---|
 | **Scene** | The template scene. **…** chooses it in the database. |
 | **Layer** | The layer it goes on (default Main). |
-| **ControlObject** | The container that holds the ControlObject function, as a name path. Empty: **Read fields** finds the first container that has one. **Pick…** chooses it from the scene's tree (the containers with a ControlObject in bold). |
+| **ControlObject** | The container that holds the ControlObject function, as a name path. Empty: **Read fields** finds the first container that has one. **Pick…** chooses it from the scene's tree (the containers with a ControlObject in bold) and reads its fields at once. Choosing a **Scene** (from the database, a suggestion, or typing it and pressing Enter) empties this field and reads the fields of the scene's first ControlObject at once. |
 | **Load the scene on Execute** | On (default): Execute puts the scene on the layer before filling the fields. Off: Execute fills the fields of the scene already on the layer. |
 | **Director** | The director the two operations below run on: a director of the template scene, a typed name, or empty for the whole stage. **Refresh** reads the template scene's directors from the Preview renderer (else Program) without putting the scene on a layer, as for the [Director action](#control-action-director); the status line says how many were found or why not, and the tooltip of each shows its stops and tags. |
 | **On Execute** | What runs after the fields are filled: *(nothing)*, **START** (default), **CONTINUE**, **STOP**, **START REVERSE**, **CONTINUE REVERSE**. |
@@ -544,6 +548,68 @@ form of the fields by itself ([Templates and their fields](#control-templates)).
 | Update | The field commands only. Fails when no field has a value. |
 | Continue | The **On Continue** operation. |
 | Out | `RENDERER*<L> SET_OBJECT "NULL"` |
+
+### Transition Logic templates {#control-tl-templates}
+
+A template whose ControlObject is in **Transition Logic** mode ([the editor's Transition
+Logic](#editor-transition-logic)) is an *object scene*: it does not take the whole layer but
+goes into a layer of a **master** scene, the background scene that holds the Transition Logic
+layers (each a container with the [Toggle](#plugin-toggle) plugin and a director of the
+same name, whose stops are the layer's states; `O` is out). Several object scenes can be on
+air at once in different layers of one master, and taking a second object into a layer
+animates from the state of the first one to its own, as Viz Trio and Viz Arc do.
+
+![A Transition Logic template](images/control-editor-tl-template.png){width=55%}
+
+**Read fields** finds it by itself: when the ControlObject's *Transition Logic* is on, it
+reads the ControlObject's **layer**, **state** and **background** (the master's name; empty =
+`default`, in the object scene's folder), then reads the master's layers and the layer
+director's states (on the Preview renderer, else Program; nothing goes on air). The editor
+then shows a line *Transition Logic: layer …, state …, master …* instead of **Layer**, **Load
+the scene on Execute**, **Director**, **On Execute** and **On Continue**, which do not apply.
+The line is amber when something does not fit: a layer the master does not have, a state the
+layer director does not have, or a state that cannot be reached from `O` directly (a take
+animates only between neighbouring stops, see below). Each field also remembers the container
+it fills (its name path in the object scene): a field that has none is named in the line.
+
+| Verb | What is sent (to every renderer of the channel) |
+|---|---|
+| Execute | When the renderer does not have the master yet: `RENDERER*MAIN_LAYER SET_OBJECT SCENE*<master>`, `RENDERER*MAIN_LAYER*TREE GET_EX 1 1 0 1`, and for every Toggle layer `#<t>*FUNCTION*Toggle*reset INVOKE` and `RENDERER*MAIN_LAYER*STAGE*DIRECTOR*$<layer> SHOW $O`. Then `RENDERER*MAIN_LAYER*TREE*$<layer>*FUNCTION*Toggle*object SET SCENE*/<folder>/<object>`; with field values the loaded copy's tree (`…TREE GET_EX 1 1 0 1`, `#<other>*SUBSCENE*TREE GET`) and one `#<container>*<property> SET <value>` per field; last `RENDERER*MAIN_LAYER*STAGE*DIRECTOR*$<layer> GOTO_TRIO $<from> $<to>`, or when the layer is already in that state `… SHOW $<state>` and `…*FUNCTION*Toggle*switch INVOKE`. |
+| Continue | `RENDERER*MAIN_LAYER*TREE*$<layer>*FUNCTION*Toggle*continue INVOKE` |
+| Update | The field part on the visible copy (`current`): the tree, `#<current>*SUBSCENE*TREE GET`, the SETs. Nothing moves. |
+| Out | `…*FUNCTION*Toggle*object SET ` (the empty object) and the animation to `O`. |
+
+The fields of a loaded object are set directly on its containers, never through the
+ControlObject, because the copy in the master is not a scene of its own.
+
+**Filter Continues.** When the object scene's ControlObject has **Filter Continues** on
+([the editor's Transition Logic](#editor-transition-logic)), Read fields says *continues
+filtered* in the Transition Logic line. While such an object is the one in its layer (on a
+channel), **Continue** of any template or page of that layer is not sent: Toggle would not
+continue the object anyway, so OBC Control refuses it with *the object on Transition Logic
+layer … filters continues (Filter Continues)* in the log and the status bar, and the
+**Continue** button of such a page is off. Taking another object into the layer, Out or
+Initialize ends it. Take and Out are not changed (the switch and the out animation are
+Toggle's).
+
+**States.** OBC Control keeps, per renderer, the master it loaded and the state of every
+layer: the next take animates from there. Two takes into the same layer animate from the
+first state to the second; states that are not neighbouring stops of the layer director (a tag
+or a pause between them separates them too) cannot animate, and such a take is refused
+before anything is sent (*layer … has no animation from … to …*). A tile is **ON AIR** while its
+object is the one in its layer; taking another object into that layer, Out, or anything that
+loads or empties the main layer (a Scene Loader on it, Scene Out, Cleanup Renderer) ends it. After such a load
+the next Transition Logic take loads the master again. The master always goes on the main
+layer. Transition Logic templates are not sent as [live edits](#control-live-edits).
+
+#### Initialize Transition Logic {#control-action-tl-init}
+
+![Initialize Transition Logic](images/control-editor-tl-init.png){width=55%}
+
+**Master scene**: the master. Execute puts it on the main layer of every renderer of the
+channel and every Transition Logic layer to `O` without animation (the first two lines of the
+Execute above); every template of that master is then off air, and the next takes animate
+from `O`. Use it before a show, or when the renderers were changed by something else.
 
 ### Director {#control-action-director}
 
@@ -802,6 +868,140 @@ renderer of … and remove the unused scenes, images and other data from their m
 **Yes** runs [Cleanup Renderer](#control-action-cleanup) on every channel: what is on air
 goes off air at once.
 
+## Playlists {#control-playlists}
+
+The **Playlists** tab, next to **Actions**, holds lists of **pages** to be taken on air one
+after the other, as the page list and playlists of Viz Trio do. A page is a template with its
+own values: the same scene can be on many pages, each with another name or headline.
+Plain templates and [Transition Logic templates](#control-tl-templates) can be mixed. A project
+has any number of playlists; they are saved in the project.
+
+![The Playlists tab: two Transition Logic layers and a plain lower third on air, the next page read on Preview](images/control-playlists.png){width=100%}
+
+| Part | Meaning |
+|---|---|
+| **Playlist** | The playlist shown. **New playlist** adds one (it asks for the name), **Rename…** renames it, **Delete** deletes it with its pages after asking. |
+| **Carousel: each page**, **Loop** | The [carousel](#control-playlist-carousel)'s time per page (for pages without their own **Duration**) and whether it starts again after the last page. |
+| Operations | **Read**, **Take**, **Continue**, **Update**, **Take Out**, **Take Out All**, **Initialize** (below), **Carousel** with its state, and **Advance after Take**. |
+| The page list | One row per page: the cursor (an arrow), **Page** (its number), **Description**, **Fields** (the page's field values in the template's order, separated by `|`), **Template** (the scene's name), **Layer** (a Transition Logic page: its layer and state; else the renderer layer), **Program** (*ON AIR*, *sending…*, *ERROR* with the answer as the tooltip), **Preview** (*PVW*) and **Duration** (the carousel's time for the page; grey = the playlist's). [Groups](#control-playlist-groups) are rows with their pages below them. A click on a column header sorts the list ([Sorting](#control-playlist-sorting)). On Air the page editor on the right is hidden and the list takes the whole width. |
+| **New page**, **Duplicate**, **Delete**, **Group**, **Sort**, the arrows | **New page** adds an **Empty page** (choose its scene in the page editor) or a page with one of the **scenes already on this playlist**, each listed once (it copies the template settings, fields and values of the first page with that scene; its description is the scene's name) after the selected page (in its group), with the next free number (the largest number + 1, else 1000). **Duplicate** copies the page after it with the next number. **Delete** (also the Delete key) removes the selected pages, asking first when one is on air. **Group** puts the selected pages into a new group. **Sort** stores a sorted order or shows the stored order again. The arrows (also Ctrl+Up / Ctrl+Down, or a drag) move the page.  After a read, the page's **Description** is set to the ControlObject's own description (its *Description* parameter) when it has one. |
+| The layers bar | The Transition Logic layers on air per channel: *layer: state (page)*. |
+| The page editor | Right: the selected page (below). |
+
+**The cursor** is the selected row: the operations act on it. A double-click on a row is
+**Read**. Shift+click and Ctrl+click select several pages (for Delete, Cut, Copy and Group); the
+cursor is the row clicked last. The right-click menu has the operations and every editing
+command of this section.
+
+| Operation | Key | What it does |
+|---|---|---|
+| **Read** | F9 | The page on the Preview channel (Preview of its template). Needs a Preview channel. |
+| **Take** | F10 | The page on air on its channel (Execute). With **Advance after Take** (on by default) the cursor then moves to the next page, which is read on Preview, so that the next Take is ready. |
+| **Continue** | F11 | Continue of the page: the next part of its animation (a Transition Logic page: its layer's Toggle `continue`; not while the object on that layer has *Filter Continues*, see [Transition Logic templates](#control-tl-templates)). |
+| **Update** | Ctrl+U | Sends the page's values to the page on air, without animation. |
+| **Take Out** | F12 | The page off air (a Transition Logic page: its layer animates to `O`). |
+| **Take Out All** | Shift+F12 | Every page of the playlist that is on air goes off air; each Transition Logic layer once. It also stops the playlist's carousel. |
+| **Initialize** | – | [Initialize Transition Logic](#control-action-tl-init) for every master the playlist's pages use, on Program and Preview. |
+| Next / previous page | Down / Up | Moves the cursor (in the page list), in the order shown (sorted when the list is sorted; into a closed group, which opens). |
+| **Carousel** | – | Starts or stops the [carousel](#control-playlist-carousel). |
+
+Pages and actions share the renderers: a Transition Logic page and a Transition Logic
+template of the Actions tab that go into the same layer follow each other, and the layer's
+state is one per renderer. A page has its own states (its own *ON AIR* and *PVW*).
+
+### Groups {#control-playlist-groups}
+
+Pages can be put into **groups**, as in Viz Trio's page list: a group is a row with its pages
+below it, which can be closed and opened with the arrow before it (the state is saved with
+the project).
+
+| Command | What it does |
+|---|---|
+| **New Group** (Ctrl+G, the **Group** button) | Asks for a name and puts the selected pages into a new group, where the first of them was. Without a selected page the group is empty; empty groups are shown at the end of the list. |
+| **Move to Group** | Moves the selected pages into a group (at its end) or, with **No Group**, out of their group (right after it). A drag does the same: drop a page on a group row (into it, at its end), between the pages of a group, or between rows outside groups. A group row can be dragged too: the group moves with its pages. |
+| **Rename Group…** | Renames the selected group. |
+| **Delete Group** (Delete on a group row) | Removes the group; its pages stay in the list, where they were. |
+| Ctrl+Up / Ctrl+Down | At the top or bottom of a group a page leaves the group; next to a group it goes into it. |
+
+A group has one level (no groups in groups). Groups are not taken as a whole: Take, Read and the
+other operations act on pages; a group row selected has no page operation. A group can run as a
+[carousel](#control-playlist-carousel). New pages and pasted pages go into the group of the
+selected page.
+
+### Sorting {#control-playlist-sorting}
+
+A click on the header of **Page**, **Description**, **Template**, **Layer** or **Duration** shows
+the list sorted by that column; a second click sorts it the other way round, a third click shows
+the stored order again. The arrow in the header shows the column. Page numbers sort by their
+value (`999` before `1000`), texts without regard to case. Groups stay together: their pages are
+sorted within the group, and a group takes its place by its first page.
+
+Sorting only changes what is shown: the playlist keeps its order. While the list is sorted, the
+cursor keys, **Advance after Take** and the carousel go down the list as it is shown; pages
+cannot be dragged or moved with the arrows then. **Sort → Sort Playlist By** puts the pages into
+the order of a column (ascending or descending) for good and shows the stored order again;
+**Sort → Show Stored Order** is the third click. The sort column is saved with the playlist.
+
+### Cut, copy and paste {#control-playlist-clipboard}
+
+**Cut** (Ctrl+X), **Copy** (Ctrl+C) and **Paste** (Ctrl+V) work on the selected pages, or a
+selected group with its pages, in the page list. Paste puts them after the selected page (in
+its group), at the end of a selected group row, or at the end of the playlist; a pasted group
+goes after the group it lands in. Pasted pages are new pages: they get new identities and the
+next free numbers of the playlist they are pasted into, so pages can be copied within a
+playlist and from one playlist to another (also of another project opened later in the same
+session). Copy also works in On Air mode; Cut and Paste do not.
+
+### The carousel {#control-playlist-carousel}
+
+![The carousel of the group *Name straps* running, the list sorted by Description](images/control-playlist-carousel.png){width=100%}
+
+The **carousel** takes the pages one after another without an operator, as Viz Trio's playlist
+plays a carousel: **Carousel** takes the first page, waits the page's **Duration** (in the page
+editor; empty = the playlist's **Carousel: each page**, 5 s for a new playlist), then takes the
+next page, and so on in the order shown. With **Loop** it starts again with the first page after
+the last one; without it, it ends after the last page's time. With a group row selected it
+runs over that group's pages only. It starts at the cursor when the cursor is on one of its
+pages, else at the first one.
+
+While it runs, the button reads **Stop Carousel** and *CAROUSEL* next to it shows the page on
+air and the seconds until the next take; the cursor follows the page taken. **Stop Carousel**
+stops it and leaves the page on air; **Take Out All** stops it too and takes everything off
+air. A take that fails stops the carousel, with the reason in the status bar. Pages that
+cannot be taken (a template without Execute) are left out. Each take is the page's
+**Take** (without Advance after Take): pages on another layer stay on air (a Transition Logic
+page animates its layer from the previous page's state, so a carousel of pages on one layer
+cycles through its states). The carousel's time and Loop are saved with the playlist; a
+running carousel is not (it stops when another project is opened).
+
+### The page editor {#control-page-editor}
+
+| Field | Meaning |
+|---|---|
+| **Page** | The page's number: any text, unique numbers are easier to call up. |
+| **Description** | What the page shows, for the list. |
+| **Channel** | **Program (default)** or another channel of [Renderers & Channels](#control-renderers-channels). Read always uses the Preview channel. |
+| **Duration** | How long the [carousel](#control-playlist-carousel) shows the page; **Playlist default** = the playlist's time. |
+| Scene, ControlObject, **Read fields**, the rest | As for a [Template](#control-action-template) action; a Transition Logic page shows its line. |
+| **Fields** | The page's values, with the editors of [the fields](#control-templates). Changes are stored at once; **Update** (Ctrl+U) sends them to the page on air. |
+
+In On Air mode the pages run and their values can still be changed (Update sends them);
+playlists and pages cannot be added, deleted, moved or renumbered, and the template part
+cannot be changed.
+
+### Playlist keys {#control-playlist-keys}
+
+![Settings → Playlist Keys…](images/control-playlist-keys.png){width=35%}
+
+**Settings → Playlist Keys…** sets one key per operation (click a field and press the key; the
+cross clears it). Under **Page list** are the editing keys: **Cut** (Ctrl+X), **Copy** (Ctrl+C),
+**Paste** (Ctrl+V), **New Group** (Ctrl+G), which work in the page list, and **Start / Stop
+Carousel** (no key by default), which works on the whole tab. **Restore Defaults** puts back the
+default keys. The keys work
+while the Playlists tab is shown; Next and Previous page work in the page list, so that the
+arrow keys of the page editor's fields stay theirs. The Actions tab keeps its own keys (Return,
+Ctrl+U, F9 for the selected tile).
+
 ## Keyboard shortcuts {#control-shortcuts}
 
 | Key | Meaning |
@@ -819,6 +1019,8 @@ goes off air at once.
 | Ctrl+D | Duplicate. |
 | Enter in a tile field | Stores the value; Update when the template is on air. Ctrl+Enter in a field of several lines. |
 | F1 | The manual at the section of the panel or dialog in focus. |
+| F9, F10, F11, Ctrl+U, F12, Shift+F12, Up, Down | On the Playlists tab: Read, Take, Continue, Update, Take Out, Take Out All, previous and next page ([Playlists](#control-playlists); configurable). |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+G, Delete, Ctrl+Up, Ctrl+Down | In the page list: Cut, Copy, Paste, New Group, Delete, move the page ([Groups](#control-playlist-groups), [Cut, copy and paste](#control-playlist-clipboard); the first four configurable). |
 
 Avoid action shortcuts that the window uses (Return, Ctrl+U, F9, F1, Ctrl+N …): the window's
 key comes first.
@@ -880,6 +1082,35 @@ at once. With **Password protection** the panel shows a login page first; a logi
 hours from the last use, and after five wrong passwords from one address (or twenty in
 total) within a minute further attempts wait. Executions, field changes, cleanups and logins
 from the panel are written to the [log](#control-log) as *Web*.
+
+#### Playlists on the web panel {#control-web-playlists}
+
+The title bar has two buttons, **Actions** and **Playlists**. **Playlists** shows the project's [playlists](#control-playlists) for taking
+pages on air from the browser, as the Playlists tab of the window does; pages cannot be added,
+deleted, moved or edited there.
+
+![The web panel's Playlists view: two pages on air, the cursor on the next page, read on Preview](images/control-web-playlists.png){width=100%}
+
+| Item | Meaning |
+|---|---|
+| Playlist | Chooses the playlist shown. |
+| **Advance after Take: on / off** | Whether Take moves the cursor to the next page (set in the window). |
+| **Read**, **Take**, **Continue**, **Update**, **Take Out** | On the cursor page; enabled as the page has them (Read needs a Preview channel). |
+| **Take Out All**, **Initialize** | Every page of the playlist that is on air goes off air; the Transition Logic master scenes of the playlist are loaded with every layer at `O` (enabled with a Transition Logic page). |
+| Page list | Cursor (arrow), **Page** (number), **Description**, **Template**, **Layer** (Transition Logic layer · state, else the renderer layer), **Program** (*ON AIR*, *sending…*, *ERROR* with the renderer's answer as tooltip), **Preview** (*PVW*). |
+
+| Gesture or key | Meaning |
+|---|---|
+| Tap (click) on a row | Moves the cursor to that page (also in the window). |
+| Double-click on a row | Read. |
+| F9, F10, F11, Ctrl+U, F12, Shift+F12 | Read, Take, Continue, Update, Take Out, Take Out All (the window's default keys; some browsers keep F11 for full screen). |
+| Up, Down | Previous, next page. |
+
+The filter in the title bar filters the pages by number, description or template. States and
+the cursor follow the window and other browsers: a page's state change at once, a cursor moved
+in the window within two seconds. Operations and cursor moves from the panel are written to
+the [log](#control-log) as *Web* with the playlist's name. Pages' field values are edited in
+the window (or over REST), not on the panel.
 
 ## REST API reference {#control-rest-api}
 
@@ -1040,6 +1271,35 @@ curl -X POST http://127.0.0.1:9200/api/cleanup
 
 409 when there is no channel; 502 with the errors of the channels that failed.
 
+### Playlists over REST {#control-rest-playlists}
+
+A playlist is named by its `id` or name, a page by its `id` or number (the first page of that
+number).
+
+| Address | Meaning |
+|---|---|
+| `GET /api/playlists` | The playlists: `[{"id", "name", "pages": <count>, "cursor": <page id>}]`. |
+| `GET /api/playlists/{playlist}` | `{"id", "name", "cursor", "advance", "pages": [...], "groups", "order", "sort", "carousel"}`; each page with `id`, `number`, `description`, `channel`, `group` (its group's id or empty), `duration` (0 = the playlist's), `template` (the scene), `tl` (`{"layer", "state"}` for a Transition Logic page) or `layer` (the renderer layer of a plain template, such as `MAIN_LAYER`), `state`, `previewState`, `verbs` (the operations it has now) and `stateError`. `pages` is the stored order, `order` the page ids as the list shows them (sorted when it is), `groups` `[{"id", "name", "collapsed", "pages": [ids]}]`, `sort` `{"column", "descending"}`, `carousel` as below. |
+| `GET /api/playlists/{playlist}/carousel` | `{"duration", "loop", "running"}`; while it runs also `group`, `page` (on air), `next` and `remaining` (seconds); after it stopped by itself, `stopReason`. |
+| `POST /api/playlists/{playlist}/carousel/start` | Starts the carousel; the optional body `{"group": "<id or name>", "page": "<id or number>"}` limits it to a group and names the first page. 404 for an unknown group or page, 409 when no page can be taken. Answers as GET. |
+| `POST /api/playlists/{playlist}/carousel/stop` | Stops it (the page on air stays). |
+| `POST /api/playlists/{playlist}/{operation}` | `read`, `take`, `continue`, `update`, `out` on the cursor page; `outall`, `initialize`; `next`, `previous` (the cursor only). The answer has the `cursor` after it: `{"ok": true, "error": "", "cursor": "…"}`. |
+| `POST /api/playlists/{playlist}/pages/{page}/{operation}` | `read`, `take`, `continue`, `update`, `out` on that page (the cursor moves to it first, as a click on the row). |
+| `PUT /api/playlists/{playlist}/cursor` | `{"page": "<id or number>"}` moves the cursor. |
+| `GET /api/playlists/{playlist}/pages/{page}/fields` | The page's fields with their values, as for actions. |
+| `PUT /api/playlists/{playlist}/pages/{page}/fields` | `{fieldId: value}` stores values; `?send=update` also sends Update. |
+
+```
+curl -X POST http://127.0.0.1:9200/api/playlists/Evening%20news/take
+```
+```
+{"ok": true, "error": "", "cursor": "1c0f…"}
+```
+
+Statuses as above: 404 for an unknown playlist, page or operation; 409 when the page cannot do
+it (no Preview channel for `read`, an empty playlist, `initialize` without a Transition Logic
+page); 502 when a renderer answered an error or the take was refused (*… are not neighbours …*).
+
 ### The web panel's addresses {#control-web-api}
 
 The web panel uses addresses of its own under `/panel/`, for its page only; scripts should use
@@ -1053,10 +1313,12 @@ they answer only to the host names `127.0.0.1`, `localhost` and `[::1]`.
 | `GET /panel/assets/…`, `GET /panel/icons/….svg` | The page's style, scripts and icons. |
 | `POST /panel/api/login`, `POST /panel/api/logout` | `{"password": "…"}` → the session cookie (429 with `Retry-After` after too many wrong passwords); ends the session. |
 | `GET /panel/api/project` | The tabs, tiles, tile fields and states. |
-| `GET /panel/api/events` | Server-sent events: `project` (reload), `state` (a tile's state), `ping`. |
+| `GET /panel/api/events` | Server-sent events: `project` (reload), `state` (a tile's or a page's state), `ping`. |
 | `POST /panel/api/actions/{id}/{verb}` | A verb; an action inside a group runs its whole group. |
 | `PUT /panel/api/actions/{id}/fields` | Values of the fields shown on the tile only; `?commit=1` is Enter. |
 | `POST /panel/api/cleanup` | Clean Up All Channels. |
+| `GET /panel/api/playlists`, `GET /panel/api/playlists/{playlist}` | As `GET /api/playlists…` ([Playlists over REST](#control-rest-playlists)). |
+| `POST /panel/api/playlists/{playlist}/{operation}`, `POST /panel/api/playlists/{playlist}/pages/{page}/{operation}`, `PUT /panel/api/playlists/{playlist}/cursor` | As the REST API's; a page's `fields` are not offered. |
 
 ## Files and settings {#control-files}
 
@@ -1074,6 +1336,7 @@ and shares the editor's `assetServer` group for the database login.
 | `reopenLast` | **Reopen Last Project at Start**. |
 | `lastProject`, `lastDatabaseProject`, `lastDatabaseHost`, `lastDatabasePort`, `lastDatabaseName`, `lastDatabaseUser` | The project to reopen: a file, or a database project with its database and user (never a password). |
 | `recentProjects` | **Open Recent**. |
+| `playlistKeys/<operation>` | [Playlist keys](#control-playlist-keys) that differ from the defaults (`read`, `take`, `continue`, `update`, `out`, `outall`, `initialize`, `next`, `previous`, `cut`, `copy`, `paste`, `group`, `carousel`). |
 
 | File | Meaning |
 |---|---|

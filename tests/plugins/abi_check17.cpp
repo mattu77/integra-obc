@@ -8,7 +8,7 @@
 #include "abi_asserts.h"
 
 static_assert(sizeof(OBCVertex) == 48, "OBCVertex is the renderer's vertex");
-static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10014u, "ABI 1.20");
+static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10015u, "ABI 1.21");
 // ABI 1.1 only appends (SKA§13): the 1.0 callback table is the prefix of the 1.1 one.
 static_assert(offsetof(OBCCallbacks, on_data) == 160, "OBCCallbacks of ABI 1.0 ended at 160 bytes");
 // ABI 1.2 only appends (SKA§14): TEXT version 1 is the prefix of version 2.
@@ -35,6 +35,8 @@ static_assert(OBC_PARAM_STORED_FILE == 7 && OBC_PARAM_STORED_DROPDOWN == 31 && O
 static_assert(OBC_CLASS_OWN_INFO == 128 && OBC_PF_INT32_WRAP == 256, "own INFO entry, int32 wrap");
 // ABI 1.20 only appends (SKA§32): the class flag OBC_CLASS_STAGE_ALPHA (no struct changed).
 static_assert(OBC_CLASS_STAGE_ALPHA == 256, "stage lowers alpha");
+// ABI 1.21 only appends (SKA§33): the scene event OBC_EVENT_ADDED (no struct changed).
+static_assert(OBC_EVENT_ADDED == 5, "added by a client");
 // ABI 1.9 only appends (SKA§21): SCEN version 5 is the prefix of version 6 (set_image_property).
 static_assert(offsetof(OBCSceneApi, set_image_property) == 408, "OBCSceneApi of ABI 1.7 … 1.8 ended at 408 bytes");
 // ABI 1.10 only appends (SKA§22): SCEN version 6 is the prefix of version 7 (location), CMND version 1 of version 2.

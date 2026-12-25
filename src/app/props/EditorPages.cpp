@@ -8,6 +8,8 @@
 #include "EngineController.h"
 #include "Theme.h"
 #include "model/AnimFields.h"
+#include "model/SceneSession.h"
+#include "model/StageSession.h"
 #include "model/TreeCommands.h"
 #include "engine/CommandBackend.h"
 #include "gh/GhUuid.h"
@@ -1338,6 +1340,19 @@ void PluginPage::init(const QString &container, const QString &instance, const Q
     });
     connect(m_pm, &PluginEditorModel::invoked, this, [this](const QString &name) {
         emit statusMessage(tr("%1: \"%2\" pressed").arg(m_pm->displayName(), name));
+        // A function's button may rebuild its subtree or the stage (Toggle: switch, object
+        // loading, default keys, delete_*; TL§6.3): both are read again (scene-tree T§5.1).
+        if (m_ctx.engine && m_pm->instance().contains(QLatin1String("*FUNCTION*"))) {
+            m_ctx.engine->session()->refresh();
+            m_ctx.engine->stage()->scheduleRefresh();
+        }
+    });
+    // Toggle's `object` loads a scene or geometry into the layer (TL§1.6): the same re-read.
+    connect(m_pm, &PluginEditorModel::bracketClosed, this, [this] {
+        if (m_ctx.engine && m_pm->pluginId().endsWith(QLatin1String("*FUNCTION*Toggle"))) {
+            m_ctx.engine->session()->refresh();
+            m_ctx.engine->stage()->scheduleRefresh();
+        }
     });
     m_pm->open();
 }

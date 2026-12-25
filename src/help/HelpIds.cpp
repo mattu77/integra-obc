@@ -24,6 +24,7 @@ const std::pair<const char *, const char *> kDocks[] = {
     {"FontManagement", "editor-dock-font-management"},
     {"Preview", "editor-dock-preview"},
     {"RendererConsole", "editor-dock-renderer-console"},
+    {"TransitionLogic", "editor-dock-transition-logic"},
 };
 
 // Property editor page (props::editorKindName) → anchor of docs/manual/editor-properties.md.
@@ -162,7 +163,7 @@ QStringList allIds()
                           id::EditorPost, id::Renderer, id::RendererConsole, id::Database, id::DatabaseInit, id::DatabaseTray, id::DatabaseWeb,
                           id::Control, id::ControlRenderers, id::ControlRemoteAccess, id::ControlActionEditor, id::ControlCanvas, id::ControlLog,
                           id::ControlActionGroup, id::ControlAssetPicker, id::ControlPickContainer, id::ControlDatabaseLogin,
-                          id::ControlTabs, id::ControlTemplates, id::CommandLine, id::TroubleshootingPlugins})
+                          id::ControlTabs, id::ControlTemplates, id::ControlTlTemplates, id::ControlPlaylists, id::CommandLine, id::TroubleshootingPlugins})
         out << QString::fromLatin1(s);
     for (const auto &d : kDocks)
         out << QString::fromLatin1(d.second);

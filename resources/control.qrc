@@ -47,5 +47,22 @@
     <file>icons/sliders.svg</file>
     <file>icons/container.svg</file>
     <file>icons/geometry.svg</file>
+    <file>icons/playlist.svg</file>
+    <file>icons/tl-init.svg</file>
+    <file>icons/take-out.svg</file>
+    <file>icons/take-out-all.svg</file>
+    <file>icons/cue.svg</file>
+    <file>icons/actions.svg</file>
+    <file>icons/nav-next.svg</file>
+    <file>icons/nav-prev.svg</file>
+    <file>icons/transition-logic.svg</file>
+    <file>icons/page-up.svg</file>
+    <file>icons/page-down.svg</file>
+    <file>icons/duplicate.svg</file>
+    <file>icons/rename.svg</file>
+    <file>icons/cursor.svg</file>
+    <file>icons/key-loop.svg</file>
+    <file>icons/sort.svg</file>
+    <file>icons/ungroup.svg</file>
 </qresource>
 </RCC>

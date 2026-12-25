@@ -90,7 +90,7 @@ struct KeyData {
     bool hasRange = false;
     // Events
     QString eventType;      // STOP TAG PAUSE NEXT_SCENE LOCAL_STOP, or "-1"
-    QString eventDirection; // BOTH NORMAL REVERSE
+    QString eventDirection; // BOTH NORMAL REVERSE; also the direction of a push-button key (TL§1.5)
     double pauseLength = 0;
 };
 std::optional<KeyData> parseKeyData(const QString &payload);
@@ -168,6 +168,8 @@ struct Channel {
     bool isSub() const { return !parentChannel.isEmpty(); }
     bool isAction() const { return cls == QLatin1String("CChannelAction"); }
     bool isEvent() const { return cls == QLatin1String("CChannelEvent"); }
+    // A plugin button's channel (Toggle `out`, `switch_in` …, TL§1.5): keys with a direction, no value.
+    bool isButton() const { return cls == QLatin1String("CVChannelPushButton"); }
 };
 
 struct Director {

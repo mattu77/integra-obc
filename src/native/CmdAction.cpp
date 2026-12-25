@@ -200,6 +200,9 @@ int Commands::runDirectorActions(qint64 nowNs)
         Handle director = 0, parent = 0;
         double time = 0;
         Element *key = nullptr;
+        // A plugin button's key (TL§1.5, ABI 1.21): the container and the parameter it presses.
+        Handle container = 0;
+        QString plugin, button;
     };
     for (Scene *s : m_rt.scenes()) {
         const bool pending = std::any_of(s->runs.cbegin(), s->runs.cend(), [](const DirectorRun &r) { return !std::isnan(r.actionFrom); });
@@ -208,11 +211,17 @@ int Commands::runDirectorActions(qint64 nowNs)
         QList<Due> due;
         const QList<DirNode> tree = stage::directors(*s);
         for (const DirNode &d : tree) {
-            Element *actions = kid(d.dir, 0x042B);
-            if (!actions)
+            if (d.depth == 0)
                 continue;
             auto it = s->runs.find(d.handle);
             if (it == s->runs.end() || std::isnan(it->actionFrom))
+                continue;
+            Element *actions = kid(d.dir, 0x042B);
+            QList<stage::ChannelRef> buttons;
+            for (const stage::ChannelRef &ch : stage::channelsOf(m_rt, *s, d.path))
+                if (stage::channelClassId(ch.channel) == 29 && ch.owner.startsWith(QLatin1String("FUNCTION*")) && ch.container)
+                    buttons.append(ch);
+            if (!actions && buttons.isEmpty())
                 continue;
             DirectorRun &r = *it;
             DirectorClock ck;
@@ -225,29 +234,58 @@ int Commands::runDirectorActions(qint64 nowNs)
             const int dir = r.direction != 0 ? r.direction : (to >= from ? 1 : -1);
             const double offset = stage::offsetChain(tree, d);
             const Handle parent = d.parent >= 0 && tree[d.parent].depth > 0 ? tree[d.parent].handle : 0;
-            for (Element &a : actions->children) {
-                if (a.id != 0x02CB)
-                    continue;
-                // A START runs over its first key; a CONTINUE from 0 only with the channel's flag.
-                const bool atStart = r.actionEntry == 2 || (r.actionEntry == 1 && dir > 0 && from == 0 && getU8(kid(&a, 0x02D4)) != 0);
-                for (Element *k : stage::actionKeys(&a)) {
+            auto passed = [&](double t) { return dir > 0 ? (t > from && t <= to) : (t < from && t >= to); };
+            if (actions)
+                for (Element &a : actions->children) {
+                    if (a.id != 0x02CB)
+                        continue;
+                    // A START runs over its first key; a CONTINUE from 0 only with the channel's flag.
+                    const bool atStart = r.actionEntry == 2 || (r.actionEntry == 1 && dir > 0 && from == 0 && getU8(kid(&a, 0x02D4)) != 0);
+                    for (Element *k : stage::actionKeys(&a)) {
+                        const double t = stage::keyTime(k) + offset;
+                        const quint32 only = getU32(kid(k, 0x05D0));
+                        if ((only == 1 && dir < 0) || (only == 2 && dir > 0))
+                            continue;
+                        if (passed(t) || (atStart && t == from))
+                            due.append({d.handle, parent, t, k, 0, {}, {}});
+                    }
+                }
+            // A plugin button's keys press it when the run passes them in their direction (05D0 1
+            // NORMAL, 2 REVERSE, 0 BOTH); a SHOW or a jump passes nothing (TL§1.5 [V]).
+            for (const stage::ChannelRef &ch : std::as_const(buttons))
+                for (Element *k : stage::keys(ch.channel)) {
                     const double t = stage::keyTime(k) + offset;
                     const quint32 only = getU32(kid(k, 0x05D0));
-                    if ((only == 1 && dir < 0) || (only == 2 && dir > 0))
+                    if ((only == 1 && dir < 0) || (only == 2 && dir > 0) || !passed(t))
                         continue;
-                    const bool passed = dir > 0 ? (t > from && t <= to) : (t < from && t >= to);
-                    if (passed || (atStart && t == from))
-                        due.append({d.handle, parent, t, k});
+                    due.append({d.handle, parent, t, nullptr, ch.container->handle, ch.owner.mid(9), stage::channelName(ch.channel)});
                 }
-            }
             r.actionFrom = to;
             r.actionEntry = 0;
             if (r.direction == 0)
                 r.actionFrom = std::numeric_limits<double>::quiet_NaN();
         }
-        std::stable_sort(due.begin(), due.end(), [](const Due &a, const Due &b) { return a.time < b.time; });
-        for (const Due &x : std::as_const(due))
-            fired += runActionCommands(*s, x.director, x.parent, x.key);
+        // In time order along the run (a reverse run passes the later keys first).
+        std::stable_sort(due.begin(), due.end(), [&](const Due &a, const Due &b) {
+            const DirectorRun r = s->runs.value(a.director);
+            return r.direction < 0 && a.director == b.director ? a.time > b.time : a.time < b.time;
+        });
+        const Handle sh = s->handle;
+        for (const Due &x : std::as_const(due)) {
+            Scene *now = m_rt.scene(sh);
+            if (!now)
+                break;
+            if (x.key) {
+                fired += runActionCommands(*now, x.director, x.parent, x.key);
+            } else if (Container *k = m_rt.container(x.container)) {
+                if (model::functionItem(const_cast<Element *>(&k->get().el), x.plugin)) {
+                    functionParamChanged(*k, x.plugin, x.button, true);
+                    ++fired;
+                }
+            }
+        }
+        if (!m_rt.scene(sh))
+            break; // the scene list changed under a callback
     }
     return fired;
 }

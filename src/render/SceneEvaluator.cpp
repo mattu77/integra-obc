@@ -55,6 +55,12 @@ Affine affineRotate(double rad)
     return {c, -s, 0, s, c, 0, 0, 0, 1};
 }
 std::array<double, 6> toRows(const Affine &a) { return {a[0], a[1], a[2], a[3], a[4], a[5]}; }
+// u ∘ g for two 2×3 rows: the texture-space transform after the generated coordinates.
+std::array<double, 6> afterRows(const std::array<double, 6> &u, const std::array<double, 6> &g)
+{
+    return {u[0] * g[0] + u[1] * g[3], u[0] * g[1] + u[1] * g[4], u[0] * g[2] + u[1] * g[5] + u[2],
+            u[3] * g[0] + u[4] * g[3], u[3] * g[1] + u[4] * g[4], u[3] * g[2] + u[4] * g[5] + u[5]};
+}
 
 // The alpha a material gives its item: the classic material's ALPHA; the alpha of a V4
 // material's base colour (R4M§2: α_b · container alpha · texture alpha; measured on geometry
@@ -691,10 +697,24 @@ std::optional<TextureInfo> Evaluator::classicTexture(const codec::SceneTexture &
                                        affineMul(affineRotate(radians(rz)), affineTranslate(-10 * px, -10 * py))));
         x.affine = toRows(a);
     }
-    if (x.generated && ((t.scale.present() && (t.scale.value[0] != 1 || t.scale.value[1] != 1))
-                        || (t.position.present() && (t.position.value[0] != 0 || t.position.value[1] != 0))
-                        || (t.rotation.present() && t.rotation.value[2] != 0)))
-        approximate(QStringLiteral("classic texture position / scaling / rotation with a generated mapping ignored (not measured)"));
+    if (!x.linearMapping) {
+        // VERTEX and the generated mappings (user request 2026-12-25): the same position /
+        // scaling / rotation in texture space, about the tile's centre, with LINEAR's units
+        // (position 10 = one tile, as 10·position over a 100-unit tile there):
+        // st' = Rz(rot_z)·(st − 0.5 − position/10)/scaling + 0.5 [I: not measured].
+        const double sx = t.scale.present() && t.scale.value[0] != 0 ? t.scale.value[0] : 1, sy = t.scale.present() && t.scale.value[1] != 0 ? t.scale.value[1] : 1;
+        const double px = t.position.present() ? t.position.value[0] : 0, py = t.position.present() ? t.position.value[1] : 0;
+        const double rz = t.rotation.present() ? t.rotation.value[2] : 0;
+        x.uvTransform = toRows(affineMul(affineTranslate(0.5, 0.5),
+                                         affineMul(affineScale(1.0 / sx, 1.0 / sy),
+                                                   affineMul(affineRotate(radians(rz)), affineTranslate(-0.5 - px / 10.0, -0.5 - py / 10.0)))));
+        x.affine = x.uvTransform; // VERTEX; the generated ones are composed in linearImageAspect / unitImageAspect
+        if (x.generated == TextureInfo::MapCube
+            && ((t.scale.present() && (t.scale.value[0] != 1 || t.scale.value[1] != 1))
+                || (t.position.present() && (t.position.value[0] != 0 || t.position.value[1] != 0))
+                || (t.rotation.present() && t.rotation.value[2] != 0)))
+            approximate(QStringLiteral("classic texture position / scaling / rotation with CUBE mapping ignored (looked up by the reflection)"));
+    }
     if (t.rotation.present() && (t.rotation.value[0] != 0 || t.rotation.value[1] != 0))
         approximate(QStringLiteral("classic texture rotation about x/y ignored"));
     if (t.center.present() && (t.center.value[0] != 0 || t.center.value[1] != 0))
@@ -962,6 +982,7 @@ void Evaluator::linearImageAspect(const LiveGeometry &g, DrawItem &item)
                     t.affine = {1, 0, 0, 0, 1, 0};
                 }
         }
+        t.affine = afterRows(t.uvTransform, t.affine);
         return;
     }
     if (m_out.engine != RenderEngine::V3 || !item.texture || !item.texture->linearMapping || item.texture->v4 || item.texture->stream)
@@ -997,6 +1018,7 @@ void Evaluator::unitImageAspect(const LiveGeometry &g, const DrawItem &item, Tex
             t.affine[4] = hi > lo ? 1.0 / (hi - lo) : 0;
             t.affine[5] = 0.5;
         }
+        t.affine = afterRows(t.uvTransform, t.affine);
         return; // CUBE: the lookup by the reflection is the lowest unit's only (the corner texel here)
     }
     if (!t.linearMapping || t.media)

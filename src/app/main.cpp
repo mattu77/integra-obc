@@ -164,12 +164,12 @@ int main(int argc, char **argv)
     cli.addOption(backend);
     QCommandLineOption engine(QStringLiteral("engine"),
                               QStringLiteral("The renderer to use: <host>[:<port>] (default 127.0.0.1:6999, env OBC_ENGINE), or `spawn` for a "
-                                             "private obc-renderer on free ports"),
+                                             "obc-renderer of its own (standard ports when free)"),
                               QStringLiteral("target"));
     cli.addOption(engine);
     QCommandLineOption launch(QStringLiteral("launch"),
                               QStringLiteral("auto (spawn a local obc-renderer when nothing answers), never (only connect), always "
-                                             "(a private renderer on free ports); overrides the saved choice"),
+                                             "(a renderer of its own, standard ports when free); overrides the saved choice"),
                               QStringLiteral("policy"));
     cli.addOption(launch);
     QCommandLineOption ownedByMe(QStringLiteral("renderer-owned-by-me"),

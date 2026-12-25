@@ -18,6 +18,10 @@
 //   POST /panel/api/actions/{id}/{verb}  execute | continue | update | out | preview
 //   PUT  /panel/api/actions/{id}/fields  {fieldId: value} of tile fields; ?commit=1 = Enter
 //   POST /panel/api/cleanup              Clean Up All Channels (the page asks first)
+//   GET  /panel/api/playlists[/{pl}]     CT§13.5 through the REST API's own handler (no own
+//   POST /panel/api/playlists/{pl}/{op}  model): the list, a playlist with its pages, an op on
+//   POST …/{pl}/pages/{page}/{op}        the cursor page or on a page, the cursor (PUT); the
+//   PUT  /panel/api/playlists/{pl}/cursor pages' fields are not offered (notes TL-3 web)
 //
 // POST / PUT need the header `X-OBC-Panel: 1` (a cross-site form cannot send it). With
 // the server on 127.0.0.1 only, the Host header must name the loopback address
@@ -35,6 +39,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
@@ -93,6 +98,13 @@ public:
     // The panel's model of the project (also the body of GET /panel/api/project).
     QJsonObject projectJson() const;
 
+    // CT§13.5: the REST API's playlist handler (RestServer::playlists), given the segments
+    // `api`, `playlists`, …; the panel answers its playlist calls through it, after its own
+    // session and header checks. Unset = no playlists on the panel (404).
+    using PlaylistRoute = std::function<void(const obc::http::HttpRequest &, const QStringList &, const QByteArray &method,
+                                             std::function<void(obc::http::HttpResponse)>)>;
+    void setPlaylistRoute(PlaylistRoute route) { m_playlistRoute = std::move(route); }
+
 signals:
     void logged(const obc::control::LogEntry &entry);
 
@@ -112,6 +124,7 @@ private:
     void verb(const QString &id, const QString &word, const Respond &done);
     void putFields(const QString &id, const obc::http::HttpRequest &r, const Respond &done);
     void cleanup(const Respond &done);
+    void playlists(const obc::http::HttpRequest &r, const QStringList &seg, const QByteArray &method, const Respond &done);
     void waitFor(const std::function<void(ControlExecutor::DoneFn)> &start, const std::function<void(bool, const QString &)> &after);
     QJsonObject stateJson(const QString &id) const;
     void pushState(const QString &id);
@@ -137,6 +150,7 @@ private:
     quint64 m_revision = 1;
     QTimer *m_changed = nullptr; // debounce of projectChanged()
     QTimer *m_ping = nullptr;
+    PlaylistRoute m_playlistRoute;
 };
 
 } // namespace obc::control

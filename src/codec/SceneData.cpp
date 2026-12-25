@@ -1912,6 +1912,11 @@ void renewUuids(Element &e)
 
 bool SceneDocument::duplicateContainer(const QString &path, const QString &newName)
 {
+    return duplicateContainer(path, QStringList{newName});
+}
+
+bool SceneDocument::duplicateContainer(const QString &path, const QStringList &newNames)
+{
     SceneContainer *c = findContainer(path);
     Element *top = kid(kid(kid(kid(m_doc, 0x07C0), 0x07C0), 0x07C3), 0x07C5);
     Element *list = nullptr;
@@ -1919,21 +1924,24 @@ bool SceneDocument::duplicateContainer(const QString &path, const QString &newNa
     if (!c || !top || !locateEntry(top, c->el, &list, &idx))
         return false;
     const bool hasKids = entryHasChildren(list->children[size_t(idx)]);
-    Element entry = list->children[size_t(idx)];
-    renewUuids(entry);
-    if (Element *n = kid(entry.child(0x0300), 0x0317))
-        n->setPayload(encodeValue(newName.toUtf8()));
-    std::optional<Element> kids;
-    if (hasKids && idx + 1 < int(list->children.size()) && list->children[size_t(idx) + 1].id == 0x07C5) {
-        kids = list->children[size_t(idx) + 1];
-        renewUuids(*kids);
+    const Element source = list->children[size_t(idx)];
+    std::optional<Element> sourceKids;
+    if (hasKids && idx + 1 < int(list->children.size()) && list->children[size_t(idx) + 1].id == 0x07C5)
+        sourceKids = list->children[size_t(idx) + 1];
+    int partPos = list->partOfChild(idx + (sourceKids ? 1 : 0)) + 1;
+    for (const QString &newName : newNames) {
+        Element entry = source;
+        renewUuids(entry);
+        if (Element *n = kid(entry.child(0x0300), 0x0317))
+            n->setPayload(encodeValue(newName.toUtf8()));
+        list->insertChild(partPos++, std::move(entry));
+        if (sourceKids) {
+            Element kids = *sourceKids;
+            renewUuids(kids);
+            list->insertChild(partPos++, std::move(kids));
+        }
     }
-    int insertAfter = idx + (kids ? 1 : 0);
-    int partPos = list->partOfChild(insertAfter) + 1;
-    list->insertChild(partPos, std::move(entry));
-    if (kids)
-        list->insertChild(partPos + 1, std::move(*kids));
-    return decodeAll(nullptr);
+    return decodeAll(nullptr); // once for all the copies
 }
 
 bool SceneDocument::removeContainer(const QString &path)

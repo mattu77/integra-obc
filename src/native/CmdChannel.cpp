@@ -145,6 +145,9 @@ Element newChannel(Runtime &rt, const ChannelKind &kind, const QString &name, co
         setU32(kid(body, 0x02B9), 1);
         setU32(kid(body, 0x02B5), 1);
     }
+    if (kind.classId == 29 && body) // a plugin button (TL§1.5): no value range [I]
+        for (quint16 id : {0x02AB, 0x02B0, 0x02AA, 0x02AF})
+            removeChildren(body, id);
     if (kind.classId == 2 && body) {
         // An Integer channel (s02, a script's INT parameter): the range as
         // integers, 02AD 02AB 02D3 <min> 02AA 02D2 <max>, instead of the
@@ -498,6 +501,13 @@ double fieldMax(Element *ch)
 
 } // namespace
 
+// The direction of a plugin button's key (05C1: 05D0 1 NORMAL, 2 REVERSE, 0 BOTH; TL§1.5).
+static QString buttonKeyDirection(const Element *key)
+{
+    const quint32 d = getU32(kid(const_cast<Element *>(key), 0x05D0));
+    return d == 1 ? QStringLiteral("NORMAL") : d == 2 ? QStringLiteral("REVERSE") : QStringLiteral("BOTH");
+}
+
 QString channelClassOf(Runtime &rt, Handle ch)
 {
     const ChannelRef r = stage::findChannel(rt, ch, false);
@@ -647,6 +657,24 @@ Handle Commands::addKey(Container &k, const QString &owner, Handle chHandle, dou
                 if (d.depth > 0)
                     stage::directorLength(m_rt, *s, d);
         }
+        return h;
+    }
+    if (cls == 29) {
+        // A plugin button's key (TL§1.5, S§12.3): name, time, direction (0 BOTH by hand [V]).
+        Element key(0x05C1);
+        key.appendChild(Element::leaf(0x05BF, stringBytes(QString())));
+        key.appendChild(Element::leaf(0x05C6, QByteArray(reinterpret_cast<const char *>(&t), sizeof(double))));
+        key.appendChild(Element::leaf(0x05D0, u32Bytes(0)));
+        if (pos < int(keys->children.size()))
+            keys->insertChild(keys->partOfChild(pos), std::move(key));
+        else
+            keys->appendChild(std::move(key));
+        setU32(keys, quint32(keys->children.size()));
+        const Handle h = m_rt.allocate(Obj::Keyframe, k.scene, k.handle, QString::number(chHandle));
+        ids.insert(pos, h);
+        m_rt.containerChanged(k);
+        if (s)
+            stage::touchLength(*s, stage::channelDirector(r.top()));
         return h;
     }
     const quint16 keyId = cls == 5 ? 0x05C4 : cls == 6 ? 0x05C2 : cls == 7 ? 0x05C3 : cls == 3 ? 0x05B3 : cls == 2 ? 0x05BD : 0x05B9;
@@ -811,6 +839,8 @@ std::optional<Commands::ChannelSpec> Commands::specForName(Container &k, QString
             return ChannelSpec{2, 0x02AC, name, name, true, p.min, p.max};
         if (p.type == QLatin1String("BOOL"))
             return ChannelSpec{3, 0x02D0, name, name};
+        if (p.type == QLatin1String("PUSHBUTTON")) // keys that press the button (TL§1.5)
+            return ChannelSpec{29, 0x02BB, name, name};
         return std::nullopt;
     }
     return std::nullopt;
@@ -830,7 +860,13 @@ Reply Commands::animationOf(Container &k, const QString &ownerIn, ParsedCommand 
 
     if (steps.isEmpty() && v == QLatin1String("CREATE_ANIMATION_CHANNEL")) {
         const QString prop = c.args.value(0);
-        const auto kind = kindFor(owner, prop, k.actor);
+        auto kind = kindFor(owner, prop, k.actor);
+        if (!kind && (owner == QLatin1String("GEOM") || owner == QLatin1String("SHADER") || owner.startsWith(QLatin1String("FUNCTION*")))) {
+            // A plugin parameter by its name (Toggle's buttons, TL§1.2 [C]).
+            QString o = owner;
+            if (const auto sp = specForName(k, o, prop))
+                kind = ChannelKind{sp->classId, sp->body, 0, nullptr, nullptr};
+        }
         if (!kind)
             return fail(QStringLiteral("Invalid location: ") + prop);
         const QString dirName = c.args.value(1, QStringLiteral("Default"));
@@ -850,7 +886,12 @@ Reply Commands::animationOf(Container &k, const QString &ownerIn, ParsedCommand 
                 removeChannel(k, ch.id->handle);
                 break;
             }
-        ChannelSpec sp{kind->classId, kind->body, QString::fromLatin1(kind->name), QString::fromLatin1(kind->property)};
+        ChannelSpec sp{kind->classId, kind->body, kind->name ? QString::fromLatin1(kind->name) : prop, kind->property ? QString::fromLatin1(kind->property) : prop};
+        if (!kind->name) {
+            QString o = owner;
+            if (const auto spec = specForName(k, o, prop))
+                sp = *spec;
+        }
         if (owner == QLatin1String("ALPHA")) {
             sp.hasRange = true;
             sp.max = 100;
@@ -1543,8 +1584,10 @@ Reply Commands::keyObject(Scene &s, Container &k, Handle chHandle, Handle keyHan
         }
         if (cls == 3)
             return ok(head + QString::number(getU8(kid(key, 0x05C7))));
-        if (cls == 2 || cls == 29)
-            return ok(head + QStringLiteral("%1 %2 %3").arg(qint32(getU32(kid(key, cls == 29 ? 0x05D0 : 0x05C7)))).arg(fmt::fixed(fieldMin(r.channel)), fmt::fixed(fieldMax(r.channel))));
+        if (cls == 29) // a plugin button's key: a time and a direction, no value (TL§1.5 [V])
+            return ok(head + buttonKeyDirection(key));
+        if (cls == 2)
+            return ok(head + QStringLiteral("%1 %2 %3").arg(qint32(getU32(kid(key, 0x05C7)))).arg(fmt::fixed(fieldMin(r.channel)), fmt::fixed(fieldMax(r.channel))));
         if (cls == 24 || cls == 28) {
             // A§5.3: ambient, diffuse, specular, emission, shininess, alpha %, 0.
             const Element *m = path(key, {0x05C7, 0x0600});
@@ -1614,6 +1657,21 @@ Reply Commands::keyObject(Scene &s, Container &k, Handle chHandle, Handle keyHan
                 setF32(wv, *f);
             }
             reevaluate();
+            return ok();
+        }
+    }
+    if (prop == QLatin1String("DIRECTION") && cls == 29) {
+        // TL§1.5 [V]: NORMAL, REVERSE or BOTH; stored 1, 2 and 0 [I for BOTH].
+        if (get)
+            return ok(buttonKeyDirection(key));
+        if (set) {
+            const QString d = c.args.value(0).toUpper();
+            const int code = d == QLatin1String("NORMAL") ? 1 : d == QLatin1String("REVERSE") ? 2 : d == QLatin1String("BOTH") ? 0 : -1;
+            if (code < 0)
+                return fail(why::invalidParameter());
+            Element *wk = nullptr;
+            writable(&wk, nullptr);
+            setU32(kid(wk, 0x05D0), quint32(code));
             return ok();
         }
     }

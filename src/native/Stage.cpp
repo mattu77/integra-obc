@@ -249,8 +249,8 @@ QString channelClassName(Element *ch)
     case 6: return QStringLiteral("CChannelRot");
     case 7: return QStringLiteral("CChannelScale");
     case 3: return QStringLiteral("CChannelBool");
-    case 2:
-    case 29: return QStringLiteral("CChannelInt"); // 29: 02BB, plugin RADIO (S§12.3)
+    case 2: return QStringLiteral("CChannelInt");
+    case 29: return QStringLiteral("CVChannelPushButton"); // 02BB: a plugin button (TL§1.5, S§12.3)
     case 24: return QStringLiteral("CChannelMaterialPtr");
     case 28: return QStringLiteral("CChannelMaterial");
     default: break;
@@ -265,6 +265,8 @@ QString keyClassName(Element *ch)
     QString c = channelClassName(ch);
     if (channelClassId(ch) == 30)
         return QStringLiteral("CVKeyframeTarga3200Clip");
+    if (channelClassId(ch) == 29)
+        return QStringLiteral("CVKeyframePushButton");
     if (c.startsWith(QLatin1String("CChannelMaterial")))
         return QStringLiteral("CKeyframeMaterial"); // A§4.1
     return c.replace(QLatin1String("CChannel"), QLatin1String("CKeyframe"));

@@ -42,6 +42,7 @@
 #include "docks/PluginOverlay.h"
 #include "docks/PreviewDock.h"
 #include "docks/RendererConsoleDock.h"
+#include "docks/TransitionLogicDock.h"
 #include "EngineBackend.h"
 #include "OnAirPage.h"
 #include "docks/SceneTreeDock.h"
@@ -354,6 +355,40 @@ void MainWindow::buildDocks()
         ads::CDockWidget *d = makeDock(QStringLiteral("Preview"), tr("OBC Renderer Preview"), m_preview);
         connect(d, &ads::CDockWidget::visibilityChanged, m_preview, &PreviewDock::setActive);
     }
+    // TL§4: the Transition Logic dock, an added dock, hidden by default; reads only while shown.
+    m_transitionLogic = new TransitionLogicDock(m_engine.link());
+    {
+        ads::CDockWidget *d = makeDock(QStringLiteral("TransitionLogic"), tr("Transition Logic"), m_transitionLogic);
+        d->setIcon(theme::icon(QStringLiteral("transition-logic")));
+        connect(d, &ads::CDockWidget::visibilityChanged, m_transitionLogic, &TransitionLogicDock::setActive);
+        // The scenes of the background scene's folder, from the asset server.
+        m_transitionLogic->session()->setSceneLister([this](const QString &folder, QObject *ctx, auto done) {
+            if (!m_gh.isLoggedIn())
+                return done({}, tr("not logged in to the asset server"));
+            m_gh.resolveFolderPath(u'/' + folder, ctx, [this, ctx, done](const gh::GhError &e, gh::GhUuid id) {
+                if (e || id.isNull())
+                    return done({}, e ? e.message() : tr("no such folder"));
+                m_gh.listFiles(id, ctx, [done](const gh::GhError &e2, QList<gh::FileRecord> files) {
+                    QList<tl::Session::SceneRef> out;
+                    for (const gh::FileRecord &f : files)
+                        if (f.type == gh::ObjectType::Scene)
+                            out << tl::Session::SceneRef{f.name, f.id.toEngineString(true)};
+                    done(out, e2 ? e2.message() : QString());
+                }, gh::ObjectType::Scene);
+            });
+        });
+        connect(m_transitionLogic, &TransitionLogicDock::sceneEdited, this, [this] {
+            m_engine.session()->refresh();
+            m_engine.session()->refreshUndoStack();
+            m_engine.stage()->scheduleRefresh();
+        });
+        connect(m_transitionLogic, &TransitionLogicDock::played, m_engine.stage(), &anim::StageSession::scheduleRefresh);
+        // Edits on the Stage and in the scene tree (directors, stops, keys, containers; undo /
+        // redo) change the layers and states; scrubbing or playing a layer director its state.
+        m_transitionLogic->follow(m_engine.session(), m_engine.stage());
+        // A save may give the background scene its folder: its scenes are listed again.
+        connect(&m_engine, &EngineController::sceneSaved, m_transitionLogic, &TransitionLogicDock::refresh);
+    }
     // SC§8 (S6): the Renderer Console mirror, an added dock, hidden by default; it
     // subscribes to the renderer's console only while shown.
     if (viz) {
@@ -386,7 +421,8 @@ void MainWindow::buildDefaultLayout()
     m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("SceneOverview")], m_treeArea);
     m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("ScriptEditor")], m_bottomMidArea);
     m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("FontManagement")], m_bottomMidArea);
-    for (const char *id : {"History", "SceneOverview", "ScriptEditor", "FontManagement"})
+    m_dm->addDockWidgetTabToArea(m_docks[QStringLiteral("TransitionLogic")], m_bottomMidArea);
+    for (const char *id : {"History", "SceneOverview", "ScriptEditor", "FontManagement", "TransitionLogic"})
         m_docks[QString::fromLatin1(id)]->toggleView(false);
     if (ads::CDockWidget *console = m_docks.value(QStringLiteral("RendererConsole"))) {
         m_dm->addDockWidgetTabToArea(console, m_bottomMidArea);
@@ -523,7 +559,7 @@ void MainWindow::buildWorkspaceMenu()
     QMenu *docks = menu->addMenu(tr("Docks"));
     for (const char *id : {"SceneTree", "SceneEditor", "Container", "Camera", "Light", "Media", "Scene", "Plugins",
                            "AssetView", "Stage", "History", "ScriptEditor",
-                           "SceneOverview", "FontManagement", "Preview", "RendererConsole"})
+                           "SceneOverview", "FontManagement", "TransitionLogic", "Preview", "RendererConsole"})
         if (ads::CDockWidget *d = m_docks.value(QString::fromLatin1(id)))
             docks->addAction(d->toggleViewAction());
     menu->addSeparator();
@@ -1068,6 +1104,7 @@ void MainWindow::wireEngine()
         if (!m_mainScene.isEmpty() && !m_engine.openScene(m_mainScene))
             m_mainScene.clear();
         m_overview->setScene(h, m_mainScene.isEmpty() ? h : m_mainScene);
+        m_transitionLogic->setScene(h);
         m_media->setScene(h);
         if (m_subscenePage->subscene()->host() && !m_engine.sceneTree()->contains(m_subscenePage->subscene()->host()))
             m_subscenePage->setHost(0, QString());

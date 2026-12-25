@@ -35,6 +35,13 @@ ScenePathEdit::ScenePathEdit(QWidget *parent)
     m_button->setToolTip(chooseTip(m_type));
     h->addWidget(m_button);
     connect(m_edit, &QLineEdit::textEdited, this, &ScenePathEdit::edited);
+    connect(m_edit, &QLineEdit::editingFinished, this, [this] {
+        const QString t = m_edit->text().trimmed();
+        if (t != m_lastChosen && !t.isEmpty()) {
+            m_lastChosen = t;
+            emit chosen(t);
+        }
+    });
     connect(m_button, &QToolButton::clicked, this, [this] {
         if (m_suggestions.isEmpty())
             browse();
@@ -56,6 +63,7 @@ QString ScenePathEdit::text() const
 void ScenePathEdit::setText(const QString &t)
 {
     m_edit->setText(t);
+    m_lastChosen = t.trimmed();
 }
 
 void ScenePathEdit::setPlaceholderText(const QString &t)
@@ -91,6 +99,8 @@ void ScenePathEdit::updateButton()
         menu->addAction(QStringLiteral("%1 — %2").arg(scene, label), this, [this, path] {
             m_edit->setText(path);
             emit edited(path);
+            m_lastChosen = path.trimmed();
+            emit chosen(path);
         });
     }
     m_button->setPopupMode(QToolButton::InstantPopup);
@@ -105,6 +115,8 @@ void ScenePathEdit::browse()
             return;
         self->m_edit->setText(path);
         emit self->edited(path);
+        self->m_lastChosen = path.trimmed();
+        emit self->chosen(path);
     });
 }
 

@@ -21,6 +21,7 @@
 
 #include "ControlExecutor.h"
 #include "TemplateFields.h"
+#include "TlTemplate.h"
 
 #include <QList>
 #include <QObject>
@@ -104,7 +105,29 @@ struct TemplateRead
     QStringList controlObject; // the container's name path
     QList<TemplateField> fields;
     QHash<QString, QString> values; // the scene's current value per field id (ON <id> GET)
+    QString description;            // the ControlObject's `description` parameter
+    // CT§12.1: the ControlObject's Transition Logic parameters and, when it is on, the master's
+    // layers and the layer director's events; `tlError` when the master could not be read.
+    tl::Info tl;
+    QString tlError;
 };
+
+// Stores what *Read fields* read into a Template action (CT§5, §12.1): the ControlObject path
+// when it had none, the fields, values (the action's own for fields still listed, the scene's
+// for new ones), the scene values for *Reset to scene values* and the Transition Logic data.
+void applyTemplateRead(Action &a, const TemplateRead &r);
+// The editor's line after a read ("3 fields of $object read from Local.").
+QString templateReadStatus(const TemplateRead &r);
+// The Transition Logic line of a template (CT§12.1): layer, state, master and the problems, as
+// rich text; empty when it is not a TL template.
+QString tlStatusHtml(const Action &a);
+
+// `KEYFRAME CKeyframeEvent {name} 4.4  PAUSE …` → name, time, type.
+bool parseEventKeyFull(const QString &reply, QString *name, double *time, QString *type);
+// CT§12.1: a LIST location `#<h>*<property>` as the field's target: the container's name path
+// (from `nodes`, the object scene's tree) and the property (V4 `GEOM*FUSION_TEXT*UTF8_TEXT` →
+// `GEOM*UTF8_TEXT`). False when the location has no handle of the tree.
+bool fieldTarget(const QString &location, const QList<TreeNode> &nodes, QStringList *names, QString *property);
 
 // Discovers a template (CT§5 *Read fields*): `controlObject` empty = the first container
 // with a ControlObject. Never touches a layer.

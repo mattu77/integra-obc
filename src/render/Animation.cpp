@@ -327,8 +327,8 @@ PreparedChannel::PreparedChannel(const codec::SceneChannel &ch)
     case 0x02B2: m_kind = ChannelValue::Position; break;
     case 0x02BC: m_kind = ChannelValue::Rotation; break;
     case 0x02C7: m_kind = ChannelValue::Scaling; break;
-    case 0x02AC: // plugin INT parameters (plugins B1)
-    case 0x02BB: m_kind = ChannelValue::Int; break; // plugin RADIO parameters (S§12.3)
+    case 0x02AC: m_kind = ChannelValue::Int; break; // plugin INT parameters (plugins B1)
+    case 0x02BB: return; // a plugin button: its keys press it, no value (TL§1.5, S§12.3)
     default: return;
     }
     m_first = ch.keys.first().time.value;

@@ -95,6 +95,13 @@ input:focus, textarea:focus { outline: 1px solid var(--accent); border-color: va
 .conn.off::before { color: var(--onair); }
 #filter { width: 160px; min-height: 30px; padding: 3px 8px; }
 
+/* the view switch: Actions / Playlists */
+#views { display: inline-flex; }
+#views button { border-radius: 0; min-height: 30px; padding: 3px 10px; color: var(--dim); }
+#views button:first-child { border-radius: 4px 0 0 4px; }
+#views button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+#views button.current { color: var(--text); background: var(--base); border-color: var(--accent); }
+
 /* --- tabs ------------------------------------------------------------------------------ */
 #tabs {
   display: flex;
@@ -113,6 +120,7 @@ input:focus, textarea:focus { outline: 1px solid var(--accent); border-color: va
   white-space: nowrap;
   border-bottom: 2px solid transparent;
 }
+#tabs.off { display: none; }
 #tabs button.current { color: var(--text); border-bottom-color: var(--accent); background: var(--base); }
 
 /* --- verbs of the selected block ----------------------------------------------------- */
@@ -261,6 +269,64 @@ input:focus, textarea:focus { outline: 1px solid var(--accent); border-color: va
 .frow input[type=number]::-webkit-inner-spin-button,
 .frow input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
+/* --- playlists ------------------------------------------------------------------------ */
+#playlists { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+#plBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid #25282c;
+}
+#plSelect {
+  font: inherit;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid #50545a;
+  border-radius: 4px;
+  min-height: 34px;
+  padding: 4px 8px;
+  max-width: 40vw;
+}
+.badge { font-size: 12px; color: var(--dim); border: 1px solid #50545a; border-radius: 10px; padding: 2px 8px; white-space: nowrap; }
+.badge.on { color: var(--text); border-color: var(--accent); }
+#plList { flex: 1 1 auto; overflow: auto; -webkit-overflow-scrolling: touch; }
+#plTable { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#plTable th {
+  position: sticky;
+  top: 0;
+  background: var(--chrome);
+  color: var(--dim);
+  font-weight: 600;
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid #25282c;
+  white-space: nowrap;
+  z-index: 1;
+}
+#plTable td { padding: 6px 8px; border-bottom: 1px solid #25282c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#plRows tr { cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+#plRows tr:hover { background: var(--panel); }
+#plRows tr.cursor { background: #2f4258; }
+#plRows tr.cursor td:not(.st) { color: #ffffff; }
+#plRows tr.st-onair td.c-number { box-shadow: inset 3px 0 0 var(--onair); }
+#plRows tr.st-error td.c-number { box-shadow: inset 3px 0 0 var(--error); }
+#plTable .c-cursor { width: 30px; padding: 2px 4px; }
+#plTable .c-cursor img { width: 16px; height: 16px; display: block; margin: 0 auto; }
+#plTable .c-number { width: 80px; }
+#plTable .c-desc { width: auto; }
+#plTable .c-template { width: 150px; color: var(--dim); }
+#plTable .c-layer { width: 140px; }
+#plTable .c-layer img.tl { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+#plTable .c-pgm, #plTable .c-pvw { width: 80px; font-weight: 700; }
+#plRows td.st-onair { color: var(--onair); }
+#plRows td.st-error { color: var(--error); }
+#plRows td.st-sending, #plRows td.pvw-sending { color: var(--accent); }
+#plRows td.pvw-onair { color: var(--preview); }
+#plRows td.pvw-error { color: var(--error); }
+
 /* --- messages ------------------------------------------------------------------------------ */
 #toast {
   position: fixed;
@@ -315,4 +381,10 @@ body.login { align-items: center; justify-content: center; }
   #verbs button { padding: 4px 10px; }
   #verbs button span { display: none; }
   #sel.dim { display: none; }
+  #views button span { display: none; }
+  #plBar button { padding: 4px 10px; }
+  #plBar button span { display: none; }
+  #plTable .c-template { display: none; }
+  #plTable .c-layer { width: 90px; }
+  #plTable .c-pgm, #plTable .c-pvw { width: 62px; }
 }

@@ -17,9 +17,12 @@
 
 #include "render/LiveScene.h"
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QPainter>
 
 #include <algorithm>
+#include <functional>
 
 namespace obc::native {
 
@@ -570,6 +573,152 @@ bool Commands::instantiateGeometryReference(Container &k)
     }
     m_rt.structureChanged(*s);
     return true;
+}
+
+Reply Commands::loadTlObject(Container &k, const QString &location)
+{
+    Scene *s = m_rt.scene(k.scene);
+    if (!s)
+        return fail(why::notInitialized());
+    if (!k.inner.isEmpty() || !k.children.isEmpty() || model::hasGeometry(&k.get().el))
+        return fail(QStringLiteral("container is not empty"));
+    const QString loc0 = location.trimmed();
+    std::optional<codec::AssetId> id;
+    if (loc0.startsWith(QLatin1String("SCENE*"))) {
+        // A scene by its path (or SCENE*<uuid>), found in the asset store as assetIdOf() finds a geometry.
+        const QString rest = loc0.mid(6);
+        if (rest.startsWith(u'<')) {
+            id = assetIdOf(rest);
+        } else if (AssetStore *store = m_in.assetStore()) {
+            bool done = false;
+            store->findFile(rest.startsWith(u'/') ? rest : u'/' + rest, 48, [&](std::optional<codec::AssetId> found) {
+                id = found;
+                done = true;
+            });
+            QElapsedTimer wait;
+            wait.start();
+            while (!done && wait.elapsed() < 10000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+    } else {
+        id = assetIdOf(loc0); // GEOM*<path>, GEOM*<uuid>, <uuid>
+    }
+    if (!id)
+        return fail(QStringLiteral("object not found"));
+    const Handle kh = k.handle;
+    const codec::AssetId target = *id;
+    return withAssets({target}, [kh, target, loc0](Commands &cmd) -> Reply {
+        const AssetEntry e = cmd.m_rt.assets.value(target);
+        if (!e.item)
+            return fail(QStringLiteral("object not found"));
+        Reply r = e.item->type == 48 ? cmd.instanceTlScene(kh, target, loc0) : cmd.assignGeometry(kh, target);
+        if (!r.error)
+            if (Container *c = cmd.m_rt.container(kh))
+                c->mut().side.insert(QStringLiteral("OBC_TL_OBJECT"), loc0);
+        return r;
+    });
+}
+
+// OBC rule (user decision 2026-12-25, an OBC deviation from TL§1.6, where Viz loads the whole
+// scene): a Toggle loads only the object scene's container with the ControlObject (the first in
+// pre-order) and everything below it; the rest of the scene's tree stays out. The scene's
+// directors all stay (channels live on the containers and only name directors). A scene without a
+// ControlObject loads whole.
+static void keepControlObjectBranch(Element *roots)
+{
+    if (!roots)
+        return;
+    static const QString co = QStringLiteral("ControlObject");
+    // The 07C4 entry holding the ControlObject container, and the list that follows it (its
+    // children), searched in pre-order through the nested 07C5 lists.
+    std::function<bool(Element *, Element *, Element *)> find;
+    Element *entry = nullptr, *kids = nullptr;
+    find = [&](Element *list, Element *, Element *) {
+        for (size_t i = 0; i < list->children.size(); ++i) {
+            Element &x = list->children[i];
+            if (x.id == 0x07C4) {
+                if (const Element *c = x.child(0x0300); c && model::functionNames(c).contains(co)) {
+                    entry = &x;
+                    kids = i + 1 < list->children.size() && list->children[i + 1].id == 0x07C5 ? &list->children[i + 1] : nullptr;
+                    return true;
+                }
+            } else if (x.id == 0x07C5 && find(&x, nullptr, nullptr)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!find(roots, nullptr, nullptr) || !entry)
+        return;
+    Element only(0x07C5);
+    only.appendChild(*entry);
+    if (kids)
+        only.appendChild(*kids);
+    *roots = std::move(only);
+}
+
+// A scene as a tree instance in `container` (TL§1.6, [I] the merged-geometry form for every object):
+// its stored tree becomes the container's inner tree, its stage the merged director below which the
+// scene's directors are (channel paths relative to it, as in a geometry's 0587, MS§6.2).
+Reply Commands::instanceTlScene(Handle kh, const codec::AssetId &id, const QString &location)
+{
+    Q_UNUSED(location);
+    Container *k = m_rt.container(kh);
+    Scene *s = k ? m_rt.scene(k->scene) : nullptr;
+    const AssetEntry e = m_rt.assets.value(id);
+    if (!k || !s || !e.item || e.item->type != 48)
+        return fail(QStringLiteral("could not load scene"));
+    const codec::AssetUnit *u = e.item->unit("Data");
+    const codec::UnframeResult raw = u ? u->decoded() : codec::UnframeResult{};
+    codec::ParseResult pr = raw.ok ? codec::ElementStream::parse(raw.raw) : codec::ParseResult{};
+    Element *doc = pr.ok ? pr.root.child(0x0690) : nullptr;
+    Element *tree = doc ? doc->child(0x07C0) : nullptr;
+    if (!tree || !path(doc, {0x07C0, 0x07C0, 0x07C3, 0x07C5}))
+        return fail(QStringLiteral("could not load scene"));
+    const QList<codec::AssetId> refs = e.item->referenceIds();
+    persist::remapReferences(pr.root, [&](quint32 i) { return i < quint32(refs.size()) ? quint32(referenceIndex(*s, refs[int(i)])) : i; });
+    keepControlObjectBranch(path(tree, {0x07C0, 0x07C3, 0x07C5}));
+    Element g = merged::geometryHeader(QString(), 0);
+    Element d(0x0587);
+    Element list(0x042D);
+    if (const Element *stage = path(doc, {0x0740, 0x0740, 0x0744}))
+        for (const Element &x : stage->children)
+            if (x.id == 0x042F || x.id == 0x0430 || x.id == 0x0431)
+                list.appendChild(x);
+    if (list.children.empty()) { // a scene without a stage: an empty merged director
+        list.appendChild(newDirectorEntry(m_rt, QString()));
+        list.appendChild(Element::leaf(0x0430, u32Bytes(0)));
+    }
+    d.appendChild(std::move(list));
+    d.appendChild(Element::leaf(0x042E, stringBytes(QString())));
+    d.appendChild(Element::leaf(0x0432, f64Bytes(0)));
+    g.appendChild(std::move(d));
+    g.appendChild(*tree);
+    // The container holds an embedded geometry, as a merged container does (MS§3.3): the views draw
+    // its inner tree.
+    Element obj = merged::geometryHeader(QString(), 0);
+    obj.appendChild(merged::emptyTree());
+    obj.appendChild(Element::leaf(0x1820, u32Bytes(0)));
+    Element in(0x030D);
+    in.appendChild(merged::withTrailer(std::move(obj)));
+    Element holder(0x030D);
+    holder.appendChild(std::move(in));
+    Element *w = &k->mut().el;
+    removeChildren(w, 0x030D);
+    const int f = w->childIndex(0x030E);
+    if (f >= 0 && f + 1 < int(w->children.size()))
+        w->insertChild(w->partOfChild(f + 1), std::move(holder));
+    else
+        w->appendChild(std::move(holder));
+    setU8(kid(w, 0x030E), 1);
+    renewObject(m_rt, *k, QStringLiteral("GEOM"), Obj::Geometry);
+    const QString name = getString(kid(&k->get().el, 0x0317));
+    if (!merged::instantiate(m_rt, *s, *k, std::move(g), name))
+        return fail(QStringLiteral("could not load scene"));
+    if (Container *again = m_rt.container(kh))
+        m_rt.containerChanged(*again);
+    m_rt.structureChanged(*s);
+    return ok();
 }
 
 void Commands::expandGeometryReferences(Scene &s)

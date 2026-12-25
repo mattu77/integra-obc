@@ -2,6 +2,7 @@
 
 #include "ActionCommands.h"
 #include "ControlLayout.h"
+#include "Playlist.h"
 #include "TileFields.h"
 #include "http/HttpServer.h"
 
@@ -506,6 +507,8 @@ void WebPanel::handle(const HttpRequest &r, Respond respond)
         return m == "GET" ? events(session, respond) : only("GET");
     if (n == 1 && seg[0] == QLatin1String("cleanup"))
         return m == "POST" ? cleanup(respond) : only("POST");
+    if (n >= 1 && seg[0] == QLatin1String("playlists"))
+        return playlists(r, seg, m, respond);
     if (n == 3 && seg[0] == QLatin1String("actions") && seg[2] == QLatin1String("fields"))
         return m == "PUT" ? putFields(seg[1], r, respond) : only("PUT");
     if (n == 3 && seg[0] == QLatin1String("actions"))
@@ -790,6 +793,50 @@ void WebPanel::cleanup(const Respond &done)
         if (self)
             self->log(QStringLiteral("Clean Up All Channels"), QStringLiteral("cleanup"), ok ? QStringLiteral("200") : QStringLiteral("%1 %2").arg(status).arg(error), !ok);
         done(ok ? outcome(200, true, {}) : fail(status, error));
+    });
+}
+
+// --- playlists (CT§13.5) ------------------------------------------------------------------------
+
+void WebPanel::playlists(const HttpRequest &r, const QStringList &seg, const QByteArray &m, const Respond &done)
+{
+    // Only what an operator does On Air: read the playlists, move the cursor, run the ops. A
+    // page's fields (GET / PUT …/fields) are not offered here (notes TL-3 web).
+    const int n = int(seg.size());
+    const char *allowed = nullptr;
+    if (n <= 2)
+        allowed = "GET";
+    else if (n == 3 && seg[2] == QLatin1String("cursor"))
+        allowed = "PUT";
+    else if (n == 3 || (n == 5 && seg[2] == QLatin1String("pages") && seg[4] != QLatin1String("fields")))
+        allowed = "POST";
+    if (!allowed || !m_playlistRoute)
+        return done(fail(404, QStringLiteral("not found")));
+    if (m != allowed) {
+        HttpResponse resp = fail(405, QStringLiteral("method not allowed (%1)").arg(QLatin1String(allowed)));
+        resp.addHeader("Allow", allowed);
+        return done(resp);
+    }
+    QStringList rest{QStringLiteral("api")};
+    rest << seg;
+    if (m == "GET")
+        return m_playlistRoute(r, rest, m, done);
+    // Ops and cursor moves are log rows (source Web), as the actions' verbs.
+    QString name = seg[1];
+    if (const Playlist *pl = m_host->restProject().playlist(seg[1]))
+        name = pl->name;
+    QString call = n == 5 ? QStringLiteral("page %1: %2").arg(seg[3], seg[4]) : seg[2];
+    if (n == 3 && seg[2] == QLatin1String("cursor"))
+        call = QStringLiteral("cursor %1").arg(QJsonDocument::fromJson(r.body).object().value(QStringLiteral("page")).toVariant().toString());
+    const QPointer<WebPanel> self(this);
+    m_playlistRoute(r, rest, m, [self, done, name, call](HttpResponse resp) {
+        if (self) {
+            const QJsonObject o = QJsonDocument::fromJson(resp.body).object();
+            const QString err = o.value(QStringLiteral("error")).toString();
+            const bool bad = resp.status >= 400 || (o.contains(QStringLiteral("ok")) && !o.value(QStringLiteral("ok")).toBool());
+            self->log(name, call, err.isEmpty() ? QString::number(resp.status) : QStringLiteral("%1 %2").arg(resp.status).arg(err), bad);
+        }
+        done(std::move(resp));
     });
 }
 

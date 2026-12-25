@@ -466,7 +466,7 @@ void StageSession::notifyUndoRedo(const QString &payload)
 {
     // A CStage group restores the whole stage; keys, channels and directors
     // name themselves (A§9).
-    static const QRegularExpression re(QStringLiteral(R"(\{(CStage|CKeyframe\w*|CChannel\w*|CDirectorTree)\s)"));
+    static const QRegularExpression re(QStringLiteral(R"(\{(CStage|CV?Keyframe\w*|CV?Channel\w*|CDirectorTree)\s)"));
     if (re.match(payload).hasMatch())
         refresh();
 }
@@ -474,8 +474,8 @@ void StageSession::notifyUndoRedo(const QString &payload)
 void StageSession::loadHandles(const QString &channel)
 {
     const Channel *c = m_model.channel(channel);
-    if (!c || !m_link)
-        return;
+    if (!c || !m_link || c->isButton())
+        return; // a button channel has no curve
     auto left = std::make_shared<int>(1);
     auto done = [this, channel, left] {
         if (--*left == 0)
@@ -1219,7 +1219,8 @@ void StageSession::copyKeysBy(const QStringList &keys, double delta)
         bool occupied = false;
         for (const Key &o : c->keys)
             occupied = occupied || sameTime(o.data.time, t, m_rate);
-        if ((addValueArgs(d).isEmpty() && d.cls != QLatin1String("CKeyframeMaterial")) || occupied)
+        if ((addValueArgs(d).isEmpty() && d.cls != QLatin1String("CKeyframeMaterial") && d.cls != QLatin1String("CVKeyframePushButton"))
+            || occupied)
             continue;
         copies.append({k, chH, c->cls, t, d});
         locs << chH;
@@ -1400,8 +1401,9 @@ void StageSession::copyKeys(const QStringList &keys)
         ck.data = c->keys[idx].data;
         m_clip << ck;
         const int clipIndex = int(m_clip.size()) - 1;
-        const int curves = ck.data.cls == QLatin1String("CKeyframePos") ? 1
-                                                                         : std::max(1, defaultSplineCount(c->cls));
+        const int curves = ck.data.cls == QLatin1String("CKeyframePos")          ? 1
+                           : ck.data.cls == QLatin1String("CVKeyframePushButton") ? 0 // no handles
+                                                                                   : std::max(1, defaultSplineCount(c->cls));
         for (int i = 0; i < curves; ++i) {
             const QString obj = handleObject(ck.data.cls, i);
             if (m_handles.contains(k + u'|' + obj)) {
@@ -1442,11 +1444,14 @@ void StageSession::addKeyCopy(const QString &channel, double time, const KeyData
                               const std::shared_ptr<QHash<QString, BezierHandle>> &handles, Done done)
 {
     const bool material = data.cls == QLatin1String("CKeyframeMaterial");
+    const bool button = data.cls == QLatin1String("CVKeyframePushButton");
     const QString args = addValueArgs(data);
     const QString add = material || args.isEmpty() ? channel + QStringLiteral(" ADD ") + wireTime(time)
                                                    : channel + QStringLiteral(" ADD_VALUE ") + wireTime(time) + u' ' + args;
-    m_link->send(add, this, [this, data, material, handles, done](const EngineReply &r) {
+    m_link->send(add, this, [this, data, material, button, handles, done](const EngineReply &r) {
         if (const auto k = reply::toHandle(r)) {
+            if (button && !data.eventDirection.isEmpty()) // a button key: its direction (TL§1.5)
+                m_link->post(*k + QStringLiteral("*DIRECTION SET ") + data.eventDirection);
             if (material && data.values.size() >= 4) {
                 const QList<double> &v = data.values;
                 m_link->post(*k + QStringLiteral("*VALUE*COLOR SET %1 %2 %3 1").arg(pv::num(v[0]), pv::num(v[1]), pv::num(v[2])));
@@ -1467,6 +1472,8 @@ void StageSession::addKeyCopy(const QString &channel, double time, const KeyData
 void StageSession::readHandles(const QString &key, const QString &keyClass, const QString &channelClass,
                                const std::shared_ptr<QHash<QString, BezierHandle>> &out)
 {
+    if (keyClass == QLatin1String("CVKeyframePushButton"))
+        return; // no curve, no handles (TL§1.5)
     const int curves = keyClass == QLatin1String("CKeyframePos") ? 1 : std::max(1, defaultSplineCount(channelClass));
     for (int i = 0; i < curves; ++i) {
         const QString obj = handleObject(keyClass, i);

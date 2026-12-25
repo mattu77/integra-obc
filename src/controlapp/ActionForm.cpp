@@ -1,4 +1,7 @@
 #include "ActionForm.h"
+#include "help/HelpMenu.h"
+
+#include "TlTemplate.h"
 
 #include "ActionCanvas.h"
 #include "ActionCommands.h"
@@ -41,7 +44,7 @@
 namespace obc::control {
 
 namespace {
-enum Page { CommandPage, ScenePage, DirectorPage, GroupPage, ContainerPage, CameraPage, TemplatePage, SceneOutPage, CleanupPage, UnknownPage };
+enum Page { CommandPage, ScenePage, DirectorPage, GroupPage, ContainerPage, CameraPage, TemplatePage, SceneOutPage, CleanupPage, TlInitPage, UnknownPage };
 
 const QString kWholeStage = QStringLiteral("(the whole stage)");
 const char *const kAxes[3] = {"position", "rotation", "scaling"};
@@ -598,6 +601,15 @@ void ActionForm::build()
         v->addLayout(bar);
         m_tStatus = statusLabel();
         v->addWidget(m_tStatus);
+        // CT§12.1: a Transition Logic template's layer, state, master and problems.
+        m_tlInfo = new QLabel;
+        m_tlInfo->setObjectName(QStringLiteral("tlInfo"));
+        m_tlInfo->setTextFormat(Qt::RichText);
+        m_tlInfo->setWordWrap(true);
+        m_tlInfo->hide();
+        help::setHelpId(m_tlInfo, help::id::ControlTlTemplates);
+        v->addWidget(m_tlInfo);
+        m_tForm = f;
         auto *box = new QGroupBox(QStringLiteral("Fields"));
         auto *bv = new QVBoxLayout(box);
         bv->setContentsMargins(6, 6, 6, 6);
@@ -653,6 +665,27 @@ void ActionForm::build()
         v->addWidget(list);
         v->addStretch();
         m_pages->addWidget(w);
+    }
+    // Initialize Transition Logic (CT§12.2)
+    {
+        auto *w = new QWidget;
+        auto *f = new QFormLayout(w);
+        f->setContentsMargins(0, 0, 0, 0);
+        f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        m_tlMaster = new ScenePathEdit;
+        m_tlMaster->setObjectName(QStringLiteral("tlMasterEdit"));
+        m_tlMaster->setPlaceholderText(QStringLiteral("folder/default"));
+        m_tlMaster->lineEdit()->setToolTip(QStringLiteral("The Transition Logic master scene (… chooses it from the database)"));
+        f->addRow(QStringLiteral("Master scene"), m_tlMaster);
+        auto *info = new QLabel(QStringLiteral("Execute puts the master on the main layer of every renderer of the channel and takes "
+                                               "every Transition Logic layer back to its out state O without animation. Templates "
+                                               "taken afterwards animate from O."));
+        info->setWordWrap(true);
+        info->setStyleSheet(QStringLiteral("color: #9a9ea3;"));
+        f->addRow(info);
+        help::setHelpId(w, help::id::ControlTlTemplates);
+        m_pages->addWidget(w);
+        connect(m_tlMaster, &ScenePathEdit::edited, this, [this] { commit(); });
     }
     // Unknown
     m_unknown = new QLabel(QStringLiteral("This action type is not supported by this version of OBC Control. It is kept in the project unchanged."));
@@ -725,6 +758,16 @@ void ActionForm::build()
         commit();
         fillTemplateDirectors();
     });
+    // A chosen scene: its first ControlObject and its fields are read at once (user request
+    // 2026-12-25); the ControlObject path is cleared so that Read fields finds the first one.
+    connect(m_tScene, &ScenePathEdit::chosen, this, [this] {
+        if (m_loading || !m_has || m_onAir || m_action.kind() != ActionType::Template)
+            return;
+        m_coPath->setNames({});
+        m_action.data.insert(QStringLiteral("controlObject"), QJsonArray());
+        commit();
+        readFields();
+    });
     connect(m_tLayer, &QComboBox::currentIndexChanged, this, [this] {
         commit();
         fillTemplateDirectors();
@@ -789,6 +832,17 @@ void ActionForm::setChildMode(bool child)
         m_common->setRowVisible(m_shortcutRow, !child);
 }
 
+void ActionForm::setPageMode(bool on)
+{
+    m_pageMode = on;
+    for (int r = 0; r < m_common->rowCount(); ++r)
+        m_common->setRowVisible(r, !on);
+    if (m_linkRow && on)
+        m_linkRow->hide();
+    if (m_has)
+        updateVisibility();
+}
+
 void ActionForm::setChannels(const QStringList &names)
 {
     m_channels = names;
@@ -812,7 +866,7 @@ void ActionForm::load()
     const Action &a = m_action;
     if (m_linkRow) {
         const int others = a.link.isEmpty() || !linkCounter ? 0 : linkCounter(a.id);
-        m_linkRow->setVisible(others > 0);
+        m_linkRow->setVisible(others > 0 && !m_pageMode);
         m_linkLabel->setText(others == 1 ? QStringLiteral("Linked with 1 other") : QStringLiteral("Linked with %1 others").arg(others));
         m_unlink->setEnabled(!m_onAir);
     }
@@ -820,7 +874,8 @@ void ActionForm::load()
     const int ti = m_type->findData(a.type);
     if (ti >= 0) {
         m_type->setCurrentIndex(ti);
-        m_type->setVisible(true);
+        // In page mode the Type row is hidden; showing the combo would put it, unlaid out, over the page.
+        m_type->setVisible(!m_pageMode);
     }
     m_delay->setValue(a.delayMs);
     m_channel->clear();
@@ -914,6 +969,11 @@ void ActionForm::load()
     case ActionType::Cleanup:
         m_pages->setCurrentIndex(CleanupPage);
         break;
+    case ActionType::TlInit:
+        m_pages->setCurrentIndex(TlInitPage);
+        m_tlMaster->setText(a.str("scene"));
+        m_tlMaster->setSuggestions(m_projectScenes);
+        break;
     case ActionType::Template:
         m_pages->setCurrentIndex(TemplatePage);
         m_tScene->setText(a.str("scene"));
@@ -925,6 +985,7 @@ void ActionForm::load()
         setComboData(m_execOp, a.str("execOp", QStringLiteral("START")));
         setComboData(m_contOp, a.str("contOp", QStringLiteral("CONTINUE")));
         m_tStatus->hide();
+        updateTlRows();
         loadTemplateFields();
         break;
     case ActionType::Unknown:
@@ -995,7 +1056,7 @@ void ActionForm::updateVisibility()
     m_container->pickButton()->setEnabled(!m_onAir);
     m_coPath->pickButton()->setEnabled(!m_onAir);
     m_readFields->setEnabled(!m_onAir);
-    m_fields->setReadOnly(m_onAir);
+    m_fields->setReadOnly(m_onAir && !m_pageMode);
     const bool valueTile = k == ActionType::Text || k == ActionType::Image || k == ActionType::Alpha || k == ActionType::Omo
         || k == ActionType::Transformation;
     m_cForm->setRowVisible(m_cTile, valueTile);
@@ -1005,7 +1066,7 @@ void ActionForm::updateVisibility()
 
 void ActionForm::updateLiveRow()
 {
-    const bool live = m_has && isLiveType(m_action.kind());
+    const bool live = m_has && !m_pageMode && isLiveType(m_action.kind()) && !tl::isTlTemplate(m_action);
     m_liveRow->setVisible(live);
     if (!live)
         return;
@@ -1118,6 +1179,9 @@ void ActionForm::commit()
         a.setFlag("allLayers", m_allLayers->isChecked());
         break;
     case ActionType::Cleanup:
+        break;
+    case ActionType::TlInit:
+        a.setStr("scene", m_tlMaster->text().trimmed());
         break;
     case ActionType::Template:
         a.setStr("scene", m_tScene->text().trimmed());
@@ -1431,6 +1495,8 @@ void ActionForm::pickContainer()
                 return;
             edit->setNames(d->pickedNames());
             self->commit();
+            if (edit == self->m_coPath) // a chosen ControlObject: its fields at once
+                self->readFields();
         });
         d->open();
     });
@@ -1463,25 +1529,11 @@ void ActionForm::readFields()
             return;
         }
         Action &a = self->m_action;
-        if (containerNames(a, "controlObject").isEmpty())
-            setContainerNames(a, r.controlObject, "controlObject");
-        // Values the user set stay for the fields that are still there; new fields take the scene's.
-        const QHash<QString, QString> old = templateValues(a);
-        QJsonObject values;
-        for (const TemplateField &f : r.fields) {
-            if (old.contains(f.id))
-                values.insert(f.id, old.value(f.id));
-            else if (r.values.contains(f.id))
-                values.insert(f.id, r.values.value(f.id));
-        }
-        a.data.insert(QStringLiteral("values"), values);
-        setTemplateFields(a, r.fields);
-        // Notes C2.1: Reset to scene values restores what the scene had here.
-        setTemplateDefaults(a, r.values);
-        self->m_tStatus->setText(r.fields.isEmpty() ? QStringLiteral("The ControlObject %1 has no fields (%2).").arg(containerPathText(r.controlObject), r.engine)
-                                                    : QStringLiteral("%1 field%2 of %3 read from %4.")
-                                                          .arg(r.fields.size()).arg(r.fields.size() == 1 ? "" : "s")
-                                                          .arg(containerPathText(r.controlObject), r.engine));
+        applyTemplateRead(a, r);
+        if (!r.description.isEmpty())
+            emit self->descriptionRead(r.description);
+        self->m_tStatus->setText(templateReadStatus(r));
+        self->updateTlRows();
         const bool wasLoading = self->m_loading;
         self->m_loading = true;
         self->m_coPath->setNames(containerNames(a, "controlObject"));
@@ -1489,6 +1541,19 @@ void ActionForm::readFields()
         self->loadTemplateFields();
         emit self->edited();
     });
+}
+
+void ActionForm::updateTlRows()
+{
+    // CT§12: a TL template plays into its master's layer; the renderer layer, the load option and
+    // the director operations do not apply.
+    const bool tlOn = m_has && tl::isTlTemplate(m_action);
+    for (QWidget *w : {static_cast<QWidget *>(m_tLayer), static_cast<QWidget *>(m_loadScene), m_tDirector->parentWidget(),
+                       static_cast<QWidget *>(m_execOp), static_cast<QWidget *>(m_contOp)})
+        m_tForm->setRowVisible(w, !tlOn);
+    const QString html = m_has ? tlStatusHtml(m_action) : QString();
+    m_tlInfo->setText(html);
+    m_tlInfo->setVisible(!html.isEmpty());
 }
 
 void ActionForm::loadTemplateFields()
@@ -1500,9 +1565,9 @@ void ActionForm::loadTemplateFields()
     QStringList shown;
     for (const TemplateField &f : tileFields(m_action))
         shown << f.id;
-    m_fields->setTileChoice(true, shown);
+    m_fields->setTileChoice(!m_pageMode, shown);
     m_fields->setFields(templateFields(m_action), templateValues(m_action), labels);
-    m_fields->setReadOnly(m_onAir);
+    m_fields->setReadOnly(m_onAir && !m_pageMode);
 }
 
 void ActionForm::onFieldValue(const QString &id, const QString &value)

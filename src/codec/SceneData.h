@@ -685,6 +685,8 @@ public:
     // Copies a container (with its children) after `after`; gives every copied
     // container a new uuid. Returns false if not found.
     bool duplicateContainer(const QString &path, const QString &newName);
+    // Several copies at once (in the order of `newNames`, after the original), decoded once.
+    bool duplicateContainer(const QString &path, const QStringList &newNames);
     bool removeContainer(const QString &path);
 
     static QString newContainerUuid();

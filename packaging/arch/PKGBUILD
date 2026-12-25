@@ -5,7 +5,7 @@
 # environment adds the PDF manual (tools/manual/build-pdf.sh) next to the HTML pages.
 pkgbase=integra-obc
 pkgname=(integra-obc integra-obc-sdk)
-pkgver=0.1.18
+pkgver=0.1.19
 pkgrel=1
 pkgdesc='OBC Editor, OBC Renderer, OBC Database and OBC Control: scene editor, renderer, asset database and operator panel for broadcast graphics'
 arch=(x86_64)

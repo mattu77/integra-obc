@@ -1152,7 +1152,13 @@ void SceneSession::addProperty(const QList<int> &handlesIn, const PropertySource
         QStringList mutations;
         for (int h : handles)
             mutations << cmd::addProperty(h, src);
-        propertyAndRefresh(handles, src.undoLabel(), mutations, done);
+        // A function can build directors and channels when added (Toggle, TL§1.2): the stage too.
+        const bool function = src.id.contains(QLatin1String("FUNCTION*"));
+        propertyAndRefresh(handles, src.undoLabel(), mutations, [this, function, done] {
+            if (function)
+                emit stageMayHaveChanged();
+            done();
+        });
     });
 }
 

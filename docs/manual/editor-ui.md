@@ -119,7 +119,7 @@ Which renderer the editor uses is decided when it starts:
 * without either it looks for a renderer on this computer (127.0.0.1:6999, or the address
   **Connect to Renderer…** saved). When one answers, OBC Renderer or Viz Engine, the editor
   names it and asks: **Use Running Renderer** connects to it, **Start New Renderer** starts
-  one of its own on free ports, **Cancel** quits. When none answers, it starts one without
+  one of its own (on free ports, since the running one holds the standard ports), **Cancel** quits. When none answers, it starts one without
   asking (`--launch` changes this; see the [command-line reference](#command-line-editor)).
 
 **Connect to Renderer…** in the main menu connects to another renderer while the editor
@@ -262,6 +262,13 @@ The scene shown and the subscenes it contains.
 Imports font files into the database (**Import Fonts**: drop files or **Add…**, then
 **Import**) and lists every font face the database holds (**Browse Fonts**). See
 [Font Management](#editor-assets-fonts).
+
+### Transition Logic {#editor-dock-transition-logic}
+
+![Transition Logic](images/editor-dock-transition-logic.png){width=100%}
+
+Builds and tries out the background scene of a Transition Logic design: its layers, their
+states, and the object scenes of its folder. See [Transition Logic](#editor-transition-logic).
 
 ### OBC Renderer Preview {#editor-dock-preview}
 

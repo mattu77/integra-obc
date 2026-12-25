@@ -102,6 +102,15 @@ QList<FieldDef> keyFields(const QString &cls, int curve)
           << FieldDef::enumeration(QStringLiteral("DIRECTION"), QStringLiteral("Dir"), items({{"BOTH", "Both"}, {"NORMAL", "Normal"}, {"REVERSE", "Reverse"}})).undoAs(value);
         return f;
     }
+    if (cls == QLatin1String("CVKeyframePushButton")) {
+        // A plugin button's key (Toggle `out`, `switch_in` …): it presses the button when a run of
+        // its director passes it in this direction (plugins/transition-logic.md TL§1.5).
+        f << FieldDef::enumeration(QStringLiteral("DIRECTION"), QStringLiteral("Direction"),
+                                   items({{"NORMAL", "Normal"}, {"REVERSE", "Reverse"}, {"BOTH", "Both"}}),
+                                   QStringLiteral("BOTH"))
+                 .undoAs(QStringLiteral("Keyframe Direction"));
+        return f;
+    }
     if (cls == QLatin1String("CVKeyframeTarga3200Clip")) {
         // A stage clip key (clip-channels.md CL§4.2): timecodes as the engine prints them.
         f << FieldDef::rawString(QStringLiteral("CLIPNAME"), QStringLiteral("Clip")).undoAs(value)

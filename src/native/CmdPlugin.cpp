@@ -653,7 +653,19 @@ void Commands::storeBackGeometry(Container &k, const pluginhost::InstanceRecord 
 // writes (ControlObject result / error, a canonical ControlImage input) are
 // stored back into the document. Nested runs are bounded. `invoke`: the parameter is a button
 // that was pressed (on_button instead of on_param_changed).
-void Commands::functionParamChanged(Container &k, const QString &plugin, const QString &param, bool invoke)
+// A container function was added by a client (`FUNCTION SET`): a hosted logic-domain class that
+// handles scene events gets OBC_EVENT_ADDED once, with CMND.execute_command answered here (ABI 1.21,
+// SKA§33, TL§6.1: Toggle builds its sides and directors). Only logic-domain classes: the delivery
+// needs the scene's plugin mirror, which a run of additions would otherwise rebuild each time.
+void Commands::functionAdded(Container &k, const QString &plugin)
+{
+    const pluginhost::ClassRecord *pc = render::pluginHost().findClass(OBC_KIND_CONTAINER_FUNCTION, plugin);
+    if (!pc || !pc->cb.on_scene_event || !(pc->flags & OBC_CLASS_LOGIC_DOMAIN))
+        return;
+    functionParamChanged(k, plugin, QString(), false, OBC_EVENT_ADDED);
+}
+
+void Commands::functionParamChanged(Container &k, const QString &plugin, const QString &param, bool invoke, int sceneEvent)
 {
     static thread_local int depth = 0;
     Scene *s = m_rt.scene(k.scene);
@@ -683,7 +695,9 @@ void Commands::functionParamChanged(Container &k, const QString &plugin, const Q
     ++depth;
     ++m_rt.pluginCallbacks;
     bool notified = false;
-    if (invoke) {
+    if (sceneEvent) {
+        notified = live.notifySceneEvent(*n, plugin, uint32_t(sceneEvent));
+    } else if (invoke) {
         QString e;
         notified = live.function(*n, plugin) && live.applyProperty(*n, QStringLiteral("FUNCTION*%1*%2").arg(plugin, param), QStringLiteral("INVOKE"), QString(), &e);
     } else if (nested) {

@@ -10,6 +10,8 @@ add_library(obccontrol STATIC
     EngineConnection.cpp EngineConnection.h
     ControlExecutor.cpp  ControlExecutor.h
     TemplateFields.cpp   TemplateFields.h
+    TlTemplate.cpp       TlTemplate.h
+    Playlist.cpp         Playlist.h
     SceneQueries.cpp     SceneQueries.h
     TileFields.cpp       TileFields.h
     LivePreview.cpp      LivePreview.h

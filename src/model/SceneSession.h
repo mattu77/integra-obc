@@ -216,6 +216,9 @@ signals:
     void viewDropTargetChanged(int handle);
     // One of our own edits finished (dirty-flag poll trigger, E§3.3).
     void editFinished();
+    // An edit that a plugin may have followed with stage changes (a function added: Toggle makes
+    // its directors, TL§1.2): the stage should be read again.
+    void stageMayHaveChanged();
     // A cross-scene cut-paste changed `scene` too (it gets no notification, E§2.2).
     void otherSceneChanged(const QString &scene);
     void clipboardChanged();

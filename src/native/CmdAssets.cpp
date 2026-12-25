@@ -106,6 +106,15 @@ Reply Commands::withAssets(const QList<codec::AssetId> &ids, std::function<Reply
         });
     if (st->pending <= 0)
         return then(*this);
+    if (m_rt.pluginCallbacks > 0) {
+        // A command a plugin executes (CMND.execute_command) is answered synchronously: the
+        // asset store is waited for here, as assetIdOf() does (Toggle's object loads, TL§1.6).
+        QElapsedTimer wait;
+        wait.start();
+        while (st->pending > 0 && wait.elapsed() < 10000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        return st->pending <= 0 ? then(*this) : fail(QStringLiteral("asset not available"));
+    }
     st->async = true;
     if (m_async)
         m_async->async = [st](std::function<void(Reply)> done) { st->done = std::move(done); };
@@ -321,6 +330,16 @@ Reply Commands::subscene(Container &k, ParsedCommand &c, int first, Interpreter:
         if (v == QLatin1String("RE_ESTABLISH"))
             return ok(QStringLiteral("Subscene Tree loaded from Database."));
         return fail(why::invalidCommand(v));
+    }
+    // TL§6.5a: a scene loaded by Toggle (OBC_TL_OBJECT) is a tree instance in the container where
+    // Viz has a subscene; its tree answers as Viz's `SUBSCENE*TREE GET` of the loaded copy does
+    // (TL-Q10, CT§12.2: a control client reaches the copy's containers through it).
+    if (s && prop == QLatin1String("TREE") && (get || v == QLatin1String("GET_EX"))
+        && k.get().side.value(QStringLiteral("OBC_TL_OBJECT")).startsWith(QLatin1String("SCENE*"))) {
+        QString rows = treeRows(m_rt, *s, k.inner, true, v == QLatin1String("GET_EX"), v == QLatin1String("GET_EX"), true);
+        const QString prefix = m_rt.pathOf(k) + QStringLiteral("/g/");
+        rows.replace(QStringLiteral(" {"), QStringLiteral(" {") + prefix);
+        return ok(rows);
     }
     if (!model::hasSubscene(rd))
         return fail(why::atLocation(QStringLiteral("SUBSCENE")));

@@ -23,11 +23,14 @@
 #include "ContainerPick.h"
 #include "ControlLayout.h"
 #include "EnginesDialog.h"
+#include "Playlist.h"
+#include "PlaylistView.h"
 #include "RestDialog.h"
 #include "SceneQueries.h"
 #include "TemplateFields.h"
 #include "TemplateFieldsForm.h"
 #include "TileFields.h"
+#include "TlTemplate.h"
 
 #include <QApplication>
 #include <QDir>
@@ -58,7 +61,9 @@ namespace {
 
 // The renderer stand-in: every command is answered at once. A text container is a
 // Modern text, a visibility is on, a ControlObject reports no error, anything naming
-// "Missing" fails as a renderer would for an object it does not have.
+// "Missing" fails as a renderer would for an object it does not have. The main layer's
+// tree is a Transition Logic master with the layers `lower` and `bug` (CT§12), and an
+// object loaded into a layer has a container `object` / `Name`.
 class DocRenderer : public QTcpServer
 {
 public:
@@ -98,6 +103,11 @@ private:
             return "1";
         if (command == "MAIN VERSION")
             return "OBC Renderer";
+        if (command == "RENDERER*MAIN_LAYER*TREE GET_EX 1 1 0 1")
+            return " {1 2001 bug 1 0 {1 0 #2001*FUNCTION*Toggle}} {1/1 2002 holder 1} {1/1/1 2003 current 1} {1/1/2 2004 other 1}"
+                   " {2 2011 lower 1 0 {1 0 #2011*FUNCTION*Toggle}} {2/1 2012 holder 1} {2/1/1 2013 current 1} {2/1/2 2014 other 1}";
+        if (command.endsWith("*SUBSCENE*TREE GET"))
+            return " {1 2101 object 1} {1/1 2102 Name 1} {1/2 2103 Role 1}";
         return "1";
     }
 };
@@ -142,6 +152,43 @@ Action lowerThird(const QString &name, const QString &person, const QString &rol
 }
 
 // The sample project: a studio show of three tabs, every action type.
+// A Transition Logic template of the sample show (CT§12): an object scene of the folder
+// /Shows/News, its master /Shows/News/Graphics, the layers `lower` (O, Left, Right) and `bug` (O, In).
+Action tlTemplate(const QString &name, const QString &scene, const QString &layer, const QString &state, const QString &person,
+                  const QString &role = {})
+{
+    Action a = Action::create(ActionType::Template, name);
+    a.setStr("scene", QStringLiteral("/Shows/News/") + scene);
+    setContainerNames(a, {QStringLiteral("object")}, "controlObject");
+    TemplateField n = field("name", "text", "Name", 40);
+    n.target = {QStringLiteral("object"), QStringLiteral("Name")};
+    n.property = QStringLiteral("GEOM*UTF8_TEXT");
+    QList<TemplateField> fields{n};
+    if (!role.isNull()) {
+        TemplateField r = field("role", "text", "Role", 60);
+        r.target = {QStringLiteral("object"), QStringLiteral("Role")};
+        r.property = QStringLiteral("GEOM*UTF8_TEXT");
+        fields << r;
+        setTemplateValue(a, QStringLiteral("role"), role);
+    }
+    setTemplateFields(a, fields);
+    setTemplateValue(a, QStringLiteral("name"), person);
+    tl::Info i;
+    i.on = true;
+    i.layer = layer;
+    i.state = state;
+    i.background = QStringLiteral("Graphics");
+    i.master = QStringLiteral("Shows/News/Graphics");
+    i.layers = {QStringLiteral("bug"), QStringLiteral("lower")};
+    if (layer == QLatin1String("lower"))
+        i.events = {{QStringLiteral("O"), QStringLiteral("STOP"), 0}, {QStringLiteral("Left"), QStringLiteral("STOP"), 1},
+                    {QStringLiteral("Right"), QStringLiteral("STOP"), 2}};
+    else
+        i.events = {{QStringLiteral("O"), QStringLiteral("STOP"), 0}, {QStringLiteral("In"), QStringLiteral("STOP"), 1}};
+    tl::setInfo(a, i);
+    return a;
+}
+
 Project sampleProject(QStringList *ids)
 {
     Project p;
@@ -241,7 +288,42 @@ Project sampleProject(QStringList *ids)
     tools.actions << place(clockCopy, 0, 1);
     p.tabs << tools;
 
-    for (const Action *a : {&opener, &logoIn, &logoOut, &third, &clock, &sponsor, &brk, &headline, &cleanup, &version, &move, &allOut, &cam})
+    // Transition Logic (CT§12): a template per layer and the master's initialization.
+    Tab news{QStringLiteral("News graphics"), {}, {}};
+    Action tlName = tlTemplate(QStringLiteral("Name left"), QStringLiteral("NameLeft"), QStringLiteral("lower"), QStringLiteral("Left"),
+                               QStringLiteral("Anchor Name"), QStringLiteral("News anchor"));
+    Action tlInit = Action::create(ActionType::TlInit, QStringLiteral("Initialize graphics"));
+    tlInit.setStr("scene", QStringLiteral("/Shows/News/Graphics"));
+    news.actions << place(tlName, 0, 0, 2, 2) << place(tlInit, 2, 0);
+    p.tabs << news;
+
+    // CT§13: a playlist of the news, Transition Logic pages and a plain lower third.
+    Playlist pl = playlist::create(QStringLiteral("Evening news"));
+    const auto add = [&pl](Action a, const char *number, const char *description) {
+        Page page = playlist::fromTemplate(a, QString::fromLatin1(number));
+        page.description = QString::fromUtf8(description);
+        playlist::add(pl, page);
+    };
+    add(tlTemplate(QStringLiteral("Name left"), QStringLiteral("NameLeft"), QStringLiteral("lower"), QStringLiteral("Left"),
+                   QStringLiteral("Anchor Name"), QStringLiteral("News anchor")),
+        "1001", "Anchor Name, News anchor");
+    add(tlTemplate(QStringLiteral("Name right"), QStringLiteral("NameRight"), QStringLiteral("lower"), QStringLiteral("Right"),
+                   QStringLiteral("Reporter Name"), QStringLiteral("On location")),
+        "1002", "Reporter Name, On location");
+    add(tlTemplate(QStringLiteral("Live bug"), QStringLiteral("LiveBug"), QStringLiteral("bug"), QStringLiteral("In"), QStringLiteral("LIVE")),
+        "1003", "LIVE bug");
+    add(tlTemplate(QStringLiteral("Name left"), QStringLiteral("NameLeft"), QStringLiteral("lower"), QStringLiteral("Left"),
+                   QStringLiteral("Guest Name"), QStringLiteral("Studio guest")),
+        "1004", "Guest Name, Studio guest");
+    add(lowerThird(QStringLiteral("Lower third"), QStringLiteral("Weather Presenter"), QStringLiteral("Weather")), "1005",
+        "Weather Presenter (plain template)");
+    // CT§13.1a, c: the two name straps in a group; the bug stays 10 s in a carousel.
+    playlist::addGroup(pl, QStringLiteral("Name straps"), {pl.pages[0].id, pl.pages[1].id});
+    pl.pages[2].duration = 10;
+    p.playlists << pl;
+
+    for (const Action *a : {&opener, &logoIn, &logoOut, &third, &clock, &sponsor, &brk, &headline, &cleanup, &version, &move, &allOut, &cam,
+                            &tlName, &tlInit})
         *ids << a->id;
     return p;
 }
@@ -296,6 +378,7 @@ void ControlWindow::runDocShots(const QString &dir)
     m_form->clear();
     setDirty(false);
     rebuildTabs();
+    m_playlists->reload();
     setLiveEdits(true);
     setOnAir(false);
     const QString opener = ids.value(0), third = ids.value(3), sponsor = ids.value(5), brk = ids.value(6);
@@ -375,7 +458,8 @@ void ControlWindow::runDocShots(const QString &dir)
                                                {QStringLiteral("template"), ids.value(3)},     {QStringLiteral("container"), ids.value(10)},
                                                {QStringLiteral("text"), ids.value(7)},         {QStringLiteral("group"), ids.value(6)},
                                                {QStringLiteral("command"), ids.value(9)},      {QStringLiteral("cleanup"), ids.value(8)},
-                                               {QStringLiteral("scene-out"), ids.value(11)},   {QStringLiteral("camera"), ids.value(12)}};
+                                               {QStringLiteral("scene-out"), ids.value(11)},   {QStringLiteral("camera"), ids.value(12)},
+                                               {QStringLiteral("tl-template"), ids.value(13)}, {QStringLiteral("tl-init"), ids.value(14)}};
     for (const auto &[name, id] : pages) {
         steps->append({300, [this, save, name, id] {
                            const Action *a = m_project.find(id);
@@ -398,6 +482,53 @@ void ControlWindow::runDocShots(const QString &dir)
                            });
                        }});
     }
+    // The Playlists tab (CT§13): two Transition Logic layers on air, the next page read on
+    // Preview, the plain lower third on air.
+    steps->append({300, [this] {
+                       showPlaylists(true);
+                       m_log->clear();
+                       const Playlist &pl = m_project.playlists.first();
+                       m_playlists->selectPage(pl.pages[4].id);
+                       m_playlists->runOp(PlaylistRunner::Op::Take);
+                   }});
+    const auto pageOp = [this](int page, PlaylistRunner::Op op) {
+        m_playlists->selectPage(m_project.playlists.first().pages[page].id);
+        m_playlists->runOp(op);
+    };
+    // Read 1001, Take it (1002 is read next), Take the bug 1003 (1004 is read next).
+    steps->append({500, [pageOp] { pageOp(0, PlaylistRunner::Op::Read); }});
+    steps->append({500, [pageOp] { pageOp(0, PlaylistRunner::Op::Take); }});
+    steps->append({500, [pageOp] { pageOp(2, PlaylistRunner::Op::Take); }});
+    steps->append({800, [this, save] {
+                       save(QStringLiteral("control-playlists"), grab());
+                   }});
+    steps->append({300, [this, save] {
+                       auto *d = new PlaylistKeysDialog(this);
+                       d->setAttribute(Qt::WA_DeleteOnClose);
+                       d->show();
+                       QTimer::singleShot(400, d, [d, save] {
+                           save(QStringLiteral("control-playlist-keys"), d->grab());
+                           d->close();
+                       });
+                   }});
+    // CT§13.1b, c: sorted by Description, the group's carousel running.
+    steps->append({300, [this] {
+                       m_playlists->runOp(PlaylistRunner::Op::OutAll);
+                       Playlist &pl = m_project.playlists.first();
+                       pl.carouselDuration = 6;
+                       m_playlists->reload();
+                       m_playlists->setSort(QStringLiteral("description"));
+                       m_playlists->selectGroup(pl.groups.first().id);
+                       m_playlists->startCarousel();
+                   }});
+    steps->append({900, [this, save] { save(QStringLiteral("control-playlist-carousel"), grab()); }});
+    steps->append({600, [this] {
+                       // Back to the Actions tab and the window as it was.
+                       m_playlists->stopCarousel();
+                       m_playlists->setSort({});
+                       m_playlists->runOp(PlaylistRunner::Op::OutAll);
+                       showPlaylists(false);
+                   }});
     // On Air mode.
     steps->append({600, [this] { setOnAir(true); }});
     steps->append({600, [this, save] { save(QStringLiteral("control-window-onair"), grab()); }});

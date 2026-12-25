@@ -19,6 +19,10 @@
   <span id="title">OBC Control</span>
   <span class="onair" title="The web panel only runs actions: the project cannot be changed here">ON AIR</span>
   <span id="conn" class="conn off" title="Connection to OBC Control">connecting…</span>
+  <span id="views" hidden>
+    <button type="button" data-view="actions" class="current" title="The project's actions"><img src="icons/actions.svg" alt=""><span>Actions</span></button>
+    <button type="button" data-view="playlists" title="The project's playlists"><img src="icons/playlist.svg" alt=""><span>Playlists</span></button>
+  </span>
   <span class="spacer"></span>
   <input id="filter" type="search" placeholder="Filter by name" autocomplete="off" spellcheck="false">
   <button id="cleanup" type="button" title="Clean Up All Channels"><img src="icons/cleanup.svg" alt=""><span>Clean Up All Channels</span></button>
@@ -35,6 +39,27 @@
   <button type="button" data-verb="preview" title="Preview" disabled><img src="icons/eye.svg" alt=""><span>Preview</span></button>
 </div>
 <main id="canvas"><div id="grid"></div></main>
+<section id="playlists" hidden>
+  <div id="plBar">
+    <select id="plSelect" title="Playlist"></select>
+    <span id="plAdvance" class="badge" title="After Take the cursor moves to the next page (set in OBC Control's window)"></span>
+    <span class="spacer"></span>
+    <button type="button" data-op="read" title="Read: show the cursor page on the Preview channel (F9)" disabled><img src="icons/cue.svg" alt=""><span>Read</span></button>
+    <button type="button" data-op="take" title="Take the cursor page on air (F10)" disabled><img src="icons/play.svg" alt=""><span>Take</span></button>
+    <button type="button" data-op="continue" title="Continue the cursor page's animation (F11)" disabled><img src="icons/continue.svg" alt=""><span>Continue</span></button>
+    <button type="button" data-op="update" title="Update: send the cursor page's values while it is on air (Ctrl+U)" disabled><img src="icons/refresh.svg" alt=""><span>Update</span></button>
+    <button type="button" data-op="out" title="Take the cursor page off air (F12)" disabled><img src="icons/take-out.svg" alt=""><span>Take Out</span></button>
+    <button type="button" data-op="outall" title="Take every page of the playlist off air (Shift+F12)" disabled><img src="icons/take-out-all.svg" alt=""><span>Take Out All</span></button>
+    <button type="button" data-op="initialize" title="Initialize: load the Transition Logic master scenes of the playlist and put every layer to O" disabled><img src="icons/tl-init.svg" alt=""><span>Initialize</span></button>
+  </div>
+  <div id="plList">
+    <table id="plTable">
+      <thead><tr><th class="c-cursor"></th><th class="c-number">Page</th><th class="c-desc">Description</th><th class="c-template">Template</th><th class="c-layer">Layer</th><th class="c-pgm">Program</th><th class="c-pvw">Preview</th></tr></thead>
+      <tbody id="plRows"></tbody>
+    </table>
+    <div id="plEmpty" class="empty" hidden></div>
+  </div>
+</section>
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="ask">
   <form method="dialog">

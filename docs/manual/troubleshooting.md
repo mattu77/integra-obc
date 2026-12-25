@@ -96,8 +96,10 @@ default ports move: the command, editor, MUX and still-preview ports by 10 × (*
 32 × (*n* − 1) (instance 2: 60032–60063). A port set to another value in the configuration
 file or on the command line stays where it is
 ([Several renderers on one computer](#renderer-instances)). A renderer OBC Editor starts
-with `--engine spawn` uses free ports and leaves the MUX, still-preview and feedback ports
-to the main renderer, so it never collides with one.
+with `--engine spawn` takes the standard ports (command port 6100, so control programs such
+as OBC Control find it at the same port every time) when they are free. When another renderer
+holds them, it uses free ports and leaves the MUX, still-preview and feedback ports to that
+renderer, so it never collides with one.
 
 ## Plugins are missing {#troubleshooting-plugins}
 

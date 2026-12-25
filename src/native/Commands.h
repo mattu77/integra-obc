@@ -362,7 +362,8 @@ public:
     void keepWorld(Container &k, const render::Mat4d &world);
     Reply assignClassicTexture(Container &k, ParsedCommand &c); // P-13
     Reply setImage(ParsedCommand &c); // SET_IMAGE (OBC internal, PTS§6)
-    void functionParamChanged(Container &k, const QString &plugin, const QString &param, bool invoke = false);
+    void functionParamChanged(Container &k, const QString &plugin, const QString &param, bool invoke = false, int sceneEvent = 0);
+    void functionAdded(Container &k, const QString &plugin);
     void controlPluginAdded(Container &k, const QString &name);
     void storeBack(Container &k, const QString &slot, const pluginhost::InstanceRecord &p);
     // A geometry plugin's parameter was SET or its button pressed (2DRibbon's side effects, Reset
@@ -428,6 +429,12 @@ public:
     // The tree instance of a container that references a merged / imported asset (MS§7.2);
     // false when its asset holds no tree or is not loaded.
     bool instantiateGeometryReference(Container &k);
+    // `#c*OBC_TL_OBJECT SET <location>` (OBC command for the Toggle plugin, TL§1.6): loads a
+    // Transition Logic object into the empty container `k` (`SCENE*<path>`: the scene's tree and
+    // directors as a tree instance; `GEOM*<path>` or `<uuid>`: the pool geometry). The container
+    // remembers the location and is not saved with the scene (TL§1.6 "save").
+    Reply loadTlObject(Container &k, const QString &location);
+    Reply instanceTlScene(Handle container, const codec::AssetId &id, const QString &location);
     // After a scene load: the instances of every such reference.
     void expandGeometryReferences(Scene &s);
     // GEOM IMPORT (AD§3.3); `obcTextures`: the OBC command GEOM OBC_IMPORT … TEXTURES 1 (MTL map_Kd).

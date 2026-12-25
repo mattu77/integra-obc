@@ -398,6 +398,10 @@ void StageObjectEditor::buildKey(const QString &k)
         f->addTextEdit(QStringLiteral("VALUE"), tr("Command"));
         f->addSegmented(QStringLiteral("MODE"), tr("Type"));
         f->addSegmented(QStringLiteral("DIRECTION"), tr("Dir"));
+    } else if (cls == QLatin1String("CVKeyframePushButton")) {
+        // A plugin button's key: the play direction in which it presses the button (TL§1.5).
+        f->addSegmented(QStringLiteral("DIRECTION"), tr("Direction"));
+        f->addNote(tr("Presses the plugin's \"%1\" button when the director plays over this key in this direction.").arg(c->name));
     } else if (cls == QLatin1String("CKeyframeMaterial")) {
         f->addColor(QStringLiteral("VALUE*COLOR"));
         f->addNumber(QStringLiteral("VALUE*ALPHA"), {}, QStringLiteral("%"));

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# tools/manual/control-web-shots.py: the picture of OBC Control's web panel for the user manual
-# (docs/manual/images/control-web-panel.png). Run by tools/manual/shots.sh while
+# tools/manual/control-web-shots.py: the pictures of OBC Control's web panel for the user manual
+# (docs/manual/images/control-web-panel.png, control-web-playlists.png). Run by tools/manual/shots.sh while
 # `obc-control --doc-shots` keeps its web panel running on a private port with the neutral
 # sample project (src/controlapp/ControlDocShots.cpp); never on a panel somebody uses.
 #
@@ -8,7 +8,8 @@
 #
 # Qt WebEngine (PyQt6) renders the page offscreen; the picture is a Qt grab of the view
 # (never a screen capture). The panel's tile "Lower third" is selected (a right-click) so
-# that the verb buttons show. `--done` is created at the end, whatever happened: obc-control
+# that the verb buttons show; then the Playlists view with the sample playlist, two pages taken
+# with the panel's own rows and Take button (the program's renderer stand-in answers). `--done` is created at the end, whatever happened: obc-control
 # quits when it appears.
 import argparse
 import os
@@ -64,7 +65,25 @@ def run(args):
     out = os.path.join(args.out, 'control-web-panel.png')
     ok = view.grab().save(out)
     print('control-web-shots: %s %s' % (out, 'saved' if ok else 'FAILED'), file=sys.stderr)
-    return 0 if ok else 1
+    # The Playlists view (the playlist and its states come from the panel's own calls).
+    page.runJavaScript(
+        "(() => { const b = document.querySelector('#views button[data-view=playlists]');"
+        " if (!b || document.getElementById('views').hidden) return 0; b.click(); return 1; })()")
+    wait(1500)
+    # As the window's picture: Take 1001 (1002 is read next), Take the bug 1003 (1004 is read
+    # next), with the panel's own rows and buttons.
+    for row in (0, 2):
+        page.runJavaScript(
+            "(() => { const r = document.querySelectorAll('#plRows tr')[%d]; if (r) r.click(); })()" % row)
+        wait(700)
+        page.runJavaScript(
+            "(() => { const b = document.querySelector('#plBar button[data-op=take]'); if (b && !b.disabled) b.click(); })()")
+        wait(1200)
+    wait(800)
+    out2 = os.path.join(args.out, 'control-web-playlists.png')
+    ok2 = view.grab().save(out2)
+    print('control-web-shots: %s %s' % (out2, 'saved' if ok2 else 'FAILED'), file=sys.stderr)
+    return 0 if ok and ok2 else 1
 
 
 def main():

@@ -394,7 +394,7 @@ StoredStage storedStage(Runtime &rt, Scene &s, const Container *asEmbedded = nul
     st.tree = stage::directors(s);
     for (Container *k : rt.preorder(s, true))
         if (const Handle m = k->get().mergedDirector) {
-            if (isReference(*k) && k != asEmbedded)
+            if ((isReference(*k) || isTransient(*k)) && k != asEmbedded)
                 st.referenced.insert(m);
             else
                 st.embedded.insert(m, k->handle);
@@ -451,20 +451,30 @@ Element directorEntries(const StoredStage &st, Handle m)
     return out;
 }
 
-Element treeElement(const QList<Container *> &roots, const std::function<Element(const Container &)> &elementOf)
+Element treeElement(const QList<Container *> &rootsIn, const std::function<Element(const Container &)> &elementOf)
 {
+    // A Transition Logic object a Toggle loaded is not stored (TL§1.6 "save").
+    const auto kept = [](const QList<Container *> &items) {
+        QList<Container *> out;
+        for (Container *k : items)
+            if (!isTransient(*k))
+                out.append(k);
+        return out;
+    };
     std::function<Element(const QList<Container *> &)> list = [&](const QList<Container *> &items) {
         Element l(0x07C5);
         for (Container *k : items) {
+            const QList<Container *> children = kept(k->children);
             Element entry(0x07C4);
             entry.appendChild(elementOf(*k));
-            entry.appendPayload(QByteArray(1, char(k->children.isEmpty() ? 0 : 1)));
+            entry.appendPayload(QByteArray(1, char(children.isEmpty() ? 0 : 1)));
             l.appendChild(std::move(entry));
-            if (!k->children.isEmpty())
-                l.appendChild(list(k->children));
+            if (!children.isEmpty())
+                l.appendChild(list(children));
         }
         return l;
     };
+    const QList<Container *> roots = kept(rootsIn);
     Element r(0x07C3);
     r.setPayload(QByteArray(1, char(roots.isEmpty() ? 0 : 1)));
     if (!roots.isEmpty())
@@ -538,6 +548,11 @@ Element storedElement(Runtime &rt, const StoredStage &st, const Container &c, co
 }
 
 } // namespace
+
+bool isTransient(const Container &k)
+{
+    return k.get().side.contains(QStringLiteral("OBC_TL_OBJECT"));
+}
 
 bool isReference(const Container &k)
 {
@@ -693,8 +708,13 @@ Element storedRoot(Runtime &rt, Scene &s, QList<Handle> *order)
     if (order)
         *order = [&] {
             QList<Handle> l;
-            for (Container *k : rt.preorder(s))
-                l.append(k->handle);
+            for (Container *k : rt.preorder(s)) {
+                bool skipped = false;
+                for (const Container *a = k; a && !skipped; a = a->parent)
+                    skipped = isTransient(*a);
+                if (!skipped)
+                    l.append(k->handle);
+            }
             return l;
         }();
     const auto elementOf = [&](const Container &k) { return storedElement(rt, st, k, nullptr, false); };

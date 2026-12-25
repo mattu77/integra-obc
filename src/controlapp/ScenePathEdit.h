@@ -40,8 +40,12 @@ public:
 signals:
     // The user changed the path (typing, the picker, a suggestion).
     void edited(const QString &text);
+    // A scene was chosen: from the picker or a suggestion, or the typed path confirmed (Enter,
+    // leaving the field) when it changed. Not on every key.
+    void chosen(const QString &text);
 
 private:
+    QString m_lastChosen;
     void updateButton();
 
     QLineEdit *m_edit = nullptr;

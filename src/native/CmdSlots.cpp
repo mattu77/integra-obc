@@ -770,6 +770,9 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
                 if (addFunction(m_rt, catalog(), k, QStringLiteral("FUNCTION"), id.mid(18))) {
                     changed();
                     controlPluginAdded(k, id.mid(18));
+                    const Handle kh = k.handle;
+                    if (Container *again = m_rt.container(kh))
+                        functionAdded(*again, id.mid(18));
                 }
                 return ok();
             }

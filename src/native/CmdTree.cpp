@@ -845,6 +845,15 @@ Reply Commands::containerObject(Container &k, ParsedCommand &c, int first)
         if (animated)
             return ok(C + QStringLiteral("*ANIMATION"));
     }
+    // OBC command (Toggle, TL§1.6): a Transition Logic object loaded into this container; GET: the
+    // location it was loaded from ("" for any other container).
+    if (head == QLatin1String("OBC_TL_OBJECT") && steps.size() == 1) {
+        if (get)
+            return ok(k.get().side.value(QStringLiteral("OBC_TL_OBJECT")));
+        if (set)
+            return loadTlObject(k, c.raw);
+        return fail(why::invalidCommand(v));
+    }
     // MS§2: the director of an animated merged geometry, empty when there is none.
     if (head == QLatin1String("MERGED_DIRECTOR")) {
         if (steps.size() == 1 && get) {

@@ -636,6 +636,9 @@ public:
     // A parameter of n's function plugin `plugin` was changed by its owner (the native
     // interpreter stored it): on_param_changed with the stored value. False: no such instance.
     bool notifyParamChanged(const LiveNode &n, const QString &plugin, const QString &param);
+    // A scene event (OBCSceneEvent) to the function `plugin` of `n` (OBC_EVENT_ADDED, ABI 1.21: the
+    // function was added to the container by a client). False when it has no on_scene_event.
+    bool notifySceneEvent(const LiveNode &n, const QString &plugin, uint32_t event);
     // The show / enabled / update flags of an instance's parameters (OBCCallbacks.gui_status,
     // SKA§3.2: one entry per declared parameter, prefilled 1 1 1); empty when the class has no
     // gui_status.

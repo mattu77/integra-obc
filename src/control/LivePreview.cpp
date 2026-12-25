@@ -1,5 +1,7 @@
 #include "LivePreview.h"
 
+#include "TlTemplate.h"
+
 #include "TemplateFields.h"
 #include "TileFields.h"
 
@@ -319,7 +321,7 @@ void LivePreview::walk(const Action &before, const Action &after)
         }
         return;
     }
-    if (!isLiveType(after.kind()) || before.id != after.id)
+    if (!isLiveType(after.kind()) || before.id != after.id || tl::isTlTemplate(after)) // CT§12.2: no live edits for TL
         return;
     if (liveTarget(before) != liveTarget(after)) {
         // A new container (layer, scene, type): read its values only; nothing changes yet.
@@ -333,7 +335,7 @@ void LivePreview::walk(const Action &before, const Action &after)
 
 void LivePreview::send(const Action &a)
 {
-    if (m_enabled && isLiveType(a.kind()))
+    if (m_enabled && isLiveType(a.kind()) && !tl::isTlTemplate(a))
         schedule(a, true);
 }
 

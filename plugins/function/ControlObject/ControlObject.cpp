@@ -117,6 +117,19 @@ public:
     static const obc::ParamList &params() { return obc::plugins::ControlObject::params(); }
 
     void onLoad(obc::Context &) { m_loaded = true; }
+
+    // Transition Logic (TL§3.1): with it on, the layer, state, background and Filter Continues
+    // fields are used and shown, and Viz Layer / Use All Directors are not used and hidden; with it
+    // off the other way round [I: the documented use of the fields; no measured panel].
+    void guiStatus(obc::Context &ctx, OBCGuiFlags *flags)
+    {
+        const bool tl = ctx.params().b(P_trio_loadable);
+        for (uint32_t i : {P_layer, P_state, P_background, P_cancel_continues})
+            flags[i].show = tl ? 1 : 0;
+        for (uint32_t i : {P_viz_layer, P_use_all_directors})
+            flags[i].show = tl ? 0 : 1;
+    }
+
     void onParamChanged(obc::Context &ctx, uint32_t index)
     {
         if (!m_loaded || index != P_in || m_restoring)

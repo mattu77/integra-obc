@@ -322,11 +322,14 @@ private slots:
         for (const QString &c : sent)
             QVERIFY2(!c.contains(QLatin1String("SET_OBJECT")) && !c.contains(QLatin1String("_LAYER")), qPrintable(c));
 
-        // A given ControlObject: no tree read.
+        // A given ControlObject: the tree is still read (the fields' targets, CT§12.1), the given path is used.
         m_engine->clearReceived();
         r = read({QStringLiteral("Lower")});
         QVERIFY(r.ok);
-        QCOMPARE(m_engine->receivedNormalized().at(1), QStringLiteral("N ") + C + QStringLiteral("*in SET LIST"));
+        QCOMPARE(m_engine->receivedNormalized().at(1), QStringLiteral("N #90*TREE GET_EX 1 1 0 1"));
+        QCOMPARE(m_engine->receivedNormalized().at(2), QStringLiteral("N ") + C + QStringLiteral("*in SET LIST"));
+        // Not a Transition Logic template: trio_loadable answers "" here.
+        QVERIFY(!r.tl.on);
         // No ControlObject in the scene.
         m_engine->setReply(QStringLiteral("#90*TREE GET_EX 1 1 0 1"), QStringLiteral(" {1 91 Back -1 0 {1 0 #91*TRANSFORMATION}}"));
         r = read({});

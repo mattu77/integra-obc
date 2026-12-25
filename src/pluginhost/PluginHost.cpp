@@ -703,8 +703,11 @@ OBCResult PluginHost::regAddClass(const OBCRegistrar *r, const OBCClassDesc *d, 
         why = QStringLiteral("kind not supported by this host");
     else if (!validName(c->name))
         why = QStringLiteral("invalid name \"%1\"").arg(c->name);
-    else if (c->flags & OBC_CLASS_LOGIC_DOMAIN)
-        why = QStringLiteral("logic domain not available in this host");
+    else if ((c->flags & OBC_CLASS_LOGIC_DOMAIN) && c->cb.execute)
+        // ABI 1.21 (SKA§33): a logic-domain class acts through the callbacks the interpreter runs
+        // (on_param_changed, on_button, on_scene_event, button keys); a per-frame execute in the
+        // interpreter's logic tick is not available yet.
+        why = QStringLiteral("logic domain execute not available in this host");
     for (uint32_t i = 0; why.isEmpty() && i < d->param_count; ++i) {
         const OBCParamDesc &pd = d->params[i];
         ParamInfo p;

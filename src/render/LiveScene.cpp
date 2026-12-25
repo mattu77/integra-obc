@@ -2375,6 +2375,22 @@ bool LiveScene::notifyParamChanged(const LiveNode &n, const QString &plugin, con
     return true;
 }
 
+bool LiveScene::notifySceneEvent(const LiveNode &n, const QString &plugin, uint32_t event)
+{
+    InstanceRecord *p = function(n, plugin);
+    if (!p || !p->handle || !instanceOf(p->handle))
+        return false;
+    const ClassRecord &c = p->pluginClass();
+    if (!c.cb.on_scene_event || !c.alive())
+        return false;
+    HostContext ctx = context(*p, false);
+    OBCResult r = OBC_OK;
+    pluginhost::CallScope scope;
+    const int sig = pluginhost::FaultGuard::run(c.module, "on_scene_event", [&] { r = c.cb.on_scene_event(&ctx, p->self, event); });
+    guard(*p, "on_scene_event", r, sig);
+    return true;
+}
+
 void LiveScene::parameterChanged(InstanceRecord &p, int index)
 {
     if (!p.handle || !instanceOf(p.handle))

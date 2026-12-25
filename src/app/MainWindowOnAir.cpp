@@ -258,6 +258,13 @@ void MainWindow::exitOnAirUi()
     disconnect(m_onAirWorkspaceClick);
     m_onAirWorkspaceClick = {};
     m_topBar->setOnAir(false);
+    // Back in the workspace the editor shows what is on the renderer's main layer (a scene a
+    // control client loaded on air stays there), so it can be inspected and debugged.
+    if (auto *eb = qobject_cast<EngineBackend *>(m_engine.backend()); eb && eb->isConnected())
+        eb->send(QStringLiteral("RENDERER*MAIN_LAYER GET_OBJECT"), this, [this](const EngineReply &r) {
+            if (const auto h = reply::toHandle(r); h && !m_onAirUi)
+                m_engine.showRendererScene(*h);
+        });
     if (windowTitle().endsWith(QStringLiteral(" — ON AIR")))
         setWindowTitle(windowTitle().chopped(9));
     statusBar()->showMessage(tr("Back to the workspace"), 3000);
@@ -442,11 +449,29 @@ void MainWindow::runOnAirSelfTest(std::function<void()> done)
                     qInfo().noquote() << "automation: onair self-test HOLDING ON AIR" << results->join(QStringLiteral("; "));
                     return; // the test kills the editor (SA22, editor crash on air)
                 }
+                // 2c. A control client's scene on the main layer while on air (here a new one,
+                // put there by this connection as a 6100 client would).
+                auto onAirScene = std::make_shared<QString>();
+                auto layerBefore = std::make_shared<QString>();
+                eb->send(QStringLiteral("RENDERER*MAIN_LAYER GET_OBJECT"), this, [=](const EngineReply &g) {
+                    *layerBefore = reply::toHandle(g).value_or(QString());
+                });
+                eb->send(QStringLiteral("SCENE NEW \"\" \"\""), this, [=, this](const EngineReply &n) {
+                    *onAirScene = reply::toHandle(n).value_or(QString());
+                    if (!onAirScene->isEmpty())
+                        eb->send(QStringLiteral("RENDERER*MAIN_LAYER SET_OBJECT %1").arg(*onAirScene), this, [](const EngineReply &) {});
+                });
+                eb->send(QStringLiteral("MAIN VERSION"), this, [=, this](const EngineReply &) {
                 // 3. Back (the Workspace button, as a user clicks it): IS_ON_AIR 0 and the
                 // workspace exactly as before.
                 m_topBar->workspaceButton()->click();
                 pollUntil(this, 5000, [this] { return !m_onAirUi; }, [=, this](bool ok3) {
                     note(ok3, QStringLiteral("workspace page back"));
+                    pollUntil(this, 5000, [this, onAirScene] { return !onAirScene->isEmpty() && m_engine.sceneHandle() == *onAirScene; }, [=, this](bool shown) {
+                        note(shown, QStringLiteral("the main layer's scene %1 shown after off air (editor scene %2)").arg(*onAirScene, m_engine.sceneHandle()));
+                    // The renderer's main layer as it was (later tests check it).
+                    if (!layerBefore->isEmpty())
+                        eb->post(QStringLiteral("RENDERER*MAIN_LAYER SET_OBJECT %1").arg(*layerBefore));
                     QTimer::singleShot(500, this, [=, this] {
                         const QByteArray now = m_dm->saveState(kOnAirStateVersion);
                         note(now == workspace && m_dm->isVisible(), QStringLiteral("workspace restored exactly"));
@@ -473,6 +498,8 @@ void MainWindow::runOnAirSelfTest(std::function<void()> done)
                             });
                         });
                     });
+                    });
+                });
                 });
             });
         });

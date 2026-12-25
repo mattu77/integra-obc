@@ -72,6 +72,10 @@ public:
     void setTopLevelId(const QString &id) { m_topLevelId = id; }
     // The action shown is a group child (selected on the canvas): no shortcut field.
     void setChildMode(bool child);
+    // CT§13.3: the page editor of a playlist shows only the template part (no name, type,
+    // channel, tile or live rows); On Air keeps the field values editable.
+    void setPageMode(bool on);
+    bool pageMode() const { return m_pageMode; }
     // Notes C3b: how many other copies the action is linked with (the window counts);
     // the editor shows "Linked with N others" and Unlink (unlinkRequested).
     std::function<int(const QString &id)> linkCounter;
@@ -98,6 +102,9 @@ public:
     ScenePathEdit *templateSceneEdit() const { return m_tScene; }
     TemplateFieldsForm *fieldsForm() const { return m_fields; }
     QLabel *templateStatus() const { return m_tStatus; }
+    // CT§12.1: the Transition Logic line of a template; the Initialize page's master scene.
+    QLabel *tlInfoLabel() const { return m_tlInfo; }
+    ScenePathEdit *tlMasterEdit() const { return m_tlMaster; }
     QLabel *pickStatus() const { return m_pickStatus; }
     // Reads the scene's tree and opens the Pick dialog (the Pick… buttons); the dialog
     // while it is open.
@@ -132,6 +139,8 @@ signals:
     void edited();
     void liveToggled(bool on);
     void unlinkRequested(const QString &id);
+    // Read fields found the ControlObject's description (the page editor's Description takes it).
+    void descriptionRead(const QString &description);
 
 private:
     void build();
@@ -147,6 +156,7 @@ private:
     QString templateDirectorKey() const;
     void fillTemplateDirectors();
     void loadTemplateFields();
+    void updateTlRows();
     void onFieldValue(const QString &id, const QString &value);
     void onFieldLabel(const QString &id, const QString &label);
     void updateLiveRow();
@@ -155,6 +165,7 @@ private:
     bool m_has = false;
     bool m_loading = false;
     bool m_onAir = false;
+    bool m_pageMode = false;
     Action m_action;
     QStringList m_channels;
     DatabaseSession *m_db = nullptr;
@@ -255,6 +266,10 @@ private:
     QLabel *m_tStatus = nullptr;
     TemplateFieldsForm *m_fields = nullptr;
     int m_readGeneration = 0;
+    QFormLayout *m_tForm = nullptr;
+    QLabel *m_tlInfo = nullptr;
+    // Initialize Transition Logic
+    ScenePathEdit *m_tlMaster = nullptr;
     // Unknown
     QLabel *m_unknown = nullptr;
     QWidget *m_body = nullptr;

@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 
 namespace obc::control {
@@ -38,6 +39,7 @@ QString defaultColour(ActionType t)
     case ActionType::Template: return QStringLiteral("#2f4f8c");
     case ActionType::SceneOut: return QStringLiteral("#7a3d4f");
     case ActionType::Cleanup: return QStringLiteral("#8c3b2f");
+    case ActionType::TlInit: return QStringLiteral("#2f6f8c");
     case ActionType::Unknown: break;
     }
     return QStringLiteral("#55585c");
@@ -61,6 +63,7 @@ QString typeWord(ActionType t)
     case ActionType::Template: return QStringLiteral("template");
     case ActionType::SceneOut: return QStringLiteral("sceneOut");
     case ActionType::Cleanup: return QStringLiteral("cleanupRenderer");
+    case ActionType::TlInit: return QStringLiteral("tlInit");
     case ActionType::Unknown: break;
     }
     return {};
@@ -71,7 +74,7 @@ QList<ActionType> actionTypes()
     return {ActionType::SceneLoader, ActionType::SceneOut, ActionType::Template, ActionType::Director,
             ActionType::Visibility, ActionType::Transformation, ActionType::Text, ActionType::Image,
             ActionType::Alpha, ActionType::Omo, ActionType::Camera, ActionType::Cleanup,
-            ActionType::Command, ActionType::Group};
+            ActionType::TlInit, ActionType::Command, ActionType::Group};
 }
 
 bool usesContainer(ActionType t)
@@ -114,6 +117,7 @@ QString typeTitle(ActionType t)
     case ActionType::Template: return QStringLiteral("Template");
     case ActionType::SceneOut: return QStringLiteral("Scene Out");
     case ActionType::Cleanup: return QStringLiteral("Cleanup Renderer");
+    case ActionType::TlInit: return QStringLiteral("Initialize Transition Logic");
     case ActionType::Unknown: break;
     }
     return QStringLiteral("Unsupported");
@@ -243,6 +247,9 @@ Action Action::create(ActionType t, const QString &name)
     case ActionType::SceneOut:
         a.setStr("layer", QStringLiteral("MAIN_LAYER"));
         a.setFlag("allLayers", false);
+        break;
+    case ActionType::TlInit:
+        a.setStr("scene", QString()); // the master scene (CT§12.2)
         break;
     case ActionType::Cleanup:
     case ActionType::Group:
@@ -378,6 +385,12 @@ QByteArray Project::toJson() const
         list.append(t.toJson());
     }
     o.insert(QStringLiteral("tabs"), list);
+    if (!playlists.isEmpty()) {
+        QJsonArray pl;
+        for (const Playlist &x : playlists)
+            pl.append(x.toJson());
+        o.insert(QStringLiteral("playlists"), pl);
+    }
     o.insert(QStringLiteral("settings"), settings);
     return QJsonDocument(o).toJson(QJsonDocument::Indented);
 }
@@ -399,8 +412,10 @@ bool Project::fromJson(const QByteArray &bytes, QString *error)
     }
     Project p;
     p.extra = o;
-    for (const char *k : {"format", "version", "tabs", "settings"})
+    for (const char *k : {"format", "version", "tabs", "settings", "playlists"})
         p.extra.remove(QLatin1String(k));
+    for (const QJsonValue &v : o.value(QStringLiteral("playlists")).toArray())
+        p.playlists.append(Playlist::fromJson(v.toObject()));
     p.fileVersion = o.value(QStringLiteral("version")).toInt(kVersion);
     for (const QJsonValue &v : o.value(QStringLiteral("tabs")).toArray())
         p.tabs.append(Tab::fromJson(v.toObject()));
@@ -668,6 +683,250 @@ Project Project::createDefault()
     Project p;
     p.tabs.append(Tab{QStringLiteral("Actions"), {}, {}});
     return p;
+}
+
+// --- Playlists (CT§13) -------------------------------------------------------------------------
+
+Action Page::action() const
+{
+    Action a = Action::create(ActionType::Template, title());
+    a.id = id;
+    a.data = data;
+    a.channel = channel;
+    return a;
+}
+
+QString Page::title() const
+{
+    if (description.isEmpty())
+        return number;
+    return number.isEmpty() ? description : number + u' ' + description;
+}
+
+QJsonObject Page::toJson() const
+{
+    QJsonObject o = extra;
+    o.insert(QStringLiteral("id"), id);
+    o.insert(QStringLiteral("number"), number);
+    o.insert(QStringLiteral("description"), description);
+    o.insert(QStringLiteral("channel"), channel);
+    if (!group.isEmpty())
+        o.insert(QStringLiteral("group"), group);
+    if (duration > 0)
+        o.insert(QStringLiteral("duration"), duration);
+    o.insert(QStringLiteral("data"), data);
+    return o;
+}
+
+Page Page::fromJson(const QJsonObject &o)
+{
+    Page p;
+    p.extra = o;
+    for (const char *k : {"id", "number", "description", "channel", "group", "duration", "data"})
+        p.extra.remove(QLatin1String(k));
+    p.group = o.value(QStringLiteral("group")).toString();
+    p.duration = qMax(0.0, o.value(QStringLiteral("duration")).toDouble());
+    p.id = o.value(QStringLiteral("id")).toString();
+    if (p.id.isEmpty())
+        p.id = newId();
+    p.number = o.value(QStringLiteral("number")).toString();
+    p.description = o.value(QStringLiteral("description")).toString();
+    p.channel = o.value(QStringLiteral("channel")).toString();
+    p.data = o.value(QStringLiteral("data")).toObject();
+    return p;
+}
+
+QJsonObject PageGroup::toJson() const
+{
+    QJsonObject o = extra;
+    o.insert(QStringLiteral("id"), id);
+    o.insert(QStringLiteral("name"), name);
+    o.insert(QStringLiteral("collapsed"), collapsed);
+    return o;
+}
+
+PageGroup PageGroup::fromJson(const QJsonObject &o)
+{
+    PageGroup g;
+    g.extra = o;
+    for (const char *k : {"id", "name", "collapsed"})
+        g.extra.remove(QLatin1String(k));
+    g.id = o.value(QStringLiteral("id")).toString();
+    if (g.id.isEmpty())
+        g.id = newId();
+    g.name = o.value(QStringLiteral("name")).toString();
+    g.collapsed = o.value(QStringLiteral("collapsed")).toBool();
+    return g;
+}
+
+int Playlist::groupIndex(const QString &groupId) const
+{
+    for (int i = 0; i < groups.size(); ++i)
+        if (groups[i].id == groupId)
+            return i;
+    return -1;
+}
+
+PageGroup *Playlist::group(const QString &groupId)
+{
+    const int i = groupIndex(groupId);
+    return i < 0 ? nullptr : &groups[i];
+}
+
+const PageGroup *Playlist::group(const QString &groupId) const
+{
+    const int i = groupIndex(groupId);
+    return i < 0 ? nullptr : &groups[i];
+}
+
+const PageGroup *Playlist::findGroup(const QString &key) const
+{
+    if (const PageGroup *g = group(key))
+        return g;
+    for (const PageGroup &g : groups)
+        if (g.name == key)
+            return &g;
+    return nullptr;
+}
+
+int Playlist::indexOf(const QString &pageId) const
+{
+    for (int i = 0; i < pages.size(); ++i)
+        if (pages[i].id == pageId)
+            return i;
+    return -1;
+}
+
+Page *Playlist::page(const QString &pageId)
+{
+    const int i = indexOf(pageId);
+    return i < 0 ? nullptr : &pages[i];
+}
+
+const Page *Playlist::page(const QString &pageId) const
+{
+    const int i = indexOf(pageId);
+    return i < 0 ? nullptr : &pages[i];
+}
+
+const Page *Playlist::findPage(const QString &key) const
+{
+    if (const Page *p = page(key))
+        return p;
+    for (const Page &p : pages)
+        if (p.number == key)
+            return &p;
+    return nullptr;
+}
+
+QJsonObject Playlist::toJson() const
+{
+    QJsonObject o = extra;
+    o.insert(QStringLiteral("id"), id);
+    o.insert(QStringLiteral("name"), name);
+    o.insert(QStringLiteral("cursor"), cursor);
+    o.insert(QStringLiteral("advance"), advance);
+    QJsonArray list;
+    for (const Page &p : pages)
+        list.append(p.toJson());
+    o.insert(QStringLiteral("pages"), list);
+    if (!groups.isEmpty() || o.contains(QStringLiteral("groups"))) {
+        QJsonArray gl;
+        for (const PageGroup &g : groups)
+            gl.append(g.toJson());
+        o.insert(QStringLiteral("groups"), gl);
+    }
+    QJsonObject sort = sortExtra;
+    sort.insert(QStringLiteral("column"), sortColumn);
+    sort.insert(QStringLiteral("descending"), sortDescending);
+    o.insert(QStringLiteral("sort"), sort);
+    QJsonObject car = carouselExtra;
+    car.insert(QStringLiteral("duration"), carouselDuration);
+    car.insert(QStringLiteral("loop"), carouselLoop);
+    o.insert(QStringLiteral("carousel"), car);
+    return o;
+}
+
+Playlist Playlist::fromJson(const QJsonObject &o)
+{
+    Playlist p;
+    p.extra = o;
+    for (const char *k : {"id", "name", "cursor", "advance", "pages", "groups", "sort", "carousel"})
+        p.extra.remove(QLatin1String(k));
+    for (const QJsonValue &v : o.value(QStringLiteral("groups")).toArray())
+        p.groups.append(PageGroup::fromJson(v.toObject()));
+    p.sortExtra = o.value(QStringLiteral("sort")).toObject();
+    p.sortColumn = p.sortExtra.take(QStringLiteral("column")).toString();
+    p.sortDescending = p.sortExtra.take(QStringLiteral("descending")).toBool();
+    p.carouselExtra = o.value(QStringLiteral("carousel")).toObject();
+    const double dur = p.carouselExtra.take(QStringLiteral("duration")).toDouble(5.0);
+    p.carouselDuration = dur > 0 ? dur : 5.0;
+    p.carouselLoop = p.carouselExtra.take(QStringLiteral("loop")).toBool(true);
+    p.id = o.value(QStringLiteral("id")).toString();
+    if (p.id.isEmpty())
+        p.id = newId();
+    p.name = o.value(QStringLiteral("name")).toString();
+    p.cursor = o.value(QStringLiteral("cursor")).toString();
+    p.advance = o.value(QStringLiteral("advance")).toBool(true);
+    for (const QJsonValue &v : o.value(QStringLiteral("pages")).toArray())
+        p.pages.append(Page::fromJson(v.toObject()));
+    // A page of an unknown group is ungrouped; a group's pages are made consecutive (CT§13.1a).
+    for (Page &pg : p.pages)
+        if (!pg.group.isEmpty() && p.groupIndex(pg.group) < 0)
+            pg.group.clear();
+    {
+        QList<Page> ordered;
+        QSet<QString> done;
+        for (const Page &pg : std::as_const(p.pages)) {
+            if (pg.group.isEmpty()) {
+                ordered << pg;
+            } else if (!done.contains(pg.group)) {
+                done.insert(pg.group);
+                for (const Page &q : std::as_const(p.pages))
+                    if (q.group == pg.group)
+                        ordered << q;
+            }
+        }
+        p.pages = ordered;
+    }
+    if (!p.cursor.isEmpty() && p.indexOf(p.cursor) < 0)
+        p.cursor = p.pages.isEmpty() ? QString() : p.pages.first().id;
+    return p;
+}
+
+Playlist *Project::playlist(const QString &key)
+{
+    return const_cast<Playlist *>(std::as_const(*this).playlist(key));
+}
+
+const Playlist *Project::playlist(const QString &key) const
+{
+    for (const Playlist &p : playlists)
+        if (p.id == key)
+            return &p;
+    for (const Playlist &p : playlists)
+        if (p.name == key)
+            return &p;
+    return nullptr;
+}
+
+Page *Project::findPage(const QString &pageId, Playlist **owner)
+{
+    for (Playlist &pl : playlists)
+        if (Page *p = pl.page(pageId)) {
+            if (owner)
+                *owner = &pl;
+            return p;
+        }
+    return nullptr;
+}
+
+const Page *Project::findPage(const QString &pageId) const
+{
+    for (const Playlist &pl : playlists)
+        if (const Page *p = pl.page(pageId))
+            return p;
+    return nullptr;
 }
 
 } // namespace obc::control

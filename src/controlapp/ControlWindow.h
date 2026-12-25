@@ -38,6 +38,8 @@ class ActionCanvas;
 class ActionForm;
 class DatabaseSession;
 class LivePreview;
+class PlaylistRunner;
+class PlaylistView;
 
 class ControlWindow : public QMainWindow, public RestHost
 {
@@ -128,6 +130,18 @@ public:
     bool restOnAir() const override { return m_onAir; }
     bool restSetFields(const QString &actionId, const QHash<QString, QString> &values, QString *error) override;
     bool panelSetFields(const QString &actionId, const QHash<QString, QString> &values, QString *error) override;
+    // CT§13.5: the playlists over REST.
+    PlaylistRunner *restPlaylists() override { return m_runner; }
+    bool restSetPageFields(const QString &pageId, const QHash<QString, QString> &values, QString *error) override;
+    void restCursorSet(const QString &playlistId, const QString &pageId) override;
+
+    // CT§13: the Actions / Playlists tabs of the window; the Playlists tab and its runner.
+    QTabWidget *mainTabs() const { return m_main; }
+    PlaylistView *playlistView() const { return m_playlists; }
+    PlaylistRunner *playlistRunner() const { return m_runner; }
+    void showPlaylists(bool on);
+    // Settings → Playlist Keys….
+    void editPlaylistKeys();
 
     // Moves the action `id` (any depth, any tab) into the group `groupId` as its last
     // action, at the group's first free cell (the group grows when it is full); false
@@ -238,7 +252,10 @@ private:
     QAction *m_openWebAction = nullptr;
     QAction *m_liveAction = nullptr;
 
+    QTabWidget *m_main = nullptr; // Actions | Playlists
     QTabWidget *m_tabs = nullptr;
+    PlaylistRunner *m_runner = nullptr;
+    PlaylistView *m_playlists = nullptr;
     QList<ActionCanvas *> m_canvases;
     ActionForm *m_form = nullptr;
     QDockWidget *m_formDock = nullptr;
@@ -251,6 +268,8 @@ private:
     QAction *m_onAirAction = nullptr;
     QToolButton *m_onAirButton = nullptr; // red while on air
     bool m_formDockWasShown = true;       // the Action editor before On Air hid it
+    bool m_dockBeforePlaylists = true;    // the Action editor before the Playlists tab hid it
+    bool playlistsShown() const;
     int m_formDockWidth = 0;
     QMenu *m_addMenu = nullptr;
     QAction *m_addButton = nullptr;

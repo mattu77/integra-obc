@@ -233,7 +233,7 @@ for instance 1, `obc-renderer-<n>.conf` for the others). See [OBC Renderer](#ren
 | Port (TCP unless noted) | Program | Use |
 |---|---|---|
 | 6100 | OBC Renderer | the command port (control systems, OBC Control) |
-| 6999, 6998 | OBC Renderer | the editor's connection to an on-air renderer (`--gui-port`, `--gui-binary-port`); a renderer started by the editor uses free ports instead |
+| 6999, 6998 | OBC Renderer | the editor's connection to an on-air renderer (`--gui-port`, `--gui-binary-port`); a renderer started by the editor uses them too when they are free, otherwise free ports |
 | 7476 (UDP) | OBC Renderer | command feedback |
 | 19396, 19397 | OBC Database | the database protocol (naming service and server) |
 | 19399 | OBC Database | the web interface |

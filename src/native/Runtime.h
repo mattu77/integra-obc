@@ -99,6 +99,22 @@ struct ChannelId {
     QString joinedPath;
 };
 
+// Gives every list of channel ids (and their sub-channel lists) storage of its own.
+inline void detachChannelIds(QList<ChannelId> &ids)
+{
+    ids.detach();
+    for (ChannelId &id : ids) {
+        id.keys.detach();
+        detachChannelIds(id.subs);
+    }
+}
+inline void detachChannelIds(QHash<QString, QList<ChannelId>> &channels)
+{
+    channels.detach();
+    for (auto it = channels.begin(); it != channels.end(); ++it)
+        detachChannelIds(it.value());
+}
+
 // The copy-on-write unit of a container.
 struct ContainerData {
     Element el{0x0300};                          // the 0300 element
@@ -191,6 +207,9 @@ struct Container {
     {
         if (data.use_count() > 1) {
             data = std::make_shared<ContainerData>(*data);
+            // The copy's channel ids get storage of their own now: a later write to either copy
+            // must not detach the other's lists, which stage::channelsOf caches point into.
+            detachChannelIds(data->channels);
             data->version = nextVersion(); // (data, version) identifies the content (channel caches)
         }
         return *data;

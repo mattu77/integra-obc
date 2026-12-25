@@ -14,6 +14,7 @@
 #include <QPointer>
 #include <QFileInfo>
 #include <QHostInfo>
+#include <QTcpServer>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QRegularExpression>
@@ -401,6 +402,22 @@ void EngineBackend::retryConnect()
     connectNow();
 }
 
+namespace {
+bool standardPortsFree(int instance)
+{
+    const quint16 shift = instance > 1 ? quint16(10 * (instance - 1)) : 0;
+    for (quint16 port : {quint16(6100), quint16(6999), quint16(6998)}) {
+        // Both: on some platforms a wildcard bind succeeds next to a loopback listener.
+        for (const QHostAddress &a : {QHostAddress(QHostAddress::Any), QHostAddress(QHostAddress::LocalHost)}) {
+            QTcpServer probe;
+            if (!probe.listen(a, quint16(port + shift)))
+                return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
 void EngineBackend::spawnRenderer()
 {
     // SL§3.3: the hub login goes through a pipe, never the command line.
@@ -409,9 +426,14 @@ void EngineBackend::spawnRenderer()
     sp.renderer = sel.renderer;
     sp.instance = sel.instance;
     sp.extraArgs = sel.args;
-    sp.headless = qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen") || qEnvironmentVariableIntValue("OBC_SPAWN_HEADLESS") > 0
-               || m_private; // the user's own renderer keeps its console window and GPU view (SC§2)
-    sp.freePorts = sel.launch == EngineSelection::Launch::Always || m_spawnedOnce;
+    const bool automated = qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen") || qEnvironmentVariableIntValue("OBC_SPAWN_HEADLESS") > 0;
+    sp.headless = automated || m_private; // the user's own renderer keeps its console window and GPU view (SC§2)
+    // The user's renderer takes the standard ports (6100 for control clients, 6999 / 6998 for
+    // the editor, shifted by 10(n − 1) for instance n) whenever they are free, so control
+    // programs find it at the same port every time; free ports only when another renderer
+    // holds them, and always for private / automated (test) renderers.
+    sp.freePorts = m_private || automated
+                || ((sel.launch == EngineSelection::Launch::Always || m_spawnedOnce) && !standardPortsFree(sel.instance));
     const HubLogin &hub = hubLoginRef();
     sp.hub.password = hub.password;
     sp.hub.user = hub.user;

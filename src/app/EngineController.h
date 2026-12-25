@@ -142,6 +142,9 @@ public:
     // Switches the edited scene without a reload, keeping the current one in
     // memory (E§3.5): MAIN_LAYER SET_OBJECT, undo instance PUSH, re-reads.
     void switchToScene(const QString &handle);
+    // Shows a scene the renderer already has in memory (e.g. the one a control client put on
+    // the main layer while on air): shared, so never locked or closed by us.
+    void showRendererScene(const QString &handle);
     // Closes one of our scenes without saving: the active one is replaced by
     // another open scene (or a new one) first; a background scene is closed
     // directly (E§3.5). Shared scenes are only dropped from the list.

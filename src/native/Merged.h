@@ -19,6 +19,9 @@ bool isReference(const Container &k);
 // A container that holds a merged geometry with its tree in the live model
 // (embedded, or the tree instance of a reference; MS§2 `UNGROUP`).
 bool hasTree(const Container &k);
+// A Transition Logic object a Toggle loaded (`OBC_TL_OBJECT`, TL§1.6): it and its directors are not
+// stored with the scene.
+bool isTransient(const Container &k);
 
 // The header of a geometry object 0581 (S§8.2) and the lists every object ends with (ES§6.6).
 Element geometryHeader(const QString &name, quint32 kind);

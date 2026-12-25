@@ -20,6 +20,7 @@ enum class ActionType {
     Command, SceneLoader, Director, Group,
     Visibility, Transformation, Text, Image, Alpha, Omo, Camera, Template,
     SceneOut, Cleanup,
+    TlInit, // CT§12.2 Initialize Transition Logic
     Unknown
 };
 
@@ -118,12 +119,79 @@ struct Tab
     static Tab fromJson(const QJsonObject &o);
 };
 
+// CT§13: a page of a playlist = a template with its own values (the data of a Template action),
+// a page number, a description and an optional channel ("" = Program).
+struct Page
+{
+    QString id;
+    QString number;
+    QString description;
+    QString channel;
+    QString group;       // CT§13.1a: the id of the page's group ("" = none)
+    double duration = 0; // CT§13.1c: seconds on air in a carousel (0 = the playlist's default)
+    QJsonObject data;  // a Template action's data (scene, fields, values, tl …)
+    QJsonObject extra; // unknown keys
+
+    // The Template action the executor runs for this page (its id = the page's id, so states
+    // follow the page).
+    Action action() const;
+    QString title() const; // "1001 Anna Smith"
+    QJsonObject toJson() const;
+    static Page fromJson(const QJsonObject &o);
+};
+
+// CT§13.1a: a group of pages of a playlist (one level; its pages are consecutive in the list).
+struct PageGroup
+{
+    QString id;
+    QString name;
+    bool collapsed = false;
+    QJsonObject extra;
+
+    QJsonObject toJson() const;
+    static PageGroup fromJson(const QJsonObject &o);
+};
+
+// CT§13.1: an ordered list of pages with a cursor (the page the next Take takes).
+struct Playlist
+{
+    QString id;
+    QString name;
+    QString cursor;      // a page id ("" = none)
+    bool advance = true; // Advance after Take
+    QList<Page> pages;   // the stored order (a group's pages consecutive)
+    QList<PageGroup> groups;
+    // CT§13.1b: the column the list is shown sorted by ("" = the stored order) and its direction.
+    QString sortColumn;
+    bool sortDescending = false;
+    // CT§13.1c: the carousel's default seconds per page and whether it starts again after the last.
+    double carouselDuration = 5.0;
+    bool carouselLoop = true;
+    QJsonObject sortExtra, carouselExtra; // unknown keys of `sort` and `carousel`
+    QJsonObject extra;
+
+    int groupIndex(const QString &groupId) const;
+    PageGroup *group(const QString &groupId);
+    const PageGroup *group(const QString &groupId) const;
+    // A group by id, else by name (the first).
+    const PageGroup *findGroup(const QString &key) const;
+
+    int indexOf(const QString &pageId) const;
+    Page *page(const QString &pageId);
+    const Page *page(const QString &pageId) const;
+    // A page by id, else by number (the first).
+    const Page *findPage(const QString &key) const;
+    QJsonObject toJson() const;
+    static Playlist fromJson(const QJsonObject &o);
+};
+
 struct Project
 {
     static constexpr int kVersion = 1;
     static constexpr const char *kFormat = "obc-control-project";
 
     QList<Tab> tabs;
+    QList<Playlist> playlists; // CT§13
     QJsonObject settings; // CT§9 project settings (none used in C1; kept)
     QJsonObject extra;
     int fileVersion = kVersion;
@@ -146,6 +214,12 @@ struct Project
     QList<const Action *> allActions() const;
 
     static Project createDefault(); // one empty tab
+
+    // CT§13: a playlist by id, else by name (the first); a page of any playlist by its id.
+    Playlist *playlist(const QString &key);
+    const Playlist *playlist(const QString &key) const;
+    Page *findPage(const QString &pageId, Playlist **owner = nullptr);
+    const Page *findPage(const QString &pageId) const;
 };
 
 // Linked actions (CT§2, notes C3b).
