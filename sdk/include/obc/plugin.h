@@ -1,4 +1,4 @@
-/* OBC Plugin SDK: the C ABI, version 1.21 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
+/* OBC Plugin SDK: the C ABI, version 1.22 (specs/plugins/sdk/api.md, cited SKA§n; 1.1 appends the DATA
  * table, OBCCallbacks.on_data / adjust_texture and OBC_CLASS_ADJUST_CHILDREN, SKA§13; 1.2 appends the
  * per-character text interface, TEXT version 2, SKA§14 / SK-Q22; 1.3 appends the draw-time colour hook
  * adjust_color and the SCEN version 3 tree edits (copy_node, remove_node, set_name, add_function),
@@ -26,8 +26,12 @@
  * material alpha, GSTG version 3; no struct changed), SKA§31 / MTX§6; 1.20 appends the class flag
  * OBC_CLASS_STAGE_ALPHA (a shader stage that lowers the drawing's alpha), SKA§32 / PSH§0.1; 1.21 appends the
  * scene event OBC_EVENT_ADDED and the push-button keys (a key on a PUSHBUTTON parameter's animation channel
- * calls on_button when a director run passes it; no struct changed), SKA§33 / TL§6.1; 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
- * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.20 keep loading).
+ * calls on_button when a director run passes it; no struct changed), SKA§33 / TL§6.1; 1.22 appends the
+ * particle draw service PRTC (OBCParticleApi, OBCParticle, OBCParticleSettings), the per-frame simulation
+ * callback OBCCallbacks.simulate (OBCSimStep), SCEN version 12 (function_instances) and the RENDERER_SHADER kind,
+ * SKA§34; 1.23 appends SCEN version 13 (geometry_outline: another container's mesh boundary), SKA§35;
+ * 1.15 appends DATA version 4 (the shared-memory maps: shm_subscribe, shm_unsubscribe_all,
+ * shm_set, shm_get) and OBC_DATA_SHARED_MEMORY, SKA§27 / PB4N; modules built for 1.0 … 1.22 keep loading).
  *
  * Plain C99, includes only <stdint.h> and <stddef.h>. A plugin module exports exactly
  * the three entry points of SKA§1 and talks to the host only through the interface
@@ -47,7 +51,7 @@ extern "C" {
 #endif
 
 #define OBC_PLUGIN_ABI_MAJOR 1
-#define OBC_PLUGIN_ABI_MINOR 21
+#define OBC_PLUGIN_ABI_MINOR 23
 #define OBC_ABI_VERSION(maj, min) (((uint32_t)(maj) << 16) | (uint32_t)(min))
 #define OBC_MAKE_VERSION(maj, min, patch) (((uint32_t)(maj) << 16) | ((uint32_t)(min) << 8) | (uint32_t)(patch))
 #ifndef OBC_VERSION /* the OBC sources define their own release string under this name */
@@ -125,6 +129,7 @@ typedef struct OBCHost {
 #define OBC_IFACE_GPU OBC_FOURCC('G', 'P', 'U', '_')       /* SKA§10.3 OBCGpuApi */
 #define OBC_IFACE_GPU_STAGE OBC_FOURCC('G', 'S', 'T', 'G') /* SKA§10.2 OBCGpuStageApi */
 #define OBC_IFACE_DATA OBC_FOURCC('D', 'A', 'T', 'A')      /* SKA§13  OBCDataApi (ABI 1.1) */
+#define OBC_IFACE_PRTC OBC_FOURCC('P', 'R', 'T', 'C')      /* SKA§34  OBCParticleApi (ABI 1.22) */
 
 typedef struct OBCModuleInfo {
     uint32_t struct_size;
@@ -152,7 +157,7 @@ enum OBCPluginKind {
     OBC_KIND_CONTAINER_FUNCTION = 2, /* container function list (030C) */
     OBC_KIND_SCENE_FUNCTION = 3,     /* scene function list (0690) */
     OBC_KIND_SHADER = 4,             /* classic container shader slot (0335) */
-    OBC_KIND_RENDERER_SHADER = 5,    /* reserved */
+    OBC_KIND_RENDERER_SHADER = 5,    /* ABI 1.22: the V4 container's material slot (SKA§34.4); draws through PRTC */
     OBC_KIND_GEOMETRY_MODIFIER = 6,  /* reserved */
     OBC_KIND_CAMERA_FUNCTION = 7,    /* reserved */
     OBC_KIND_LIGHT_FUNCTION = 8,     /* reserved */
@@ -195,6 +200,7 @@ struct OBCMeshBuilder;
 struct OBCStageParams;
 struct OBCGpuCtx;
 struct OBCParamDesc;
+struct OBCSimStep;
 
 typedef struct OBCCallbacks {
     uint32_t struct_size;
@@ -235,6 +241,12 @@ typedef struct OBCCallbacks {
        own (the classic pipeline's plain white drawing, PB4C§4): rgb replaces the colour, a multiplies
        the opacity. Starts as 1 1 1 1; not called for containers with a material or in V4 (SKA§15). */
     void (*adjust_color)(OBCCtx *ctx, const void *self, OBCNode owner, OBCColor *color);
+    /* ABI 1.22, GEOMETRY and RENDERER_SHADER kinds: the simulation (SKA§34.2), called once per drawn field
+       after the function pass (animated parameters and the container functions' values are current) and
+       before drawing, on the scene's evaluation thread: run `s->steps` steps of `s->dt` (OBCSimStep). A
+       GEOMETRY class with simulate may leave build_geometry NULL: it draws what it publishes through
+       PRTC. Writes apply at once (as in on_button). */
+    OBCResult (*simulate)(OBCCtx *ctx, void *self, const struct OBCSimStep *s);
 } OBCCallbacks;
 
 typedef struct OBCClassDesc {
@@ -613,6 +625,18 @@ typedef struct OBCSceneApi {
        point lies behind a perspective camera. Not recorded. */
     double (*frame_aspect)(OBCCtx *c);
     OBCResult (*frame_position)(OBCCtx *c, const OBCVec3 *world, double *out_xy);
+    /* --- version 12 (ABI 1.22, SKA§34.3) ---
+       The container-function instances of class `class_name` in the whole scene, in tree order (pre-order,
+       a container's own list in stored order): the first `capacity` into `out` (may be NULL with capacity
+       0); returns how many there are. Their containers: `owner`, their boxes `box` / `geometry_box`, their
+       transforms `world_matrix`, their parameters PARM.block_of. Records the answer (the gate). */
+    uint32_t (*function_instances)(OBCCtx *c, OBCStr class_name, OBCInstance *out, uint32_t capacity);
+    /* --- version 13 (ABI 1.23, SKA§35) ---
+       The boundary of n's geometry: the mesh edges that belong to exactly one triangle (vertices joined by
+       position), in n's object space, as point pairs: segment k is out[2k] → out[2k + 1]. The first
+       `capacity` segments into `out` (may be NULL with capacity 0); returns how many there are (0: no mesh,
+       a text, or a closed surface). Records the answer (the gate). */
+    uint32_t (*geometry_outline)(OBCCtx *c, OBCNode n, OBCVec3 *out, uint32_t capacity);
 } OBCSceneApi;
 
 /* ABI 1.7 (SKA§19): an override of a container's classic texture (OBCSceneApi.set_texture_override). */
@@ -910,6 +934,100 @@ typedef struct OBCDataApi {
     OBCResult (*shm_set)(OBCCtx *c, uint32_t scope, OBCStr key, OBCStr value);
     obc_bool (*shm_get)(OBCCtx *c, uint32_t scope, OBCStr key, OBCStr *out);
 } OBCDataApi;
+
+/* --- SKA§34 particles (ABI 1.22) ---------------------------------------------------------------
+   A GEOMETRY or RENDERER_SHADER instance simulates in OBCCallbacks.simulate and publishes a particle set per
+   frame; the host draws it on the instance's container as camera-facing or planar quads, instanced, in the
+   scene's pipeline (V3: the container's classic material, texture and shader stage; V4: unlit, colour ×
+   the set's texture). The set stays drawn until the next publish or clear. */
+enum OBCSimFlags {
+    OBC_SIM_RESET = 1u << 0,  /* start over first (the scene was loaded or rewound, a reset button, a new
+                                 instance): restore the initial state, run the class's own preroll, then
+                                 the `steps` */
+    OBC_SIM_OFFLINE = 1u << 1 /* offline and test renders: the steps are exact (state(t) = reset + preroll
+                                 + round(t · field_rate) steps), deterministic */
+};
+
+typedef struct OBCSimStep {
+    uint32_t struct_size;
+    uint32_t flags;     /* OBCSimFlags */
+    uint32_t steps;     /* steps to run, each `dt`: live 0 … 4 (a view drawing slower than the field rate
+                           catches up with at most 4 per field, then slows down), offline any count;
+                           0 with OBC_SIM_RESET: restart only */
+    uint32_t _pad0;
+    double dt;          /* seconds per step: 1 / field_rate */
+    double field_rate;  /* steps per second (the output's field rate) */
+    double time;        /* simulated seconds since the last reset, after these steps */
+    uint64_t field;     /* steps since the last reset, after these steps */
+} OBCSimStep;
+
+enum OBCParticleSpace {
+    OBC_PARTICLES_LOCAL = 0, /* positions in the container's space: the set follows the container */
+    OBC_PARTICLES_WORLD = 1  /* positions in world space: later container moves do not move them */
+};
+
+enum OBCParticleBillboard {
+    OBC_BILLBOARD_PLANE_XY = 0, /* a quad in the space's XY plane (rotation about Z) */
+    OBC_BILLBOARD_PLANE_XZ = 1, /* a quad in the space's XZ plane (rotation about Y) */
+    OBC_BILLBOARD_CAMERA = 2    /* a quad facing the camera (rotation about the view axis) */
+};
+
+enum OBCParticleFlags {
+    OBC_PARTICLES_SORT = 1u << 0,          /* drawn back to front (by view depth) */
+    OBC_PARTICLES_DEPTH_WRITE = 1u << 1,   /* the quads write depth (the depth test is always on) */
+    OBC_PARTICLES_PREMULTIPLIED = 1u << 2, /* V4: the texture's colour is premultiplied by its alpha */
+    OBC_PARTICLES_SRGB = 1u << 3           /* V4: the texture is sRGB-encoded (decoded before blending) */
+};
+
+typedef struct OBCParticle {   /* 64 bytes */
+    float x, y, z;             /* the centre, in the set's space */
+    float rotation;            /* radians, counter-clockwise about the quad's normal */
+    float width, height;       /* full sizes, in the set's units (the container's or the world's) */
+    float random;              /* a per-particle random value 0 … 1 (the stage's particle.x) */
+    float life;                /* normalised age 0 (birth) … 1 (death) (particle.y) */
+    float r, g, b, a;          /* colour and opacity, 0 … 1, straight alpha; V4 linear, V3 as the classic vertex colour */
+    uint32_t tile;             /* atlas tile, row-major from the top-left (tiles_h × tiles_v; taken modulo) */
+    float age;                 /* seconds since birth (particle.z) */
+    uint32_t index;            /* birth index (the stage's particle.w, modulo 2^24) */
+    float _reserved;           /* 0 */
+} OBCParticle;
+
+typedef struct OBCParticleSettings {
+    uint32_t struct_size;
+    uint32_t space;            /* OBCParticleSpace */
+    uint32_t billboard;        /* OBCParticleBillboard */
+    uint32_t flags;            /* OBCParticleFlags */
+    uint32_t tiles_h, tiles_v; /* the texture atlas (0 counts as 1) */
+    float alpha_threshold;     /* > 0: fragments whose alpha is below it are discarded (alpha mask) */
+    uint32_t _pad0;
+    OBCImage image;            /* V4: the texture (ASST.resolve_image of an IMAGE parameter); 0: none (white).
+                                  V3 draws the container's own classic texture and ignores it */
+} OBCParticleSettings;
+
+#define OBC_PARTICLES_MAX 1048576u
+
+typedef struct OBCParticleApi {
+    uint32_t struct_size, version;
+    /* A host buffer for the calling instance's next set, room for `capacity` particles (at most
+       OBC_PARTICLES_MAX; NULL beyond, or for a kind other than GEOMETRY / RENDERER_SHADER). Valid until
+       publish, clear or the end of the callback; its contents are undefined (fill what you publish). */
+    OBCParticle *(*begin)(OBCCtx *c, uint32_t capacity);
+    /* The first `count` particles of the begun buffer become the set drawn from the next frame on, with
+       `s` (copied). OBC_ERR_INVALID_ARG: no buffer begun or count > capacity. */
+    OBCResult (*publish)(OBCCtx *c, uint32_t count, const OBCParticleSettings *s);
+    void (*clear)(OBCCtx *c);  /* nothing drawn until the next publish */
+    /* Asks for OBC_SIM_RESET with the calling instance's next simulate (a Reset button; after a change that
+       invalidates the state). */
+    void (*request_reset)(OBCCtx *c);
+    /* Runs fn(user, begin, end) over [0, count) in chunks of `chunk` (0: one per worker) on the host's
+       particle worker pool, the calling thread taking part; returns when all are done. Chunks run
+       concurrently and in any order: fn must only touch its own range (plus read-only shared data) and
+       must not call the host. Serial when the pool has no worker or when called from inside a chunk.
+       Each chunk is fault-guarded: OBC_ERR_GENERIC when one faulted. Allowed in simulate (and any
+       callback with a context). */
+    OBCResult (*parallel_for)(OBCCtx *c, uint32_t count, uint32_t chunk, void (*fn)(void *user, uint32_t begin, uint32_t end),
+                              void *user);
+} OBCParticleApi;
 
 /* --- SKA§1 entry points (the only exported symbols) ------------------------------------ */
 OBC_PLUGIN_EXPORT uint32_t obc_plugin_abi(void);

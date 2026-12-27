@@ -6,6 +6,7 @@
 
 #include "Camera.h"
 #include "Geometry.h"
+#include "Particles.h"
 #include "Plugin.h"
 #include "RenderMath.h"
 #include "V4Settings.h"
@@ -238,6 +239,11 @@ struct DrawItem {
     // for whoever asks (shadow maps, the pre-pass).
     std::shared_ptr<const SharpMesh> sharp;
     bool sharpOpaque = false;
+    // A particle set (SDK ABI 1.22, SKA§34.1): the renderer draws its quads instanced in place of `mesh`
+    // (which is empty). V3: with the container's classic material, texture and shader stage; V4: unlit,
+    // colour × the set's texture. A WORLD-space set has an identity `world`. Blended, depth tested, its
+    // depth written with its colour when the set asks (OBC_PARTICLES_DEPTH_WRITE).
+    std::shared_ptr<const ParticleSet> particles;
     // A V4 text drawn as a texture (TV§7.1 "Draw as Texture", OffscreenText.h): `mesh` is the
     // rectangle and `texture` the picture of the text.
     bool textPicture = false;

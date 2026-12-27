@@ -23,7 +23,7 @@ QString treePosWord(TreePos p); // TOP, BOTTOM, RIGHT, LEFT
 struct PropertySource {
     // MediaAsset: a Live or Clip channel `BUILT_IN*IMAGE*LIVE<n>` / `…*CLIP<n>` (LI§2.1, CL§1.4), applied as a texture.
     // Shader: a classic shader plugin `BUILT_IN*SHADER*<Name>` (specs/plugins/shaders.md PSH§2.5).
-    enum class Kind { Geometry, Function, Shader, BuiltIn, MaterialDefinition, MediaAsset, Unsupported };
+    enum class Kind { Geometry, Function, Shader, RendererShader, BuiltIn, MaterialDefinition, MediaAsset, Unsupported };
     Kind kind = Kind::Unsupported;
     QString id;          // catalogue id: "BUILT_IN*GEOM*Cube", "BUILT_IN*FUNCTION*BoundingBox", "ALPHA",
                          // "MATERIAL_DEFINITION*RenderSystemMaterialPBR"

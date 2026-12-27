@@ -253,7 +253,23 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
     // indices are rewritten through the map.
     QList<Holder> holders;
     collectHolders(&root, nullptr, holders);
-    QSet<codec::AssetId> used;
+    // Plugin IMAGE parameters stored as the uuid text (`062C "<uuid>"`) name their image without a holder;
+    // the reference list keeps it (b4b §8: DisplacementMap's image [V]).
+    QList<codec::AssetId> imageParams;
+    std::function<void(const Element &)> collectImageParams = [&](const Element &e) {
+        for (const Element &k : e.children) {
+            if (k.id == 0x062C && k.children.empty()) {
+                const QString t = getString(&k).trimmed();
+                bool okId = false;
+                const codec::AssetId id = t.startsWith(u'<') ? codec::AssetId::parse(t, &okId) : codec::AssetId();
+                if (okId && !imageParams.contains(id))
+                    imageParams.append(id);
+            }
+            collectImageParams(k);
+        }
+    };
+    collectImageParams(root);
+    QSet<codec::AssetId> used(imageParams.cbegin(), imageParams.cend());
     for (const Holder &hd : holders) {
         const quint32 old = el::u32(hd.el->payload().mid(hd.offset, 4));
         if (old < quint32(s.references.size()))
@@ -305,6 +321,8 @@ codec::AssetItem buildItem(Commands &cmd, Scene &s, QStringList *notSaved)
         np.replace(hd.offset, 4, u32Bytes(quint32(indexOf(s.references[int(old)]))));
         h->setPayload(np);
     }
+    for (const codec::AssetId &id : std::as_const(imageParams))
+        indexOf(id);
     codec::AssetItem item = s.stored;
     item.type = 48;
     item.setUnitStream("Data", codec::ElementStream::serialize(root));

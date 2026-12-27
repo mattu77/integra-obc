@@ -141,6 +141,7 @@ private:
     bool m_dirty = true;       // the scene must be re-evaluated and its pass re-rendered
     bool m_overlayDirty = true;
     bool m_wasRunning = false;
+    bool m_particles = false; // the shown scene simulates particles on the wall clock
     int m_settle = 0;          // further scene passes of a still frame that reads its history (SSR, R4P§2)
     bool m_continuous = false; // the scene pass reseeds its noise every frame (SSR, TAA): a still view keeps drawing
     QSize m_lastPixels;

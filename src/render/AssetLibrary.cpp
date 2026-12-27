@@ -48,6 +48,7 @@ std::optional<codec::AssetItem> itemFromBlobFile(const QString &path, QString *e
 
 void AssetLibrary::addItem(const codec::AssetItem &item)
 {
+    ++m_generation;
     // A changed item replaces its decoded image (a library copied from
     // another one keeps the images of unchanged items).
     if (auto it = m_items.constFind(item.id); it != m_items.cend() && (it->checksum != item.checksum || it->units.size() != item.units.size())) {

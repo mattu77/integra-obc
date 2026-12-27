@@ -8,7 +8,7 @@
 #include "abi_asserts.h"
 
 static_assert(sizeof(OBCVertex) == 48, "OBCVertex is the renderer's vertex");
-static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10015u, "ABI 1.21");
+static_assert(OBC_ABI_VERSION(OBC_PLUGIN_ABI_MAJOR, OBC_PLUGIN_ABI_MINOR) == 0x10017u, "ABI 1.23");
 // ABI 1.1 only appends (SKA§13): the 1.0 callback table is the prefix of the 1.1 one.
 static_assert(offsetof(OBCCallbacks, on_data) == 160, "OBCCallbacks of ABI 1.0 ended at 160 bytes");
 // ABI 1.2 only appends (SKA§14): TEXT version 1 is the prefix of version 2.
@@ -27,7 +27,7 @@ static_assert(OBC_STAGE_TEMPLATE_VERSION >= 2, "stage template 2");
 // ABI 1.18 only appends (SKA§30): stage template 3, the texel hook (no struct changed; GSTG version 2).
 static_assert(OBC_STAGE_TEMPLATE_VERSION >= 3, "stage template 3");
 // ABI 1.19 only appends (SKA§31): stage template 4, the classic texture units (no struct changed; GSTG version 3).
-static_assert(OBC_STAGE_TEMPLATE_VERSION == 4, "stage template 4");
+static_assert(OBC_STAGE_TEMPLATE_VERSION == 5, "stage template 5");
 // ABI 1.7 only appends (SKA§19): SCEN version 4 is the prefix of version 5; the stored FILE / DROPDOWN kinds.
 static_assert(offsetof(OBCSceneApi, set_texture_override) == 384, "OBCSceneApi of ABI 1.5 … 1.6 ended at 384 bytes");
 static_assert(OBC_PARAM_STORED_FILE == 7 && OBC_PARAM_STORED_DROPDOWN == 31 && OBC_PF_INT32_STRICT == 128, "stored kinds 7 / 31");
@@ -37,6 +37,13 @@ static_assert(OBC_CLASS_OWN_INFO == 128 && OBC_PF_INT32_WRAP == 256, "own INFO e
 static_assert(OBC_CLASS_STAGE_ALPHA == 256, "stage lowers alpha");
 // ABI 1.21 only appends (SKA§33): the scene event OBC_EVENT_ADDED (no struct changed).
 static_assert(OBC_EVENT_ADDED == 5, "added by a client");
+// ABI 1.22 only appends (SKA§34): the 1.21 callback table and SCEN version 11 are prefixes; PRTC is new.
+static_assert(offsetof(OBCCallbacks, simulate) == 184, "OBCCallbacks of ABI 1.3 … 1.21 ended at 184 bytes");
+static_assert(offsetof(OBCSceneApi, function_instances) == 472, "OBCSceneApi of ABI 1.17 … 1.21 ended at 472 bytes");
+static_assert(sizeof(OBCParticle) == 64, "one particle record is 64 bytes");
+static_assert(sizeof(OBCSimStep) == 48 && offsetof(OBCParticle, r) == 32 && offsetof(OBCParticle, tile) == 48, "OBCSimStep and the particle record (ParticleSystemCore Instance order)");
+// ABI 1.23 only appends (SKA§35): SCEN version 12 is the prefix of version 13 (geometry_outline).
+static_assert(offsetof(OBCSceneApi, geometry_outline) == 480, "OBCSceneApi of ABI 1.22 ended at 480 bytes");
 // ABI 1.9 only appends (SKA§21): SCEN version 5 is the prefix of version 6 (set_image_property).
 static_assert(offsetof(OBCSceneApi, set_image_property) == 408, "OBCSceneApi of ABI 1.7 … 1.8 ended at 408 bytes");
 // ABI 1.10 only appends (SKA§22): SCEN version 6 is the prefix of version 7 (location), CMND version 1 of version 2.

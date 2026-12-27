@@ -699,7 +699,7 @@ OBCResult PluginHost::regAddClass(const OBCRegistrar *r, const OBCClassDesc *d, 
     const uint32_t kind = c->kind;
     if (kind < OBC_KIND_GEOMETRY || kind > OBC_KIND_IMAGE)
         why = QStringLiteral("kind %1 unknown").arg(kind);
-    else if (kind > OBC_KIND_SHADER)
+    else if (kind > OBC_KIND_RENDERER_SHADER)
         why = QStringLiteral("kind not supported by this host");
     else if (!validName(c->name))
         why = QStringLiteral("invalid name \"%1\"").arg(c->name);
@@ -758,7 +758,7 @@ OBCResult PluginHost::regAddClass(const OBCRegistrar *r, const OBCClassDesc *d, 
     }
     if (why.isEmpty()) {
         const OBCCallbacks &cb = c->cb;
-        const bool geometry = kind == OBC_KIND_GEOMETRY, shader = kind == OBC_KIND_SHADER;
+        const bool geometry = kind == OBC_KIND_GEOMETRY, shader = kind == OBC_KIND_SHADER, rendererShader = kind == OBC_KIND_RENDERER_SHADER;
         const bool function = kind == OBC_KIND_CONTAINER_FUNCTION || kind == OBC_KIND_SCENE_FUNCTION;
         if (!geometry && (cb.build_geometry || cb.bounding_box))
             why = QStringLiteral("a callback its kind cannot have: build_geometry");
@@ -768,8 +768,10 @@ OBCResult PluginHost::regAddClass(const OBCRegistrar *r, const OBCClassDesc *d, 
             why = QStringLiteral("a callback its kind cannot have: adjust_*");
         else if (!shader && cb.shade)
             why = QStringLiteral("a callback its kind cannot have: shade");
-        else if (geometry && !cb.build_geometry)
-            why = QStringLiteral("GEOMETRY without build_geometry");
+        else if (cb.simulate && !geometry && !rendererShader)
+            why = QStringLiteral("a callback its kind cannot have: simulate"); // ABI 1.22 (SKA§34.2)
+        else if (geometry && !cb.build_geometry && !cb.simulate)
+            why = QStringLiteral("GEOMETRY without build_geometry"); // a particle geometry (simulate) publishes through PRTC
         else if (shader && !cb.shade)
             why = QStringLiteral("SHADER without shade");
         else if (cb.gpu_hooks & ~uint32_t(OBC_HOOK_CONTAINER_STAGE))
@@ -852,7 +854,8 @@ const ClassRecord *PluginHost::findClass(uint32_t kind, QStringView name) const
 
 const ClassRecord *PluginHost::findAnyKind(QStringView name) const
 {
-    for (uint32_t k : {uint32_t(OBC_KIND_GEOMETRY), uint32_t(OBC_KIND_CONTAINER_FUNCTION), uint32_t(OBC_KIND_SCENE_FUNCTION), uint32_t(OBC_KIND_SHADER)})
+    for (uint32_t k : {uint32_t(OBC_KIND_GEOMETRY), uint32_t(OBC_KIND_CONTAINER_FUNCTION), uint32_t(OBC_KIND_SCENE_FUNCTION), uint32_t(OBC_KIND_SHADER),
+                       uint32_t(OBC_KIND_RENDERER_SHADER)})
         if (const ClassRecord *c = findClass(k, name))
             return c;
     return nullptr;

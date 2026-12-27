@@ -822,11 +822,17 @@ std::optional<Commands::ChannelSpec> Commands::specForName(Container &k, QString
             return ChannelSpec{3, 0x02D0, name, name};
         return std::nullopt;
     }
-    // Plugin parameters (GEOM, FUNCTION*<N>, SHADER).
+    // Plugin parameters (GEOM, FUNCTION*<N>, SHADER, RENDERER_SHADER_PLUGIN: the V4 material's plugin, SKA§34.4).
     Element *c = const_cast<Element *>(&k.get().el);
+    const bool renderer = owner == QLatin1String("RENDERER_SHADER_PLUGIN");
     const QString plugin = owner == QLatin1String("GEOM") ? model::geometryPluginName(c)
-                           : owner == QLatin1String("SHADER") ? getString(path(c, {0x0335, 0x0A80, 0x0623})) : owner.mid(9);
-    const QString kindName = owner == QLatin1String("GEOM") ? QStringLiteral("GEOM") : owner == QLatin1String("SHADER") ? QStringLiteral("SHADER") : QStringLiteral("FUNCTION");
+                           : owner == QLatin1String("SHADER") ? getString(path(c, {0x0335, 0x0A80, 0x0623}))
+                           : renderer                          ? getString(kid(model::rendererShaderPlugin(c), 0x0623))
+                                                               : owner.mid(9);
+    const QString kindName = owner == QLatin1String("GEOM") ? QStringLiteral("GEOM")
+                             : owner == QLatin1String("SHADER") ? QStringLiteral("SHADER")
+                             : renderer                          ? QStringLiteral("RENDERER_SHADER")
+                                                                 : QStringLiteral("FUNCTION");
     const PluginClass *cls = catalog().plugin(kindName, plugin);
     if (!cls)
         return std::nullopt;

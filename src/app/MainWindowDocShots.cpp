@@ -15,6 +15,7 @@
 #include "engine/CommandBackend.h"
 #include "model/SceneSession.h"
 #include "model/TreeCommands.h"
+#include "model/PluginEditorModel.h"
 #include "props/EditorPages.h"
 #include "model/StageSession.h"
 #include "model/ScriptSession.h"
@@ -321,8 +322,26 @@ void MainWindow::saveDocShots(const QString &dir, std::function<void()> done)
         const int bottom = content->mapTo(root, QPoint(0, 0)).y() + content->sizeHint().height() + 10;
         return pm.copy(0, 0, pm.width(), std::min(pm.height(), bottom));
     };
-    auto shotPage = [this, steps, made, save, cropTo, floatDock](const QString &shot, const QString &container,
-                                                                const QString &path) {
+    // `tab`: a custom page's tab shown for the picture (PluginPageLayout), -1 for none.
+    // `values`: parameters set through the page's model before the picture (a Modern renderer
+    // shader lives on the material definition, not at the container's location).
+    // The uuid of a demo image (the value an image dropped from the Asset View gives a plugin IMAGE slot):
+    // `{demoImage}` in shotPage's values.
+    auto demoImage = std::make_shared<QString>();
+    steps->append({0, [this, demoImage] {
+                       m_gh.resolveFolderPath(QStringLiteral("/Demo/images"), this, [this, demoImage](const gh::GhError &e, gh::GhUuid folder) {
+                           if (e)
+                               return;
+                           m_gh.fileId(folder, QStringLiteral("night_city_panorama_river"), gh::ObjectType::Image, this,
+                                       [demoImage](const gh::GhError &e2, gh::GhUuid id) {
+                                           if (!e2)
+                                               *demoImage = id.toEngineString();
+                                       });
+                       });
+                   }});
+    auto shotPage = [this, steps, made, save, cropTo, floatDock, demoImage](const QString &shot, const QString &container,
+                                                                const QString &path, int tab = -1,
+                                                                const QList<QPair<QString, QString>> &values = {}) {
         steps->append({0, [this, made, container, floatDock] {
                            showDockTab(QStringLiteral("Container"));
                            floatDock(QStringLiteral("Container"), QSize(560, 2400));
@@ -330,6 +349,17 @@ void MainWindow::saveDocShots(const QString &dir, std::function<void()> done)
                                m_engine.session()->select({h});
                        }});
         steps->append({800, [this, path] { m_containerPanel->openProperty(path); }});
+        if (tab >= 0 || !values.isEmpty())
+            steps->append({800, [this, tab, values, demoImage] {
+                               ui::EditorPage *p = m_containerPanel->currentPage();
+                               if (!p)
+                                   return;
+                               if (auto *tabs = tab >= 0 ? p->findChild<QTabWidget *>(QStringLiteral("pluginTabs")) : nullptr)
+                                   tabs->setCurrentIndex(tab);
+                               if (props::PluginEditorModel *pm = p->pluginModel())
+                                   for (const auto &[name, value] : values)
+                                       pm->commit(name, value == QLatin1String("{demoImage}") ? *demoImage : value);
+                           }});
         steps->append({1800, [this, save, cropTo, shot] {
                            ads::CDockWidget *d = m_docks.value(QStringLiteral("Container"));
                            if (d && m_containerPanel->currentPage())
@@ -440,6 +470,19 @@ void MainWindow::saveDocShots(const QString &dir, std::function<void()> done)
                   {QStringLiteral("BUILT_IN*GEOM*Noggi"), QStringLiteral("BUILT_IN*FUNCTION*Autofollow")});
     shotPage(QStringLiteral("editor-plugins-page-geometry"), QStringLiteral("doc_plugins"), QStringLiteral("GEOM"));
     shotPage(QStringLiteral("editor-plugins-page-function"), QStringLiteral("doc_plugins"), QStringLiteral("FUNCTION*Autofollow"));
+    // The custom pages: curves and a colour ramp (CFX++), the tabs of Particle System on its Alpha
+    // curve, the Wave envelope (particles.md §6.2, b4b.md PB4B§8).
+    makeContainer(QStringLiteral("doc_curves"),
+                  {QStringLiteral("BUILT_IN*FUNCTION*CFxPlusPlus"), QStringLiteral("BUILT_IN*GEOM*Wave"),
+                   QStringLiteral("BUILT_IN*RENDERER_SHADER*ParticleSystem")},
+                  {QStringLiteral("#c*FUNCTION*CFxPlusPlus*alpha_curve SET 0 0 0.25 1 0.8 1 1 0"),
+                   QStringLiteral("#c*FUNCTION*CFxPlusPlus*color SET 0 1 1 1 0.5 1 0.6 0.1 1 0.8 0.1 0.1")});
+    shotPage(QStringLiteral("editor-plugins-page-curves"), QStringLiteral("doc_curves"), QStringLiteral("FUNCTION*CFxPlusPlus"));
+    shotPage(QStringLiteral("editor-plugins-page-tabs"), QStringLiteral("doc_curves"), QStringLiteral("RENDERER_SHADER_PLUGIN"), 5,
+             {{QStringLiteral("alpha_curve"), QStringLiteral("0 0 0.2 1 0.7 0.6 1 0")}});
+    shotPage(QStringLiteral("editor-plugins-page-texture"), QStringLiteral("doc_curves"), QStringLiteral("RENDERER_SHADER_PLUGIN"), 2,
+             {{QStringLiteral("texture"), QStringLiteral("{demoImage}")}});
+    shotPage(QStringLiteral("editor-plugins-page-envelope"), QStringLiteral("doc_curves"), QStringLiteral("GEOM"));
 
     // --- The scripts chapter ----------------------------------------------------------
     // A container with a text and a script of our own, typed into the Script Editor and

@@ -21,6 +21,10 @@ layout(location = 8) in vec3 vReflect;   // classic CUBE mapping: the reflection
 layout(location = 9) in vec4 vTexUnits;  // the further texture units' coordinates (MTX§4): xy, zw
 layout(location = 10) in vec2 vTexUnit3; // and the third
 #endif
+#ifdef OBC_STAGE
+layout(location = 11) flat in vec4 vParticle; // stage template 5: a particle's random, normalised age, age, index
+layout(location = 12) in vec2 vSprite;        // and the sprite's own uv
+#endif
 #ifdef OBC_SHARP
 // Sharp text (specs/render/text-v4.md TV§7.1): the variants scene_sharp / scene_sharp_ext.
 layout(location = 6) in vec2 vEm;          // the fragment's place in the glyph, em units
@@ -319,6 +323,11 @@ struct ObcStageIn {
     vec3 view_dir;   // unit world-space direction from the fragment to the viewer
     vec2 texture_st; // the container texture's coordinate (t from the bottom), see obc_stage_texture
     float textured;  // 1 when the container draws a texture
+    // Template version 5 (ABI 1.22, SKA§34.3): appended. A particle set's sprite (PRTC): object_uv is the
+    // sprite's own 0 … 1 (its atlas tile), particle = (random 0 … 1, normalised age 0 … 1, age in seconds,
+    // birth index) and time the simulated seconds of the set; zero for other drawings.
+    vec4 particle;
+    float time;
 };
 layout(std140, binding = 3) uniform ObcStageBlock { vec4 v[16]; } obc_stage_u;
 #define obc_stage_tex0 maskTex
@@ -1344,6 +1353,12 @@ void main()
         si.view_dir = normalize(u.cameraPos.w > 0.5 ? u.cameraPos.xyz - vWorldPos : u.toViewer.xyz);
         si.texture_st = st;
         si.textured = u.flags.y;
+        // A particle item's glowColor: (time, 1, 0, −alpha threshold) (a Glow splat's has w 1).
+        bool particle = u.glowColor.y > 0.5 && u.glowColor.w <= 0.0;
+        si.particle = particle ? vParticle : vec4(0.0);
+        if (particle)
+            si.object_uv = vSprite;
+        si.time = particle ? u.glowColor.x : 0.0;
         c = obc_stage(si);
     }
 #endif
@@ -1383,6 +1398,10 @@ void main()
     // a mask from 0.0022 (none at 0.00215; the constant leaves room for the float product);
     // V4 — any alpha above 0 masks: 1e-6 does, 1e-8 (which reads back 0.000000) does not.
     if (maskSource && a < (v4 ? 5e-7 : 0.002199))
+        discard;
+    // The alpha mask of a particle set (SKA§34.1): glowColor.w < 0 holds −threshold (glowColor is a
+    // Glow splat's alone, whose w is 1).
+    if (u.glowColor.w < 0.0 && a < -u.glowColor.w)
         discard;
     if (v4 && u.glowOffset.z > 1.5) // an advanced render mode, colour only (XB§4.2)
         fragColor = vec4(advancedBlend(int(u.glowOffset.w + 0.5), c.rgb, a), a);

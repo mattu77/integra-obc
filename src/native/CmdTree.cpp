@@ -118,7 +118,13 @@ QList<Item> itemsOf(Runtime &rt, const Container &k)
                 QStringLiteral("SCRIPT*") + (rt.scripts ? rt.scripts->statusWord(k.handle) : QStringLiteral("EDITING"))};
         out.append(it);
     }
-    if (model::hasMaterialDefinition(c)) {
+    if (const codec::Element *rs = model::rendererShaderPlugin(c)) {
+        // A renderer shader material (SKA§34.4): listed by its plugin class so that the editor opens the
+        // plugin's page at `#m*RENDERER_SHADER_PLUGIN` (OBC's form; the original's tree entry is not measured).
+        const QString m = obj(QStringLiteral("MATERIAL_DEFINITION"));
+        out.append({QStringLiteral("MATERIAL_DEFINITION*") + m, QStringLiteral("BUILT_IN*RENDERER_SHADER*") + getString(kid(rs, 0x0623)),
+                    QStringLiteral("RENDERER_SHADER_PLUGIN"), m + QStringLiteral("*RENDERER_SHADER_PLUGIN"), QStringLiteral("MATERIAL_DEFINITION*") + m});
+    } else if (model::hasMaterialDefinition(c)) {
         const QString cls = model::materialDefinitionClassName(model::slotObjectClass(c, 1));
         out.append({QStringLiteral("MATERIAL_DEFINITION*") + obj(QStringLiteral("MATERIAL_DEFINITION")),
                     QStringLiteral("MATERIAL_DEFINITION*") + cls, QStringLiteral("MATERIAL_DEFINITION"), C + QStringLiteral("*MATERIAL_DEFINITION"),

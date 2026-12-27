@@ -69,9 +69,15 @@ void syncTransformCopy(Element *container);
 Element *slotValue(Element *container, quint32 key);
 quint32 slotObjectClass(Element *container, quint32 key);
 bool hasMaterialDefinition(Element *container);
+// A V4 renderer shader plugin (SKA§34.4): a material definition of class 0x0146 in slot 1 whose key 1 holds
+// the instance (class 0x0147, item 2027; codec::kRendererShaderMaterialClass, particles.md §5.3 [V]).
+// The 2027 item when slot 1 holds one, else null; the slot-1 value for a fresh instance of `name` with
+// the parameter block `params` (0624).
+Element *rendererShaderPlugin(Element *container);
+Element rendererShaderSlotValue(const QString &name, Element params);
 // V4 material-definition classes (S§6.2, PIM§3.1): Phong 0x0153, PBR 0x0116,
 // Invisible 0x0128; the command class name of one ("" for others).
-constexpr quint32 kMdPhong = 0x0153, kMdPbr = 0x0116, kMdInvisible = 0x0128;
+constexpr quint32 kMdPhong = 0x0153, kMdPbr = 0x0116, kMdInvisible = 0x0128, kMdPlugin = 0x0146; // + RenderSystemMaterialPlugin (SKA§34.4)
 QString materialDefinitionClassName(quint32 cls);
 // The slot-1 value of a fresh Invisible definition (PIM§3.1 defaults):
 // <0410 <0006 class> <0600 keys 1 … 3, trailer>>.

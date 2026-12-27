@@ -81,6 +81,8 @@ public:
 
     // Edits (one undo step each; nothing is sent when the value is unchanged).
     bool commit(const QString &name, const QVariant &value);
+    // Several parameters in one undo step (`label`): a mirrored envelope edit sets both strings.
+    bool commitMany(const QList<QPair<QString, QVariant>> &values, const QString &label);
     bool resetToDefault(const QString &name);
     void beginGesture(const QString &name);
     void gestureValue(const QString &name, const QVariant &value);

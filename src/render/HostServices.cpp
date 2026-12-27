@@ -15,6 +15,7 @@
 #include <QPainterPath>
 #include <QTimeZone>
 #include <QSemaphore>
+#include <QThread>
 #include <QThreadPool>
 #include <QTransform>
 #include <QtGui/private/qtriangulator_p.h>
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <thread>
 
 Q_LOGGING_CATEGORY(lcHost, "obc.plugin.host")
@@ -33,6 +35,8 @@ struct OBCMeshBuilder {
 };
 
 namespace obc::render {
+
+OBCResult particleParallelFor(pluginhost::ModuleRecord *module, uint32_t count, uint32_t chunk, void (*fn)(void *, uint32_t, uint32_t), void *user);
 
 static_assert(sizeof(OBCVertex) == sizeof(MeshVertex), "OBCVertex is render::MeshVertex");
 static_assert(offsetof(OBCVertex, r) == offsetof(MeshVertex, r), "OBCVertex is render::MeshVertex");
@@ -976,6 +980,133 @@ public:
         immediateDone(c, w.textOff);
     }
 
+    // SCEN version 12 (ABI 1.22, SKA§34.3): the container-function instances of a class, tree order.
+    static uint32_t functionInstances(OBCCtx *c, OBCStr className, OBCInstance *out, uint32_t capacity)
+    {
+        if (!ok(c))
+            return 0;
+        const QByteArrayView want(className.ptr, qsizetype(className.len));
+        uint32_t count = 0;
+        for (const LiveNode *n : hc(c).scene->nodes()) {
+            for (const auto &f : n->functions)
+                if (f->pluginClass().nameUtf8 == want) {
+                    if (out && count < capacity)
+                        out[count] = OBCInstance{f->handle};
+                    ++count;
+                    c->record(&f->handle, sizeof f->handle);
+                }
+        }
+        c->record(&count, sizeof count);
+        return count;
+    }
+
+    // SCEN version 13 (ABI 1.23, SKA§35): the boundary of n's mesh, edges of exactly one triangle with the
+    // vertices joined by position (within 10⁻⁵ of the extent), object space. One result per mesh (the mesh is cached until the
+    // container's geometry changes): a few recent ones per thread.
+    static const QList<OBCVec3> &outlineOf(const std::shared_ptr<const Mesh> &mesh)
+    {
+        struct Entry {
+            std::weak_ptr<const Mesh> mesh;
+            QList<OBCVec3> points;
+        };
+        thread_local std::array<Entry, 8> cache;
+        thread_local size_t next = 0;
+        for (Entry &e : cache)
+            if (!e.mesh.expired() && e.mesh.lock() == mesh)
+                return e.points;
+        Entry &e = cache[next++ % cache.size()];
+        e.mesh = mesh;
+        e.points.clear();
+        // Joined on a grid of 10⁻⁵ of the mesh's extent (a generator's seam: sin 2π is not 0).
+        const BoundingBox bb = mesh->bounds();
+        const double extent = std::max({bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2], 1e-9});
+        const double grid = extent * 1e-5;
+        std::map<std::array<qint64, 3>, quint32> ids;
+        QList<quint32> id(mesh->vertices.size());
+        for (qsizetype i = 0; i < mesh->vertices.size(); ++i) {
+            const MeshVertex &v = mesh->vertices[i];
+            const std::array<qint64, 3> key{qint64(std::llround(v.px / grid)), qint64(std::llround(v.py / grid)), qint64(std::llround(v.pz / grid))};
+            id[i] = ids.try_emplace(key, quint32(ids.size())).first->second;
+        }
+        const QList<quint32> tri = mesh->triangleIndices();
+        QHash<quint64, std::pair<int, std::pair<quint32, quint32>>> edges; // welded edge → uses, a stored pair
+        QList<quint64> order;
+        auto add = [&](quint32 a, quint32 b) {
+            const quint32 ia = id[a], ib = id[b];
+            if (ia == ib)
+                return;
+            const quint64 key = (quint64(std::min(ia, ib)) << 32) | std::max(ia, ib);
+            auto it = edges.find(key);
+            if (it == edges.end()) {
+                edges.insert(key, {1, {a, b}});
+                order << key;
+            } else {
+                ++it->first;
+            }
+        };
+        for (qsizetype i = 0; i + 2 < tri.size(); i += 3) {
+            add(tri[i], tri[i + 1]);
+            add(tri[i + 1], tri[i + 2]);
+            add(tri[i + 2], tri[i]);
+        }
+        for (quint64 key : std::as_const(order)) {
+            const auto &u = edges[key];
+            if (u.first != 1)
+                continue;
+            const MeshVertex &va = mesh->vertices[u.second.first], &vb = mesh->vertices[u.second.second];
+            e.points << OBCVec3{va.px, va.py, va.pz} << OBCVec3{vb.px, vb.py, vb.pz};
+        }
+        return e.points;
+    }
+
+    static uint32_t geometryOutline(OBCCtx *c, OBCNode nh, OBCVec3 *out, uint32_t capacity)
+    {
+        LiveNode *n = ok(c) ? node(c, nh) : nullptr;
+        uint32_t count = 0;
+        if (n) {
+            if (const std::shared_ptr<const Mesh> mesh = hc(c).scene->geometryMesh(*n)) {
+                const QList<OBCVec3> &pts = outlineOf(mesh);
+                count = uint32_t(pts.size() / 2);
+                if (out)
+                    std::memcpy(out, pts.constData(), sizeof(OBCVec3) * 2 * std::min(count, capacity));
+                c->record(pts.constData(), size_t(pts.size()) * sizeof(OBCVec3));
+            }
+        }
+        c->record(&count, sizeof count);
+        return count;
+    }
+
+    // --- PRTC (ABI 1.22, SKA§34.1) -----------------------------------------------------------------
+
+    static OBCParticle *particlesBegin(OBCCtx *c, uint32_t capacity)
+    {
+        if (!ok(c) || !c->instance)
+            return nullptr;
+        return hc(c).scene->beginParticles(*c->instance, capacity);
+    }
+    static OBCResult particlesPublish(OBCCtx *c, uint32_t count, const OBCParticleSettings *s)
+    {
+        if (!ok(c) || !c->instance || !s)
+            return OBC_ERR_INVALID_ARG;
+        return hc(c).scene->publishParticles(*c->instance, count, *s);
+    }
+    static void particlesClear(OBCCtx *c)
+    {
+        if (ok(c) && c->instance)
+            hc(c).scene->clearParticles(*c->instance);
+    }
+    static OBCResult particlesParallelFor(OBCCtx *c, uint32_t count, uint32_t chunk, void (*fn)(void *, uint32_t, uint32_t), void *user)
+    {
+        if (!ok(c) || !c->instance || !fn)
+            return OBC_ERR_INVALID_ARG;
+        return particleParallelFor(c->instance->pluginClass().module, count, chunk, fn, user);
+    }
+    static void particlesRequestReset(OBCCtx *c)
+    {
+        if (ok(c) && c->instance)
+            hc(c).scene->requestParticleReset(*c->instance);
+    }
+
     // --- PARM ------------------------------------------------------------------------------------
 
     static const OBCParamBlock *block(OBCCtx *c)
@@ -1724,7 +1855,7 @@ const double *geomTriangulate(OBCMeshBuilder *b, const double *xy, uint32_t poin
 using H = HostServices;
 
 const OBCSceneApi g_scene = {
-    sizeof(OBCSceneApi), 11,
+    sizeof(OBCSceneApi), 13,
     H::getTransform, H::getActive, H::geometryBox, H::box, H::worldMatrix, H::hasText, H::text, H::geometryInfo, H::geometryParams,
     H::geometryParam, H::parent, H::childCount, H::child, H::rootCount, H::root, H::index, H::siblingCount, H::sibling, H::name,
     H::treePath, H::findByName, H::findByPath, H::containerParam, H::functionInstance, H::shaderInstance, H::sceneInstance,
@@ -1740,7 +1871,12 @@ const OBCSceneApi g_scene = {
     H::createNode, H::setClassicText, // version 9 (ABI 1.14)
     H::setSkin, // version 10 (ABI 1.16)
     H::frameAspect, H::framePosition, // version 11 (ABI 1.17)
+    H::functionInstances, // version 12 (ABI 1.22)
+    H::geometryOutline, // version 13 (ABI 1.23)
 };
+
+const OBCParticleApi g_particles = {sizeof(OBCParticleApi), 1, H::particlesBegin, H::particlesPublish, H::particlesClear,
+                                    H::particlesRequestReset, H::particlesParallelFor}; // ABI 1.22 (SKA§34.1)
 
 const OBCParamApi g_params = {
     sizeof(OBCParamApi), 3, H::block, H::blockOf, H::setNumber, H::setColor, H::setParamText, H::setContainer,
@@ -1767,14 +1903,15 @@ const OBCDataApi g_data = {sizeof(OBCDataApi), 4, H::dataSubscribe, H::dataUnsub
 
 void provideSceneInterfaces(pluginhost::PluginHost &host)
 {
-    host.provide(OBC_IFACE_SCEN, 2, &g_scene);
+    host.provide(OBC_IFACE_SCEN, 13, &g_scene); // the table's own version (a class may require SCEN 13)
     host.provide(OBC_IFACE_PARM, 2, &g_params); // version 2 (ABI 1.13): param_type
     host.provide(OBC_IFACE_GEOM, 1, &g_geom);
     host.provide(OBC_IFACE_TEXT, 2, &g_text);
     host.provide(OBC_IFACE_ASST, 1, &g_assets);
     host.provide(OBC_IFACE_ANIM, 2, &g_anim);
     host.provide(OBC_IFACE_CMND, 1, &g_commands);
-    host.provide(OBC_IFACE_DATA, 3, &g_data); // version 2 (ABI 1.8): writes inside execute; 3 (ABI 1.12): registrations
+    host.provide(OBC_IFACE_DATA, 3, &g_data);
+    host.provide(OBC_IFACE_PRTC, 1, &g_particles); // ABI 1.22 (SKA§34.1) // version 2 (ABI 1.8): writes inside execute; 3 (ABI 1.12): registrations
 }
 
 pluginhost::PluginHost &pluginHost()
@@ -1807,6 +1944,47 @@ std::optional<Mesh> buildWithClass(const ClassRecord &cls, const OBCGeomInput &i
         return std::nullopt;
     }
     return std::move(b.mesh);
+}
+
+// PRTC.parallel_for (SKA§34.1): chunks of a plugin's range on a pool of its own (not the global pool, which
+// builds geometry and may be the caller's), the calling thread taking part; serial inside a chunk.
+OBCResult particleParallelFor(pluginhost::ModuleRecord *module, uint32_t count, uint32_t chunk, void (*fn)(void *, uint32_t, uint32_t), void *user)
+{
+    if (count == 0)
+        return OBC_OK;
+    static QThreadPool *pool = [] {
+        auto *p = new QThreadPool;
+        p->setObjectName(QStringLiteral("obc-particles"));
+        p->setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 1, 0, 15));
+        return p;
+    }();
+    static thread_local bool inChunk = false;
+    const uint32_t workers = inChunk ? 0u : uint32_t(std::max(0, pool->maxThreadCount()));
+    if (chunk == 0)
+        chunk = std::max<uint32_t>(1, (count + workers) / (workers + 1));
+    const uint32_t chunks = (count + chunk - 1) / chunk;
+    std::atomic<uint32_t> next{0};
+    std::atomic<int> faults{0};
+    auto work = [&] {
+        const bool was = inChunk;
+        inChunk = true;
+        for (uint32_t k; (k = next.fetch_add(1)) < chunks;) {
+            const uint32_t b = k * chunk, e = std::min(count, b + chunk);
+            if (pluginhost::FaultGuard::run(module, "parallel_for", [&] { fn(user, b, e); }) != 0)
+                faults.fetch_add(1);
+        }
+        inChunk = was;
+    };
+    const int helpers = int(std::min<uint32_t>(chunks - 1, workers));
+    QSemaphore done;
+    for (int k = 0; k < helpers; ++k)
+        pool->start([&] {
+            work();
+            done.release();
+        });
+    work();
+    done.acquire(helpers);
+    return faults.load() ? OBC_ERR_GENERIC : OBC_OK;
 }
 
 void buildInParallel(size_t count, const std::function<void(size_t)> &fn)

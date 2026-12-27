@@ -61,8 +61,10 @@ typedef struct OBCGpuInfo {
    defines OBC_STAGE_TEXEL implements obc_stage_texel(ObcStageTexel), which filters the container's texture
    sample inside the texturing step (GSTG version 2). 4: ABI 1.19 (SKA§31), the classic texture units of the
    drawing (obc_stage_unit_present, obc_stage_unit_texture) and the material alpha (obc_stage_material_alpha,
-   obc_stage_material_alpha_pending), GSTG version 3. Stages of older versions compile unchanged. */
-#define OBC_STAGE_TEMPLATE_VERSION 4
+   obc_stage_material_alpha_pending), GSTG version 3. 5: ABI 1.22 (SKA§34.3), ObcStageIn.particle (random,
+   normalised age, age, birth index) and ObcStageIn.time of a particle set's sprite (zero for other drawings;
+   object_uv is then the sprite's own 0 … 1). Stages of older versions compile unchanged. */
+#define OBC_STAGE_TEMPLATE_VERSION 5
 
 typedef struct OBCStageParams {
     uint32_t struct_size;

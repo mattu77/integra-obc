@@ -212,9 +212,13 @@ private slots:
         QCOMPARE(cmd::addProperty(7, s), QStringList{QStringLiteral("#7*SHADER SET BUILT_IN*SHADER*SoftMask")});
         QCOMPARE(s.undoLabel(), QStringLiteral("Add SoftMask"));
         QVERIFY(!PropertySource::fromId(QStringLiteral("BUILT_IN*SHADER*")).valid());
-        QVERIFY(!PropertySource::fromId(QStringLiteral("BUILT_IN*RENDERER_SHADER*ParticleSystem")).valid());
+        // A renderer shader (SKA§34.4) is a container property: the SET makes its material definition.
+        const PropertySource rs = PropertySource::fromId(QStringLiteral("BUILT_IN*RENDERER_SHADER*ParticleSystem"));
+        QCOMPARE(int(rs.kind), int(PropertySource::Kind::RendererShader));
+        QCOMPARE(cmd::addProperty(7, rs), QStringList{QStringLiteral("#7*RENDERER_SHADER_PLUGIN SET BUILT_IN*RENDERER_SHADER*ParticleSystem")});
+        QVERIFY(!PropertySource::fromId(QStringLiteral("BUILT_IN*RENDERER_SHADER*")).valid());
         QVERIFY(PluginCatalog::isContainerProperty(PluginInfo::Kind::Shader));
-        QVERIFY(!PluginCatalog::isContainerProperty(PluginInfo::Kind::RendererShader));
+        QVERIFY(PluginCatalog::isContainerProperty(PluginInfo::Kind::RendererShader));
 
         TreeItem it = TreeItem::fromToken(QStringLiteral("#7*SHADER"));
         QVERIFY(it.isShader() && it.deletable() && it.copyable());
@@ -325,16 +329,30 @@ private slots:
 
         // The catalogue lists the classic shaders for V3 only, and so does the panel (the rule of
         // every kind, ui/property-editors.md §10.1): a V4 scene's panel has only the one the
-        // catalogue lists for every engine.
+        // catalogue lists for every engine, and the renderer shaders (V4 materials, SKA§34.4), which the
+        // catalogue lists among the shader groups (PLUGINTYPE_SHADER).
         dock.setRenderEngine(QStringLiteral("V4"));
-        QCOMPARE(names(g), QStringList{QStringLiteral("Multi Texture")});
+        QVERIFY(names(g).contains(QStringLiteral("Multi Texture")));
+        QVERIFY(names(g).contains(QStringLiteral("Particle System")));
+        QVERIFY(!names(g).contains(QStringLiteral("SoftMask")));
+        for (int i = 0; i < g->count(); ++i)
+            QVERIFY2(g->item(i)->text() == QLatin1String("Multi Texture")
+                         || g->item(i)->data(PluginsDock::PluginKindRole).toInt() == int(PluginInfo::Kind::RendererShader),
+                     qPrintable(g->item(i)->text()));
         dock.setRenderEngine(QString());
         QVERIFY(names(g).contains(QStringLiteral("SoftMask")));
-        // "All" lists them between the other kinds.
+        // "All" lists them between the other kinds; renderer shaders (ParticleSystem) are Modern only.
         kind->setCurrentIndex(0);
         QVERIFY(tile(g, QStringLiteral("BUILT_IN*SHADER*SoftMask")));
-        for (int i = 0; i < g->count(); ++i)
-            QVERIFY(g->item(i)->data(PluginsDock::PluginKindRole).toInt() != int(PluginInfo::Kind::RendererShader));
+        auto hasRendererShader = [&] {
+            for (int i = 0; i < g->count(); ++i)
+                if (g->item(i)->data(PluginsDock::PluginKindRole).toInt() == int(PluginInfo::Kind::RendererShader))
+                    return true;
+            return false;
+        };
+        dock.setRenderEngine(QStringLiteral("V3"));
+        QVERIFY(!hasRendererShader());
+        dock.setRenderEngine(QString());
     }
 
     // Session: add, replace, undo / redo, delete; the row's item learns the class.

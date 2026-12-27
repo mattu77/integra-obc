@@ -71,6 +71,9 @@ QList<PluginInfo> PluginCatalog::parseGroups(PluginInfo::Kind kind, const QStrin
             p.renderEngines = row.at(3).toStringList();
         }
         p.renderEngines.removeAll(QString());
+        // A renderer shader is a V4 material (SKA§34.4): Modern scenes only, whatever its tags.
+        if (kind == PluginInfo::Kind::RendererShader)
+            p.renderEngines = QStringList{QStringLiteral("V4")};
         // Image channels are shown as "Image 1" … (image-channels.md IC§5).
         if (kind == PluginInfo::Kind::Image && p.id.startsWith(QLatin1String("BUILT_IN*IMAGE*IMAGECHANNEL")))
             p.displayName = QStringLiteral("Image %1").arg(p.id.mid(27));
@@ -144,6 +147,7 @@ bool PluginCatalog::isContainerProperty(PluginInfo::Kind kind)
     case PluginInfo::Kind::Geometry:
     case PluginInfo::Kind::ContainerFunction:
     case PluginInfo::Kind::Shader: // `#c*SHADER SET BUILT_IN*SHADER*<Name>` (PSH§2.5)
+    case PluginInfo::Kind::RendererShader: // `#c*RENDERER_SHADER_PLUGIN SET BUILT_IN*RENDERER_SHADER*<Name>` (SKA§34.4)
     case PluginInfo::Kind::BuiltIn:
     case PluginInfo::Kind::MaterialDefinition:
         return true;

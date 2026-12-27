@@ -54,6 +54,7 @@ qt_add_executable(obc-editor WIN32 MACOSX_BUNDLE
     docks/TransitionLogicDock.cpp docks/TransitionLogicDock.h
     docks/PropertyPanels.cpp docks/PropertyPanels.h
     props/PropWidgets.cpp props/PropWidgets.h
+    props/CurveEditors.cpp props/CurveEditors.h
     props/EditorForm.cpp props/EditorForm.h
     props/EditorPages.cpp props/EditorPages.h
     props/ClassicTextEditor.cpp props/ClassicTextEditor.h

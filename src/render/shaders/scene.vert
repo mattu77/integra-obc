@@ -4,16 +4,34 @@
 // colour in u.base (RM§3), white without material; V4: base colour, lit per
 // fragment (RM§6). The CPU reference of the same formulas is Shading.cpp.
 
+#ifdef OBC_PARTICLE
+// Particle sets of plugins (SDK ABI 1.22, SKA§34.1; the variants scene_particle / scene_particle_mt): one
+// instanced quad per particle. Binding 0 is the unit quad, binding 1 one record per particle; the quad's
+// axes are u.projector[0] / [1] (camera-facing or the set's plane, in the item's space). The usual vertex
+// inputs are made from them at the start of main.
+layout(location = 0) in vec2 pCorner;  // the unit quad's corner, −0.5 … 0.5 (y up)
+layout(location = 1) in vec4 pCenter;  // xyz the centre, w the rotation (radians, counter-clockwise)
+layout(location = 2) in vec4 pSize;    // x width, y height, z atlas tile, w birth index
+layout(location = 3) in vec4 pColor;   // straight colour and alpha
+layout(location = 4) in vec4 pAttr;    // x random, y normalised age, z age (s)
+// the atlas: u.projector[2].xy = tiles across, down
+vec3 aPos;
+vec3 aNormal;
+vec2 aUv;
+vec4 aColor;
+vec3 aTangent;
+#else
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in vec4 aColor;
-#ifdef OBC_SHARP
+#endif
+#if defined(OBC_SHARP)
 // Sharp text (specs/render/text-v4.md TV§7.1; SharpText.h, SharpVertex): one quad per glyph.
 layout(location = 4) in vec4 aGlyph; // xy: the corner in em units of the glyph, zw: column and row of its record in the curve texture
 layout(location = 5) in vec4 aAxisX; // xyz: one em along the glyph's x axis in object space, w: −1 left / +1 right corner
 layout(location = 6) in vec4 aAxisY; // xyz: one em along its y axis, w: −1 bottom / +1 top corner
-#else
+#elif !defined(OBC_PARTICLE)
 layout(location = 4) in vec3 aTangent; // custom geometry (R2i, AD§3.1); zero: none
 #endif
 
@@ -84,6 +102,10 @@ layout(location = 8) out vec3 vReflect;    // classic CUBE mapping: the reflecti
 #ifdef OBC_MULTITEXTURE
 layout(location = 9) out vec4 vTexUnits;   // the further texture units' coordinates: xy the first, zw the second (MTX§4)
 layout(location = 10) out vec2 vTexUnit3;  // the third
+// The stage template 5 particle input (SKA§34.3): random, normalised age, age, birth index; 0 for other
+// drawings (the variant also serves the shader-plugin stages).
+layout(location = 11) flat out vec4 vParticle;
+layout(location = 12) out vec2 vSprite; // the sprite's own uv 0 … 1 (the stage's object_uv of a particle)
 #endif
 
 // The source of a classic mapping (RT§2.2, §2.6) before the texture transform: object xy
@@ -149,6 +171,24 @@ vec3 classicLit(vec3 n, vec3 worldPos, vec3 ambient, vec3 diffuse)
 
 void main()
 {
+#ifdef OBC_PARTICLE
+    {
+        vec3 ax = u.projector[0].xyz, ay = u.projector[1].xyz;
+        float c = cos(pCenter.w), s = sin(pCenter.w);
+        vec2 q = pCorner * pSize.xy;
+        vec2 r = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
+        aPos = pCenter.xyz + ax * r.x + ay * r.y;
+        aNormal = normalize(cross(ax, ay));
+        vec2 f = pCorner + 0.5; // 0 … 1 across the quad, y up
+        vec2 tiles = max(floor(u.projector[2].xy + 0.5), vec2(1.0));
+        float tile = mod(floor(pSize.z + 0.5), tiles.x * tiles.y);
+        vec2 cell = vec2(mod(tile, tiles.x), floor(tile / tiles.x)); // from the top-left
+        // vTex as a mesh's uv (the fragment stage samples t = 1 − v): the tile's top at the quad's top.
+        aUv = vec2((cell.x + f.x) / tiles.x, 1.0 - (cell.y + 1.0 - f.y) / tiles.y);
+        aColor = pColor;
+        aTangent = ax;
+    }
+#endif
 #ifdef OBC_SHARP
     // The quad covers the outline's box; the pixels of the edge's antialiasing lie up to half a
     // pixel outside it (and a multisampled pixel is drawn when the quad covers any of its
@@ -198,6 +238,13 @@ void main()
     // The further texture units, each with its own mapping and transform (MTX§4).
     vTexUnits = vec4(0.0);
     vTexUnit3 = vec2(0.0);
+#ifdef OBC_PARTICLE
+    vParticle = vec4(pAttr.xyz, pSize.w);
+    vSprite = pCorner + 0.5;
+#else
+    vParticle = vec4(0.0);
+    vSprite = vec2(0.0);
+#endif
     int further = int(u.mtx.x + 0.5);
     for (int k = 0; k < 3; ++k) {
         if (k >= further)

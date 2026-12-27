@@ -35,6 +35,8 @@ PropertySource PropertySource::fromId(const QString &id, const QString &displayN
         s.kind = Kind::Function;
     else if (id.startsWith(QLatin1String("BUILT_IN*SHADER*")) && id.size() > 16)
         s.kind = Kind::Shader;
+    else if (id.startsWith(QLatin1String("BUILT_IN*RENDERER_SHADER*")) && id.size() > 25)
+        s.kind = Kind::RendererShader;
     else if (id.startsWith(QLatin1String("MATERIAL_DEFINITION*")))
         s.kind = Kind::MaterialDefinition;
     // (an Image channel too: its drop is refused with a status text, image-channels.md IC§5)
@@ -52,6 +54,7 @@ QString PropertySource::undoLabel() const
     case Kind::Geometry:
     case Kind::Function:
     case Kind::Shader: // [I]: the pattern of the geometry and function plugins (the GUI's label was not captured)
+    case Kind::RendererShader:
         name = id.section(u'*', -1);
         break;
     case Kind::MaterialDefinition: {
@@ -332,6 +335,9 @@ QStringList addProperty(int handle, const PropertySource &src)
     case PropertySource::Kind::Shader:
         // One shader per container: a second SET replaces the first (PSH§2.5, P-05 [V]).
         return {c + QStringLiteral("*SHADER SET ") + src.id};
+    case PropertySource::Kind::RendererShader:
+        // A material definition holding the instance (SKA§34.4; particles.md §5.3 [V]).
+        return {c + QStringLiteral("*RENDERER_SHADER_PLUGIN SET ") + src.id};
     case PropertySource::Kind::MaterialDefinition:
         return {c + QStringLiteral("*MATERIAL_DEFINITION CREATE ") + src.id.section(u'*', 1)};
     case PropertySource::Kind::BuiltIn:

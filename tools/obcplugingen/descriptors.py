@@ -6,7 +6,7 @@ committed into each module (plugins/<kind>/<Name>/<Name>Params.h).
 
     descriptors.py <catalog-5.3.json> <KIND> <Name> [--extra-points N] > <Name>Params.h
 
-KIND: GEOM, FUNCTION or SHADER (the catalogue's). Names, labels, kinds, defaults,
+KIND: GEOM, FUNCTION, SHADER or RENDERER_SHADER (the catalogue's). Names, labels, kinds, defaults,
 ranges, items with their exact spacing, string widths, display name, folder and
 engine tags are copied; every number is printed so that it parses to the
 recorded value exactly.
@@ -78,7 +78,8 @@ def num(text):
 def groups(cat, kind, name):
     key = {'GEOM': 'GEOM GET_BUILT_IN_GROUPS NO_VIP_NAME INCLUDE_DISPLAY_NAME',
            'FUNCTION': 'FUNCTION GET_BUILT_IN_GROUPS PLUGINTYPE_CONTAINER NO_VIP_NAME INCLUDE_DISPLAY_NAME',
-           'SHADER': 'SHADER GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME'}[kind]
+           'SHADER': 'SHADER GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME',
+           'RENDERER_SHADER': 'RENDERER_SHADER_PLUGIN GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME'}[kind]
     keys = [key]
     if kind == 'FUNCTION':  # scene plugins are listed in the scene-plugin group
         keys.append('FUNCTION GET_BUILT_IN_GROUPS PLUGINTYPE_SCENE NO_VIP_NAME INCLUDE_DISPLAY_NAME')

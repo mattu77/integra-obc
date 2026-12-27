@@ -130,6 +130,7 @@ QString groupsCommand(uint32_t kind)
     case OBC_KIND_CONTAINER_FUNCTION: return groupCommands().at(1);
     case OBC_KIND_SCENE_FUNCTION: return groupCommands().at(2);
     case OBC_KIND_SHADER: return groupCommands().at(3);
+    case OBC_KIND_RENDERER_SHADER: return groupCommands().at(4); // ABI 1.22 (SKA§34.4)
     default: return {};
     }
 }

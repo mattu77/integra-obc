@@ -107,6 +107,8 @@ Element *Commands::pluginInstance(Element *c, const QString &slot)
         return model::geometryPlugin(c);
     if (slot == QLatin1String("SHADER"))
         return path(c, {0x0335, 0x0A80});
+    if (slot == QLatin1String("RENDERER_SHADER_PLUGIN"))
+        return model::rendererShaderPlugin(c); // the 2027 item of a renderer shader material (SKA§34.4)
     if (slot.startsWith(QLatin1String("FUNCTION*")))
         return model::functionItem(c, slot.mid(9));
     return nullptr;
@@ -116,7 +118,8 @@ const PluginClass *Commands::pluginClassOf(Element *c, const QString &slot)
 {
     Element *inst = pluginInstance(c, slot);
     const QString name = getString(kid(inst, 0x0623));
-    const QString kind = slot == QLatin1String("GEOM") ? QStringLiteral("GEOM") : slot == QLatin1String("SHADER") ? QStringLiteral("SHADER") : QStringLiteral("FUNCTION");
+    const QString kind = slot == QLatin1String("GEOM") ? QStringLiteral("GEOM") : slot == QLatin1String("SHADER") ? QStringLiteral("SHADER")
+                       : slot == QLatin1String("RENDERER_SHADER_PLUGIN") ? QStringLiteral("RENDERER_SHADER") : QStringLiteral("FUNCTION");
     return catalog().plugin(kind, name);
 }
 
@@ -163,7 +166,7 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
     if (steps.first() == QLatin1String("ANIMATION"))
         return animationOf(k, slot, c, first);
     // `DATA GET` on a shader: the same list with the strings as they are, an empty one `{}` (PSH§2.5 [V]).
-    const bool plainData = prop == QLatin1String("DATA") && get && slot == QLatin1String("SHADER");
+    const bool plainData = prop == QLatin1String("DATA") && get && (slot == QLatin1String("SHADER") || slot == QLatin1String("RENDERER_SHADER_PLUGIN"));
     if (prop == QLatin1String("DATA") && (v == QLatin1String("GET_WITH_ESCAPED_CHARS") || plainData)) {
         // Q-01: one group per descriptor entry, two spaces apart, trailing space.
         QStringList groups;
@@ -239,13 +242,15 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
                     groups << QStringLiteral("{ %1 1 1 1 }").arg(valueOf(p.name, t));
             }
         }
-        if (storedOf(QStringLiteral("info")) || cls)
+        // (A renderer shader has no info entry: 58 groups for ParticleSystem, particles.md §5.3 [V].)
+        if (storedOf(QStringLiteral("info")) || (cls && slot != QLatin1String("RENDERER_SHADER_PLUGIN")))
             groups << QStringLiteral("{ {} 1}");
         return ok(groups.join(QStringLiteral("  ")) + u' ');
     }
     if (prop == QLatin1String("DYNAMIC_PARAMETER") && v == QLatin1String("GET_WITH_ESCAPED_CHARS")) {
         ParsedCommand d = ParsedCommand::parse(QStringLiteral("BUILT_IN*%1*%2*PARAMETER GET_WITH_ESCAPED_CHARS")
-                                                   .arg(slot == QLatin1String("GEOM") ? QStringLiteral("GEOM") : slot == QLatin1String("SHADER") ? QStringLiteral("SHADER") : QStringLiteral("FUNCTION"),
+                                                   .arg(slot == QLatin1String("GEOM") ? QStringLiteral("GEOM") : slot == QLatin1String("SHADER") ? QStringLiteral("SHADER")
+                                                        : slot == QLatin1String("RENDERER_SHADER_PLUGIN") ? QStringLiteral("RENDERER_SHADER") : QStringLiteral("FUNCTION"),
                                                         getString(kid(inst, 0x0623))));
         Reply r = builtInGroup(d);
         if (r.error)
@@ -349,6 +354,24 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
     }
     if (!set)
         return fail(why::invalidCommand(v));
+    // An IMAGE parameter names an image asset (a uuid, or IMAGE*<path>): the image is fetched before
+    // the value is stored, and the scene's reference list gains it (b4b §8: DisplacementMap [V]), so
+    // the renderer's copy of the scene holds the image when the instance resolves it (ASST
+    // resolve_image) and a save keeps it as a dependency.
+    std::optional<codec::AssetId> imageAsset;
+    if (type == QLatin1String("IMAGE") && !c.raw.trimmed().isEmpty()) {
+        static thread_local bool fetched = false;
+        imageAsset = assetIdOf(c.raw.trimmed());
+        if (imageAsset && !fetched && !m_rt.assets.value(*imageAsset).item && m_in.assetStore()) {
+            ParsedCommand again = c;
+            return withAssets({*imageAsset}, [again](Commands &x) mutable {
+                fetched = true; // stored as it is when the asset store does not have it
+                const Reply r = x.dispatch(again);
+                fetched = false;
+                return r;
+            });
+        }
+    }
     // A hosted geometry class that reacts to its parameters (2DRibbon, PRB§9): its instance of
     // the interpreter mirror is brought up to date before the value changes.
     const bool notifyGeometry = slot == QLatin1String("GEOM") && geometryNotifies(k);
@@ -465,6 +488,9 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
     } else {
         setString(wval, c.raw); // raw strings: everything after SET (P§1.5)
     }
+    if (imageAsset && m_rt.assets.value(*imageAsset).item)
+        if (Scene *s = m_rt.scene(k.scene))
+            referenceIndex(*s, *imageAsset);
     m_rt.containerChanged(k);
     // The value parameters of the Control plugins do not re-register a renamed one (PC3§10 [I]).
     static const QStringList values{QStringLiteral("input"),    QStringLiteral("utf8_input"), QStringLiteral("material"), QStringLiteral("time"),
@@ -537,6 +563,20 @@ void Commands::prepareGeometryNotify(Container &k)
     m_rt.mirror(*s).live();
 }
 
+namespace {
+// The stored text of a CONTAINER parameter of a hosted class (its tree path), when `param` is one.
+std::optional<QString> storedContainerRef(const pluginhost::ClassRecord &cls, Element *inst, const QString &param)
+{
+    const int i = cls.paramIndex(param);
+    if (i < 0 || cls.params[size_t(i)].type != OBC_PARAM_CONTAINER)
+        return std::nullopt;
+    for (const StoredParam &p : storedParams(kid(inst, 0x0624)))
+        if (p.name == param)
+            return getString(p.value);
+    return std::nullopt;
+}
+} // namespace
+
 void Commands::geometryParamChanged(Container &k, const QString &param, bool invoke)
 {
     static thread_local int depth = 0;
@@ -574,9 +614,15 @@ void Commands::geometryParamChanged(Container &k, const QString &param, bool inv
     if (invoke) {
         notified = live.applyProperty(*n, property, QStringLiteral("INVOKE"), QString(), &e);
     } else {
-        ParsedCommand get = ParsedCommand::parse(QStringLiteral("%1*GEOM*%2 GET").arg(loc(kh), param));
-        const Reply value = dispatch(get);
-        notified = !value.error && live.applyProperty(*n, property, QStringLiteral("SET"), value.payload, &e);
+        // A CONTAINER parameter reaches the instance as stored (`CONTAINER|T0/<path>`), not as GET's
+        // handle: the instance resolves the path, and the value it keeps is stored back unchanged.
+        if (const std::optional<QString> ref = storedContainerRef(n->geometry.instance->pluginClass(), model::geometryPlugin(&k.mut().el), param)) {
+            notified = live.applyProperty(*n, property, QStringLiteral("SET"), *ref, &e);
+        } else {
+            ParsedCommand get = ParsedCommand::parse(QStringLiteral("%1*GEOM*%2 GET").arg(loc(kh), param));
+            const Reply value = dispatch(get);
+            notified = !value.error && live.applyProperty(*n, property, QStringLiteral("SET"), value.payload, &e);
+        }
     }
     if (notified)
         if (Container *c = m_rt.container(kh))
@@ -701,10 +747,15 @@ void Commands::functionParamChanged(Container &k, const QString &plugin, const Q
         QString e;
         notified = live.function(*n, plugin) && live.applyProperty(*n, QStringLiteral("FUNCTION*%1*%2").arg(plugin, param), QStringLiteral("INVOKE"), QString(), &e);
     } else if (nested) {
-        ParsedCommand get = ParsedCommand::parse(QStringLiteral("%1*FUNCTION*%2*%3 GET").arg(loc(kh), plugin, param));
-        const Reply value = dispatch(get);
         QString e;
-        notified = !value.error && live.applyProperty(*n, QStringLiteral("FUNCTION*%1*%2").arg(plugin, param), QStringLiteral("SET"), value.payload, &e);
+        const pluginhost::InstanceRecord *fi = live.function(*n, plugin);
+        if (const std::optional<QString> ref = fi ? storedContainerRef(fi->pluginClass(), pluginInstance(&k.mut().el, QStringLiteral("FUNCTION*") + plugin), param) : std::nullopt) {
+            notified = live.applyProperty(*n, QStringLiteral("FUNCTION*%1*%2").arg(plugin, param), QStringLiteral("SET"), *ref, &e);
+        } else {
+            ParsedCommand get = ParsedCommand::parse(QStringLiteral("%1*FUNCTION*%2*%3 GET").arg(loc(kh), plugin, param));
+            const Reply value = dispatch(get);
+            notified = !value.error && live.applyProperty(*n, QStringLiteral("FUNCTION*%1*%2").arg(plugin, param), QStringLiteral("SET"), value.payload, &e);
+        }
     } else {
         notified = live.notifyParamChanged(*n, plugin, param);
     }

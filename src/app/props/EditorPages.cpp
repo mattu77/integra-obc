@@ -1,6 +1,7 @@
 #include "EditorPages.h"
 #include "ClassicTextEditor.h"
 #include "TextV4Editor.h"
+#include "CurveEditors.h"
 #include "ScreenSection.h"
 
 #include "docks/TreeIcons.h"
@@ -22,9 +23,13 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QFrame>
 #include <QHeaderView>
+#include <QInputDialog>
+#include <QSet>
+#include <QTabWidget>
 #include <QSlider>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -37,6 +42,19 @@ namespace obc::ui {
 using namespace obc::props;
 
 namespace {
+
+// Image names of the plugin pages' IMAGE slots by value (uuid): dropped from the Asset View or answered by
+// the asset server (PropertyModel::assetNameResolver); lookups under way.
+QHash<QString, QString> &pluginImageNames()
+{
+    static QHash<QString, QString> names;
+    return names;
+}
+QSet<QString> &pluginImageLookups()
+{
+    static QSet<QString> pending;
+    return pending;
+}
 
 constexpr int kBigPage = 60; // GETs per refresh above which polls are thinned out
 
@@ -1328,7 +1346,8 @@ void PluginPage::init(const QString &container, const QString &instance, const Q
     lay->addStretch(1);
     connect(m_pm, &PluginEditorModel::refreshed, this, [this](bool structure) {
         m_title->setText(m_pm->displayName());
-        m_note->setVisible(m_pm->isJavaScriptGui());
+        // A custom page OBC lays out (tabs, curves, ramps) is not "simplified".
+        m_note->setVisible(m_pm->isJavaScriptGui() && !props::pageLayout(m_pm->pluginId()));
         if (m_activeBox) {
             m_activeBox->setVisible(m_pm->hasActive());
             m_activeBox->setChecked(m_pm->active());
@@ -1402,6 +1421,42 @@ void PluginPage::rebuild()
     }
     // INFO entries go into a collapsed "Info" section at the end (ui §5).
     QList<int> infos;
+    m_layout = m_kind == EditorKind::Script ? nullptr : props::pageLayout(m_pm->pluginId());
+    QSet<QString> placed;
+    if (m_layout && !m_layout->tabs.isEmpty()) {
+        // The original's custom page (particles.md §6.2): the top block, then the tabs.
+        auto add = [&](QVBoxLayout *into, const props::Item &item) {
+            const int i = m_pm->indexOf(item.param);
+            placed.insert(item.param);
+            if (i < 0 || params[i].type == plugin::ParamType::Info || params[i].type == plugin::ParamType::Unsupported)
+                return;
+            if (QWidget *w = makeParamRow(i))
+                into->addWidget(w);
+        };
+        for (const props::Item &item : m_layout->top)
+            add(lay, item);
+        auto *tabs = new QTabWidget(m_rowsHost);
+        tabs->setObjectName(QStringLiteral("pluginTabs"));
+        tabs->setDocumentMode(true);
+        tabs->setUsesScrollButtons(true);
+        for (const props::Tab &t : m_layout->tabs) {
+            auto *page = new QWidget(tabs);
+            auto *pl = new QVBoxLayout(page);
+            pl->setContentsMargins(0, 6, 0, 0);
+            pl->setSpacing(3);
+            for (const props::Item &item : t.items)
+                add(pl, item);
+            pl->addStretch(1);
+            tabs->addTab(page, t.title);
+        }
+        // The tab stays chosen across pages of the same class (as a collapsed section does).
+        static QHash<QString, int> lastTab;
+        const QString id = m_pm->pluginId();
+        tabs->setCurrentIndex(std::clamp(lastTab.value(id, 0), 0, tabs->count() - 1));
+        connect(tabs, &QTabWidget::currentChanged, tabs, [id](int i) { lastTab.insert(id, i); });
+        lay->addWidget(tabs);
+        m_rows.append({QString(), tabs, nullptr, {}, {}});
+    }
     for (int i = 0; i < params.size(); ++i) {
         if (params[i].type == plugin::ParamType::Info) {
             infos << i;
@@ -1410,6 +1465,9 @@ void PluginPage::rebuild()
         // Parameter kinds OBC has no editor for (LABEL, DATA, SUBSTANCE, IMAGE_EX, unknown) get no
         // row (OBC: removed, user decision 2026-11-20); their values stay with the plugin.
         if (params[i].type == plugin::ParamType::Unsupported)
+            continue;
+        // A tabbed page lists the parameters its layout does not place after the tabs (none today).
+        if (placed.contains(params[i].name))
             continue;
         if (QWidget *w = makeParamRow(i))
             lay->addWidget(w);
@@ -1431,8 +1489,30 @@ void PluginPage::rebuild()
 
 QWidget *PluginPage::makeParamRow(int index)
 {
-    const plugin::ParamDescriptor d = m_pm->params().at(index);
+    plugin::ParamDescriptor d = m_pm->params().at(index);
     const QString name = d.name;
+    if (const props::Item *item = m_layout ? m_layout->item(name) : nullptr) {
+        switch (item->widget) {
+        case props::Widget::Hidden:
+            return nullptr; // the custom page's plumbing: stored and sent as is
+        case props::Widget::Curve:
+            if (d.type == plugin::ParamType::String)
+                return makeCurveRow(index, *item);
+            break;
+        case props::Widget::Gradient:
+            if (d.type == plugin::ParamType::String)
+                return makeGradientRow(index, *item);
+            break;
+        case props::Widget::Envelope:
+            if (d.type == plugin::ParamType::String)
+                return makeEnvelopeRow(index, *item);
+            break;
+        case props::Widget::Row:
+            break;
+        }
+        if (!item->label.isEmpty())
+            d.rawLabel = item->label; // the original page's name for it
+    }
     auto *row = new QWidget(m_rowsHost);
     auto *h = new QHBoxLayout(row);
     h->setContentsMargins(0, 0, 0, 0);
@@ -1726,16 +1806,46 @@ QWidget *PluginPage::makeParamRow(int index)
                                                                    : AssetSlot::Accept::Font;
         auto *slot = new AssetSlot(accept, row);
         h->addWidget(slot, 1);
-        connect(slot, &AssetSlot::assetDropped, this, [pm, name](const QString &uuid, const QString &) {
+        const bool image = d.type == plugin::ParamType::Image;
+        connect(slot, &AssetSlot::assetDropped, this, [pm, name, image](const QString &uuid, const QString &assetName) {
+            if (image && !assetName.isEmpty())
+                pluginImageNames().insert(uuid.trimmed(), assetName);
             pm->commit(name, uuid);
         });
         connect(slot, &AssetSlot::containerDropped, this, [pm, name](int handle) {
             pm->commit(name, QStringLiteral("#%1").arg(handle));
         });
         connect(slot, &AssetSlot::clearRequested, this, [pm, name] { pm->commit(name, QString()); });
-        r.update = [pm, name, slot] {
+        r.update = [pm, name, slot, image] {
             const QString v = pm->value(name).toString();
-            slot->setContent(v, QString());
+            if (!image) {
+                slot->setContent(v, QString());
+                return;
+            }
+            // An image: its thumbnail (the renderer's icon of the uuid or IMAGE*<path>, L§ "Thumbnails"),
+            // its name from the asset server, a click shows it in the Asset View (as the property slots).
+            const QString key = v.trimmed();
+            const bool uuid = key.startsWith(u'<');
+            slot->setContent(pluginImageNames().value(key, key), QString());
+            slot->setThumbnailKey(key);
+            slot->setAssetUuid(uuid ? key : QString());
+            slot->setProperty("obcImageKey", key);
+            const props::PropertyModel::AssetNameResolver &resolve = props::PropertyModel::assetNameResolver();
+            if (uuid && resolve && !pluginImageNames().contains(key) && !pluginImageLookups().contains(key)) {
+                pluginImageLookups().insert(key);
+                QPointer<AssetSlot> guard(slot);
+                resolve(key, slot, [guard, key](const QString &n) {
+                    pluginImageLookups().remove(key);
+                    if (n.isEmpty())
+                        return;
+                    pluginImageNames().insert(key, n);
+                    if (guard && guard->property("obcImageKey").toString() == key) {
+                        guard->setContent(n, QString());
+                        guard->setThumbnailKey(key);
+                        guard->setAssetUuid(key);
+                    }
+                });
+            }
         };
         break;
     }
@@ -1771,6 +1881,187 @@ QWidget *PluginPage::makeParamRow(int index)
     return row;
 }
 
+QWidget *PluginPage::makeCurveRow(int index, const props::Item &item)
+{
+    const plugin::ParamDescriptor d = m_pm->params().at(index);
+    const QString name = d.name;
+    auto *row = new QWidget(m_rowsHost);
+    row->setObjectName(QStringLiteral("curveRow"));
+    auto *v = new QVBoxLayout(row);
+    v->setContentsMargins(0, 2, 0, 2);
+    auto *g = new CurveGraph(row);
+    g->setObjectName(QStringLiteral("curve_") + name);
+    g->setTitle(item.title.isEmpty() ? d.label() : item.title);
+    g->setAxes(item.axes);
+    v->addWidget(g);
+    PluginEditorModel *pm = m_pm;
+    const int maxLength = d.maxLength;
+    auto fits = [this, maxLength](const QString &text) {
+        if (maxLength <= 0 || text.size() <= maxLength)
+            return true;
+        emit statusMessage(tr("The curve is too long (%1 characters, at most %2).").arg(text.size()).arg(maxLength));
+        return false;
+    };
+    connect(g, &CurveGraph::editing, this, [pm, name, fits](int, const QList<props::CurveKey> &keys) {
+        const QString text = props::formatCurve(keys);
+        if (fits(text))
+            pm->gestureValue(name, text);
+    });
+    // The curve's Build button (alpha_curve → build_alpha, size_curve_x → build_size_x): pushed after
+    // each committed edit, as the original page does (particles.md §6.2); OBC's plugins read the
+    // curve on every change, a Viz renderer may draw from what Build makes.
+    QString build = name;
+    build.replace(QStringLiteral("_curve"), QString());
+    build.prepend(QStringLiteral("build_"));
+    const int bi = m_pm->indexOf(build);
+    if (bi < 0 || m_pm->params().at(bi).type != plugin::ParamType::PushButton)
+        build.clear();
+    connect(g, &CurveGraph::edited, this, [pm, name, fits, build](int, const QList<props::CurveKey> &keys) {
+        const QString text = props::formatCurve(keys);
+        if (!fits(text)) {
+            if (pm->gestureActive())
+                pm->endGesture();
+            pm->refresh();
+            return;
+        }
+        if (pm->gestureActive()) {
+            pm->gestureValue(name, text);
+            pm->endGesture();
+        } else {
+            pm->commit(name, text);
+        }
+        if (!build.isEmpty())
+            pm->invoke(build);
+    });
+    connect(g, &CurveGraph::textEditRequested, this, [this, name] { editAsText(name); });
+    connect(g, &CurveGraph::resetRequested, this, [pm, name] { pm->resetToDefault(name); });
+    const QString span = item.axes.xSpanParam;
+    Row r;
+    r.name = name;
+    r.row = row;
+    r.update = [pm, name, g, span] {
+        g->setKeys(0, props::parseCurve(pm->value(name).toString()));
+        if (!span.isEmpty())
+            g->setXSpan(pm->value(span).toDouble());
+    };
+    r.editing = [g] { return g->isEditing(); };
+    m_rows.append(r);
+    return row;
+}
+
+QWidget *PluginPage::makeGradientRow(int index, const props::Item &item)
+{
+    const plugin::ParamDescriptor d = m_pm->params().at(index);
+    const QString name = d.name;
+    auto *row = new QWidget(m_rowsHost);
+    row->setObjectName(QStringLiteral("gradientRow"));
+    auto *v = new QVBoxLayout(row);
+    v->setContentsMargins(0, 2, 0, 2);
+    v->setSpacing(0);
+    auto *ge = new GradientEditor(row);
+    ge->setObjectName(QStringLiteral("gradient_") + name);
+    ge->setToolTip(item.title.isEmpty() ? d.label() : item.title);
+    v->addWidget(ge);
+    PluginEditorModel *pm = m_pm;
+    connect(ge, &GradientEditor::editing, this, [pm, name](const QList<props::ColorKey> &keys) {
+        pm->gestureValue(name, props::formatGradient(keys));
+    });
+    connect(ge, &GradientEditor::edited, this, [pm, name](const QList<props::ColorKey> &keys) {
+        const QString text = props::formatGradient(keys);
+        if (pm->gestureActive()) {
+            pm->gestureValue(name, text);
+            pm->endGesture();
+        } else {
+            pm->commit(name, text);
+        }
+    });
+    connect(ge, &GradientEditor::textEditRequested, this, [this, name] { editAsText(name); });
+    connect(ge, &GradientEditor::resetRequested, this, [pm, name] { pm->resetToDefault(name); });
+    Row r;
+    r.name = name;
+    r.row = row;
+    r.update = [pm, name, ge] { ge->setKeys(props::parseGradient(pm->value(name).toString())); };
+    r.editing = [ge] { return ge->isEditing(); };
+    m_rows.append(r);
+    return row;
+}
+
+QWidget *PluginPage::makeEnvelopeRow(int index, const props::Item &item)
+{
+    const plugin::ParamDescriptor d = m_pm->params().at(index);
+    const QString name = d.name, lower = item.lower, timeParam = item.timeParam;
+    auto *row = new QWidget(m_rowsHost);
+    row->setObjectName(QStringLiteral("envelopeRow"));
+    auto *v = new QVBoxLayout(row);
+    v->setContentsMargins(0, 2, 0, 2);
+    auto *env = new EnvelopeEditor(row);
+    env->setObjectName(QStringLiteral("envelope_") + name);
+    CurveGraph *g = env->graph();
+    g->setTitle(item.title);
+    g->setAxes(item.axes);
+    v->addWidget(env);
+    PluginEditorModel *pm = m_pm;
+    const QString label = item.title;
+    // The two strings in one undo step when they move together (Mirror), else the one edited.
+    connect(g, &CurveGraph::edited, this, [pm, name, lower, g, env, label](int series, const QList<props::CurveKey> &keys) {
+        if (env->mirrorBox()->isChecked())
+            pm->commitMany({{name, props::formatCurve(g->keys(0))}, {lower, props::formatCurve(g->keys(1))}}, label);
+        else
+            pm->commit(series == 0 ? name : lower, props::formatCurve(keys));
+    });
+    connect(g, &CurveGraph::textEditRequested, this, [this, name, lower](int series) { editAsText(series == 0 ? name : lower); });
+    connect(g, &CurveGraph::resetRequested, this, [pm, name, lower](int series) { pm->resetToDefault(series == 0 ? name : lower); });
+    if (!timeParam.isEmpty()) {
+        connect(g, &CurveGraph::timeEditing, this, [pm, timeParam](double x) { pm->gestureValue(timeParam, x); });
+        connect(g, &CurveGraph::timeEdited, this, [pm, timeParam](double x) {
+            if (pm->gestureActive()) {
+                pm->gestureValue(timeParam, x);
+                pm->endGesture();
+            } else {
+                pm->commit(timeParam, x);
+            }
+        });
+    }
+    // Mirror starts on when the lower envelope is the upper one mirrored (the defaults are).
+    auto mirrorSet = std::make_shared<bool>(false);
+    Row r;
+    r.name = name;
+    r.row = row;
+    r.update = [pm, name, lower, timeParam, g, env, mirrorSet] {
+        const QList<props::CurveKey> up = props::parseCurve(pm->value(name).toString());
+        const QList<props::CurveKey> down = props::parseCurve(pm->value(lower).toString());
+        if (!*mirrorSet && pm->value(name).isValid()) {
+            bool mirrored = up.size() == down.size();
+            for (qsizetype i = 0; mirrored && i < up.size(); ++i)
+                mirrored = up[i].t == down[i].t && up[i].v == -down[i].v;
+            env->mirrorBox()->setChecked(mirrored);
+            *mirrorSet = true;
+        }
+        g->setKeys(0, up);
+        g->setKeys(1, down);
+        if (!timeParam.isEmpty())
+            g->setTimeLine(pm->value(timeParam).toDouble());
+        g->setWaveLength(pm->value(QStringLiteral("len")).toDouble());
+        env->syncFields();
+    };
+    r.editing = [g] { return g->isEditing(); };
+    m_rows.append(r);
+    return row;
+}
+
+void PluginPage::editAsText(const QString &name)
+{
+    const int i = m_pm->indexOf(name);
+    if (i < 0)
+        return;
+    const plugin::ParamDescriptor &d = m_pm->params().at(i);
+    bool ok = false;
+    const QString text = QInputDialog::getText(this, d.label().isEmpty() ? d.name : d.label(), tr("Values:"), QLineEdit::Normal,
+                                               m_pm->value(name).toString(), &ok);
+    if (ok)
+        m_pm->commit(name, plugin::filterString(d, text.trimmed()));
+}
+
 void PluginPage::updateRows()
 {
     const auto &params = m_pm->params();
@@ -1784,7 +2075,9 @@ void PluginPage::updateRows()
         const plugin::ParamState &s = states[i];
         // SHOW 0: not laid out; ENABLED 0: greyed, never SET or INVOKEd (P§11.4, VSG§5).
         r.row->setVisible(s.show);
-        r.row->setEnabled(s.enabled);
+        // The custom page greys the parameters of the modes not chosen (PluginPageLayout rules).
+        const bool byLayout = !m_layout || m_layout->enabled(r.name, [this](const QString &p) { return m_pm->value(p); });
+        r.row->setEnabled(s.enabled && byLayout);
         // UPDATE 0: the plugin asks the GUI not to refresh this field.
         const bool editing = r.editing && r.editing();
         if (s.update && !editing && r.update)

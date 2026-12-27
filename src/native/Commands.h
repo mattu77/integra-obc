@@ -235,6 +235,8 @@ public:
     // Container property groups (CmdProps.cpp, CmdMaterial.cpp, CmdPlugin.cpp).
     Reply transformation(Container &k, ParsedCommand &c, int first);
     Reply propertySlot(Container &k, const QString &kind, ParsedCommand &c, int first);
+    Reply rendererShaderPlugin(Container &k, ParsedCommand &c, int first);     // #c*RENDERER_SHADER_PLUGIN (SKA§34.4)
+    Reply rendererShaderOfMaterial(Container &k, ParsedCommand &c, int first); // #m*RENDERER_SHADER_PLUGIN…
     // P-03, `#dst*<path> SET #src*<path>` (a property icon dropped on another container): the
     // property of `src` at `path` ("GEOM", "EXTRUSION", "FUNCTION*<Name>", …) with its settings
     // replaces that of `k`; its animation channels stay with the source (CmdSlots.cpp).

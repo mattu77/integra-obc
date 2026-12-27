@@ -249,6 +249,7 @@ public:
     using AssetNameResolver =
         std::function<void(const QString &uuid, QObject *context, std::function<void(const QString &name)> done)>;
     static void setAssetNameResolver(AssetNameResolver r);
+    static const AssetNameResolver &assetNameResolver(); // empty until the app sets one
 
     // Pure helpers (unit-tested).
     static QStringList setCommands(const FieldDef &f, const QString &location, const QString &objectLocation,

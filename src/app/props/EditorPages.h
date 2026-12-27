@@ -5,6 +5,7 @@
 
 #include "EditorForm.h"
 #include "model/PluginEditorModel.h"
+#include "model/PluginPageLayout.h"
 #include "model/PropertyEditors.h"
 #include "model/PropertyModel.h"
 
@@ -110,6 +111,11 @@ private:
     void rebuild();
     void updateRows();
     QWidget *makeParamRow(int index);
+    // The custom pages' editors (PluginPageLayout): curves, colour ramps, the Wave envelope.
+    QWidget *makeCurveRow(int index, const props::Item &item);
+    QWidget *makeGradientRow(int index, const props::Item &item);
+    QWidget *makeEnvelopeRow(int index, const props::Item &item);
+    void editAsText(const QString &name);
 
     PanelContext m_ctx;
     props::EditorKind m_kind;
@@ -121,6 +127,7 @@ private:
     QLineEdit *m_scriptName = nullptr; // "Script Plugin Name:" (VSG§3.7)
     QString m_owner;                   // script pages: "#S" / "#c"
     QWidget *m_rowsHost = nullptr;
+    const props::PageLayout *m_layout = nullptr; // the custom page's layout, if any
     QList<Row> m_rows;
     QHash<QString, NumberField *> m_numbers;
     QHash<QString, KeyButton *> m_keyButtons;

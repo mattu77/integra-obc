@@ -538,8 +538,9 @@ bool LayerRenderer::frame(QRhiCommandBuffer *cb, QSize size, qint64 tickNs, Laye
         stats->early = early;
         stats->hadAhead = hadAhead;
         // A Live channel in the frame (LI§4): its newest picture every frame.
+        // Particles on the wall clock (SKA§34.2) move every frame, as a running director does.
         const bool changed = running || m_wasRunning || m_dirty || !m_hasImage || m_scene->pendingUploads() > 0 || m_evaluated.environmentPending
-                             || m_evaluated.liveChannels() != 0;
+                             || m_evaluated.liveChannels() != 0 || m_mirror->live().simulatesParticles();
         if (changed || m_settle > 0) {
             if (!early)
                 evaluate(*m_mirror, m_evaluated, m_haveEvaluated, m_fullEvaluation, clocks, m_camera.value(shown, 1), m_shownTimes, tickNs);

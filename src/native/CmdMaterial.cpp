@@ -579,6 +579,9 @@ Reply Commands::materialDefinition(Container &k, ParsedCommand &c, int first)
     }
     if (!model::hasMaterialDefinition(rd))
         return fail(why::atLocation(QStringLiteral("MATERIAL_DEFINITION")));
+    // A renderer shader material (SKA§34.4): its plugin at `#m*RENDERER_SHADER_PLUGIN…` (particles.md §5.3 [V]).
+    if (!steps.isEmpty() && steps.first() == QLatin1String("RENDERER_SHADER_PLUGIN"))
+        return model::rendererShaderPlugin(rd) ? rendererShaderOfMaterial(k, c, first + 1) : fail(why::invalidCommand(v));
     const quint32 mdClass = model::slotObjectClass(rd, 1);
     const bool phong = mdClass == model::kMdPhong;
     const Handle md = k.get().objects.value(QStringLiteral("MATERIAL_DEFINITION"));

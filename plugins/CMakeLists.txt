@@ -35,6 +35,13 @@ target_include_directories(obc_containertools PUBLIC common/containertools)
 obc_add_plugin_helper(obc_charts common/charts/ChartKit.cpp common/charts/ChartKit.h)
 target_include_directories(obc_charts PUBLIC common/charts)
 target_link_libraries(obc_charts PUBLIC obc_geomkit)
+obc_add_plugin_helper(obc_particles common/particles/ParticleSystemCore.cpp common/particles/ParticleSystemCore.h
+                      common/particles/ParticleCurve.cpp common/particles/ParticleCurve.h common/particles/ParticleRandom.h)
+target_include_directories(obc_particles PUBLIC common/particles)
+obc_add_plugin_helper(obc_realfx common/realfx/RealFxKit.h common/realfx/RealFxParams.h common/realfx/RealFxParams.cpp
+                      common/realfx/RealFxMath.cpp common/realfx/RealFxLaws.cpp common/realfx/RealFxSmoke.cpp)
+target_include_directories(obc_realfx PUBLIC common/realfx)
+target_link_libraries(obc_realfx PUBLIC obc_containerfx)
 
 add_subdirectory(geometry/Noggi)
 add_subdirectory(geometry/Rectangle)
@@ -304,7 +311,14 @@ add_subdirectory(function/PieValues)
 add_subdirectory(function/ControlChart)
 add_subdirectory(function/ControlBars)
 add_subdirectory(function/ControlPie)
+add_subdirectory(renderer_shader/ParticleSystem)
+add_subdirectory(geometry/RealFX)
 
 # Every module the repository builds (ctest checks they are all in <build>/plugins).
 set(OBC_REPOSITORY_PLUGINS VertexBone VertexSkin Noggi Rectangle Circle Ring Fade_Rectangle Cube Cylinder Cylinder3 Sphere Cone Torus Star Filecard Arrow Triangle Pointer POLYGON 2DRibbon 2DFollow Advanced_Counter HideOnEmpty TextBG Maxsize Autofollow Grid CircleArrange Justifier Omo BoundingActions FilterColorBalance SoftMask ImageMask MultiPanel Cogwheel MaxSizeLines DataPool DataText DataParameter DataSwitch DataSelector DataRotation DataMath ControlObject ControlText ControlParameter DataImage DataMaterial DataKeyFrame DataKeyFrame2 DataArray ControlImage ControlKeyframe ControlGeom ControlNum ControlList ControlCondition ControlContainer ControlHideOnEmpty ControlHideInRange ControlOmo ControlMaterial ControlScaling ControlSoftclip ControlStoppoint ControlClock ControlSignContainer Placeholder FieldRenamer Presets FilterSepia FilterBlendImage CFxAlpha Temo JacK Cora Parlament Toggle SoftClip Scroller TrioScroll Globe TFxScale TFxSlide TFxAlpha TFxColor TFxRotate TFxArrange TFxWrite TFxSize TFxJitterAlpha TFxJitterPos TFxJitterScale TFxExplode TFXPlusPlus Icosahedron Nquad Eclipse Cycloid Cyc Spring Wall Wave Roll Connector SplinePath SplineStrip 2DPatch DisplacementMap 2DLine CFxScale CFxRotate CFxColor CFxArrange CFxExplode CFxJitterAlpha CFxJitterColor CFxJitterPos CFxJitterScale CFx2DFollow PathFinder CFxPlusPlus Cloner AutoRotate Counter System_time AnalogWatch ClockRotation TextLink TextParam TextAutoScale ConvertCase MarkText AlignTextByCharacter TFxEmoticons TFxColorPerVertex TFxVertexExplode BoundingBox Cobra Coco Colin Corena Colorize RotationsOrder Match_It Object_Zoom TimeDisplace Magnify GlobalMagnifierController LOD LODManager FilterBlur FilterRadialBlur FilterSharpen DropShadow Emboss FrameMask BumpMap SimpleBumpMap Cartoon Gooch LightingShader AnisotropicLight MultiTextureBlend ChromaKeyer LEDPanel MoViz Noise LightBlur TexComponent ImageProportions imageClip TextureFit ImageLink Browser SlideShow BackGroundClip BackgroundImage DataNumber DataCounter DataCountdown DataTime DataTimer DataClock DataCondition DataInRange DataLookup DataManipulate DataMathObject DataMinMax DataInterpolate DataMultiParam ControlDatapool ControlDPObject ControlAction ControlActionTable ControlDataAction ControlMultiHop ControlPayload DataStructure DataAction DataAlpha DataPosition DataScale DataCenter DataCamera DataDirector DataGeom DataTexture DataTemo DataLUImage DataKey DataKeyText DataKeyTime DataMaterialGradient DataMaterialIndex DataTextKerning DataMaterialTable DataArrow DataDispatcher DataDrawMask DataFeedback DataObject DataObjectTracker DataParamTracker DataTable DataWPosition Data3DObject DataActionTable Dexter Graph Graph2d BarChart LineChart PieChart AreaChart ScatterChart StockChart ScrollerAction TrioScrollElement TransitionLayers AreaStackMgr BarStackMgr LineStackMgr DataFit DataLabel DataImport DataStorage DataGraph DataGraphPoint Bar BarValue BarValues PieSlice PieValues ControlChart ControlBars ControlPie CACHE INTERNAL "")
+# The renderer shaders (SKA§34.4).
+set(OBC_REPOSITORY_PLUGINS ${OBC_REPOSITORY_PLUGINS} ParticleSystem CACHE INTERNAL "")
+# Modules registering more than one class: their extra classes (RealFX: eleven classes, PRT§1.1).
+set(OBC_REPOSITORY_PLUGINS ${OBC_REPOSITORY_PLUGINS} RealFX CACHE INTERNAL "")
+set(OBC_REPOSITORY_EXTRA_CLASSES 10 CACHE INTERNAL "")
 add_custom_target(obc_plugins DEPENDS ${OBC_REPOSITORY_PLUGINS})

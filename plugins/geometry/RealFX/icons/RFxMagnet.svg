@@ -1,0 +1,4 @@
+<!-- RFxMagnet: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M14 10 v24 a18 18 0 0 0 36 0 v-24 h-10 v24 a8 8 0 0 1 -16 0 v-24 z"/><path d="M14 18 h10 M40 18 h10"/></g>
+</svg>

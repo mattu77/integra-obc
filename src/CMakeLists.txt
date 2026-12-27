@@ -41,6 +41,7 @@ add_library(obccore STATIC
     model/PropertyEditors.cpp model/PropertyEditors.h
     model/ScreenTransform.cpp model/ScreenTransform.h
     model/PluginEditorModel.cpp model/PluginEditorModel.h
+    model/PluginPageLayout.cpp model/PluginPageLayout.h
     model/PropertyRefresher.cpp model/PropertyRefresher.h
     model/AnimTime.cpp        model/AnimTime.h
     model/StageData.cpp       model/StageData.h

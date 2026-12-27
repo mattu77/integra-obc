@@ -6,6 +6,9 @@
 
 #include "codec/BlockFraming.h"
 #include "codec/LiveChannels.h"
+#include "codec/SceneData.h"
+
+#include <QtEndian>
 
 #include <cstring>
 
@@ -212,7 +215,61 @@ void syncTransformCopy(Element *c)
 bool hasMaterialDefinition(Element *c)
 {
     const quint32 cls = slotObjectClass(c, 1);
-    return cls == kMdPhong || cls == kMdPbr || cls == kMdInvisible;
+    return cls == kMdPhong || cls == kMdPbr || cls == kMdInvisible || cls == kMdPlugin;
+}
+
+Element *rendererShaderPlugin(Element *c)
+{
+    Element *v = slotValue(c, 1);
+    if (!v || slotClass(v) != codec::kRendererShaderMaterialClass)
+        return nullptr;
+    Element *inner = tableValue(kid(v, 0x0600), 1);
+    return inner && slotClass(inner) == codec::kRendererShaderInstanceClass ? kid(inner, 0x2027) : nullptr;
+}
+
+namespace {
+// The trailer of a 2027 item and of the 0600 table as the engine writes them (particles.md §5.3 [V]).
+void appendTrailer(Element &e)
+{
+    Element a(0x2101);
+    a.appendChild(Element::leaf(0x2004, QByteArray(8, '\0')));
+    e.appendChild(std::move(a));
+    e.appendChild(Element::leaf(0x3FFB, QByteArray(1, '\0')));
+    Element b(0x2003);
+    b.appendChild(Element::leaf(0x2004, QByteArray(8, '\0')));
+    Element c(0x3FFC);
+    c.appendChild(std::move(b));
+    e.appendChild(std::move(c));
+}
+Element classLeaf(quint32 cls)
+{
+    QByteArray p(6, '\0');
+    qToLittleEndian<quint32>(cls, p.data() + 2);
+    return Element::leaf(0x0006, p);
+}
+} // namespace
+
+Element rendererShaderSlotValue(const QString &name, Element params)
+{
+    Element item(0x2027);
+    Element n = Element::leaf(0x0623, QByteArray());
+    el::setString(&n, name);
+    item.appendChild(std::move(n));
+    params.id = 0x0624;
+    item.appendChild(std::move(params));
+    appendTrailer(item);
+    Element inner(0x0410);
+    inner.appendChild(classLeaf(codec::kRendererShaderInstanceClass));
+    inner.appendChild(std::move(item));
+    Element key = Element::leaf(0x0007, QByteArray("\x01\x00\x00\x00", 4));
+    key.appendChild(std::move(inner));
+    Element table(0x0600);
+    table.appendChild(std::move(key));
+    appendTrailer(table);
+    Element v(0x0410);
+    v.appendChild(classLeaf(codec::kRendererShaderMaterialClass));
+    v.appendChild(std::move(table));
+    return v;
 }
 
 QString materialDefinitionClassName(quint32 cls)
@@ -221,6 +278,7 @@ QString materialDefinitionClassName(quint32 cls)
     case kMdPhong: return QStringLiteral("RenderSystemMaterialPhong");
     case kMdPbr: return QStringLiteral("RenderSystemMaterialPBR");
     case kMdInvisible: return QStringLiteral("RenderSystemMaterialInvisible");
+    case kMdPlugin: return QStringLiteral("RenderSystemMaterialPlugin");
     default: return {};
     }
 }
@@ -389,6 +447,8 @@ Element *channelParent(Element *c, const QString &owner, bool create)
         parent = functionItem(c, owner.mid(9));
     else if (owner == QLatin1String("SHADER"))
         parent = kid(kid(c, 0x0335), 0x0A80);
+    else if (owner == QLatin1String("RENDERER_SHADER_PLUGIN"))
+        parent = rendererShaderPlugin(c);
     else if (owner == QLatin1String("SCRIPT"))
         parent = scriptInstance(c, create);
     else if (owner == QLatin1String("TEXTURE"))
@@ -446,6 +506,8 @@ QStringList channelOwners(const Element *cIn)
             out << QStringLiteral("FUNCTION*") + f;
     if (kid(kid(kid(c, 0x0335), 0x0A80), 0x0223))
         out << QStringLiteral("SHADER");
+    if (kid(rendererShaderPlugin(c), 0x0223))
+        out << QStringLiteral("RENDERER_SHADER_PLUGIN");
     if (kid(scriptInstance(c), 0x0223))
         out << QStringLiteral("SCRIPT");
     // S§12.3: the other objects of a container that hold their own list. A

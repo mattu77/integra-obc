@@ -1,0 +1,4 @@
+<!-- RFxTurb: an icon drawn for OBC (SK§8.2) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M8 20 C18 10 26 30 36 20 S50 12 56 20"/><path d="M8 34 C18 24 26 44 36 34 S50 26 56 34"/><path d="M8 48 C18 38 26 58 36 48 S50 40 56 48"/></g>
+</svg>

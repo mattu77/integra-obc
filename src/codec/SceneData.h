@@ -149,6 +149,12 @@ struct ScenePluginParam { // S§8.5
     void setText(const QString &s);
 };
 
+// A V4 renderer shader plugin (SKA§34.4) in the container's material slot 1, as a material definition of
+// class 0x0146 (RenderSystemMaterialPlugin) whose table key 1 holds the plugin instance, class 0x0147
+// (plugins/particles.md §5.3 [V]): <0007 [1] <0410 <0006 [u16 0, u32 0x0146]> <0600 <0007 [1] <0410
+// <0006 [u16 0, u32 0x0147]> <2027 <0623 name> <0624 parameters> trailer>>> trailer>>>; slot 2 = 1.
+inline constexpr quint32 kRendererShaderMaterialClass = 0x0146, kRendererShaderInstanceClass = 0x0147;
+
 struct ScenePlugin { // 0524 / 04E1 (S§8.3, §8.4)
     Element *el = nullptr;
     StringField name;
@@ -354,6 +360,11 @@ struct SceneContainer { // 0300 (S§6)
     Field<quint8> shaderActive;             // 0336: SHADER*ACTIVE, directly before 0335 (PSH§2.6)
     std::optional<SceneV4Material> v4Material; // slot 1
     Field<quint32> v4MaterialRef;           // slot 1 as a reference <0004 [i]> → list 2: an MD asset (S§6.2)
+    // A V4 renderer shader plugin (BUILT_IN*RENDERER_SHADER*<Name>, kind RENDERER_SHADER, ABI 1.22 SKA§34.4):
+    // the 2027 item of a class-0x0146 material definition in slot 1 / flag 2 (kRendererShaderMaterialClass,
+    // particles.md §5.3 [V]). Other slot-1 data is untouched.
+    std::optional<ScenePlugin> rendererShader;
+    Field<quint8> rendererShaderActive;     // slot 2 (the material slot's flag)
     Field<Vec4> v4LightColor;               // slot 3, 05E0 key 1
     bool hasV4Light = false;
     std::optional<SceneV4Light> v4Light;    // slot 3 (render R2)

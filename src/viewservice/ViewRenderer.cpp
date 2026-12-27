@@ -143,6 +143,8 @@ bool ViewRenderer::wantsFrame(qint64 nowNs)
     for (const native::DirectorClock &c : m_clocks)
         if (c.runningAt(nowNs))
             return true;
+    if (m_particles)
+        return true; // particles on the wall clock: every frame moves them
     return m_wasRunning; // one more frame at the final time
 }
 
@@ -554,7 +556,9 @@ bool ViewRenderer::frame(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRhiTe
     bool running = false;
     for (const native::DirectorClock &c : std::as_const(m_clocks))
         running = running || c.runningAt(nowNs);
-    if (running || m_wasRunning)
+    // Particles on the wall clock (SKA§34.2) move every frame, as a running director does.
+    m_particles = m_mirror && m_mirror->live().simulatesParticles();
+    if (running || m_wasRunning || m_particles)
         m_dirty = true;
     m_wasRunning = running;
     const bool v4 = m_mirror ? m_mirror->document().globals.renderEngine.value >= 4 : true;

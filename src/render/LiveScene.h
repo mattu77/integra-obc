@@ -13,6 +13,7 @@
 #include "DataFieldTable.h"
 #include "Extrusion.h"
 #include "Geometry.h"
+#include "Particles.h"
 #include "PathAnimation.h"
 #include "Plugin.h"
 #include "RenderMath.h"
@@ -334,6 +335,11 @@ public:
     std::optional<TextureOverride> texture;        // the drawn classic texture (SCEN v5, ABI 1.7, PB4H)
     InstancePtr shader;                  // the classic shader slot (S§8.5 "plugins B1")
     bool shaderOn = true;
+    // A V4 renderer shader plugin in the material slot (kind RENDERER_SHADER, ABI 1.22 SKA§34.4).
+    InstancePtr rendererShader;
+    bool rendererShaderOn = true;
+    // The particle set a GEOMETRY / RENDERER_SHADER instance of this container publishes (PRTC, SKA§34.1).
+    std::shared_ptr<ParticleState> particles;
 
     Mat4d localMatrix() const; // T(position)·R·S·T(−centre) (RG§1)
     QString path() const;      // "a/b"
@@ -367,6 +373,12 @@ struct LiveOptions {
     // open scene (group = the scene handle, DataFieldTable); null: a private table of this host.
     std::shared_ptr<DataFieldTable> dataTable;
     quint64 dataGroup = 0;
+    // The simulation of the particle classes (OBCCallbacks.simulate, SKA§34.2): one step per field of
+    // `fieldRate`. Offline (offline and test renders): the simulation follows the stage time of
+    // applyAnimation exactly (state(t) = reset + round(t · fieldRate) steps, deterministic); else the
+    // wall clock between frames, at most 4 steps per frame.
+    double fieldRate = 50;
+    bool offlineSimulation = false;
 };
 
 // A write of a plugin, applied after its execute returns (no allocation:
@@ -434,6 +446,27 @@ public:
     int settle(int maxPasses = 3);
     // A still frame: animation at t (when `animate`), then settle().
     void prepareFrame(bool animate, double stageTime);
+    // The particle classes' simulation of this frame (OBCCallbacks.simulate, SKA§34.2); settle() runs it
+    // after the function passes. Offline (LiveOptions::offlineSimulation): the steps that reach the stage
+    // time; a stage time before the simulated one starts over (OBC_SIM_RESET). Wall clock: the fields since
+    // the last frame, at most 4 (none within one field: a second settle of the same frame). Returns the
+    // number of simulate calls.
+    int tickParticles();
+    // Whether the scene has particle classes on the wall clock (each frame moves them): the editor's views
+    // and the program keep drawing while it shows them, as with a running director. Not thread-safe: on the
+    // thread that settles the scene.
+    bool simulatesParticles();
+    // Every instance's next simulate starts over (OBC_SIM_RESET), as after a scene load.
+    void resetParticles();
+    // The Modern icon clock (particles.md §11.2 [V]): every RENDERER_SHADER particle instance restarts from
+    // its reset and runs `steps` fields at once, whatever it showed before (a scene icon: the same picture
+    // for the same parameters). The next wall-clock frame goes on from there. Returns the simulate calls.
+    int iconParticles(quint32 steps);
+    // The particle set drawn on n (null: none).
+    std::shared_ptr<const ParticleSet> particleSet(const LiveNode &n) const
+    {
+        return n.particles ? n.particles->current : nullptr;
+    }
     // Treats the current state as "as loaded": onLoad again and new input
     // records for the gated modes (after a caller changed the state directly).
     void reload();
@@ -710,6 +743,7 @@ private:
     void orphanSubtree(LiveNode &n);   // removes the instances / caches of n's subtree (nodes stay in storage)
     std::vector<std::unique_ptr<codec::SceneContainer>> m_copies; // the containers of copied nodes (SCEN v3)
     void readNode(LiveNode &n); // stored values and plugins of n.source
+    BoundingBox storedGeometryBox(const LiveNode &n, bool *textMeasured, bool *standIn) const; // geometryBox without a particle set
     InstancePtr instantiate(const ClassRecord *cls, const codec::ScenePlugin *stored, LiveNode *owner, bool function);
     InstancePtr instantiate(const codec::ScenePlugin &stored, uint32_t kind, LiveNode *owner, bool function);
     void removeInstance(InstanceRecord *p);
@@ -729,6 +763,23 @@ private:
     void parameterChanged(InstanceRecord &p, int index);
     bool callLoad(InstanceRecord &p);
     void callButton(InstanceRecord &p, int index);
+    // PRTC (SKA§34.1) and the tick (SKA§34.2).
+    OBCParticle *beginParticles(InstanceRecord &p, quint32 capacity);
+    OBCResult publishParticles(InstanceRecord &p, quint32 count, const OBCParticleSettings &s);
+    void clearParticles(InstanceRecord &p);
+    void requestParticleReset(InstanceRecord &p);
+    bool callSimulate(InstanceRecord &p, quint32 steps);
+    struct TickState {
+        bool reset = true;
+        quint64 field = 0; // steps since the last reset
+    };
+    QHash<const InstanceRecord *, TickState> m_tickStates;
+    QList<InstanceRecord *> m_tickers; // the instances with a tick, in pass order
+    bool m_tickersDirty = true;
+    void refreshTickers();
+    double m_tickTarget = 0;   // offline: the stage time to reach
+    qint64 m_tickLastNs = -1;  // wall clock: the last frame that stepped
+    double m_tickDebt = 0;     // wall clock: seconds not simulated yet
     template<typename F> void forHooks(const LiveNode &n, F &&call);
     void callData(InstanceRecord &p, const QString &field, const QString &value, bool changed, uint32_t extraFlags = 0);
     // Stores the fields, then notifies their readers in order (PDP§4).
@@ -888,6 +939,7 @@ private:
     std::optional<SceneBackground> m_background;
     mutable QHash<quint64, QImage> m_derivedImages;
     QHash<QString, quint64> m_imageRefs;
+    QHash<QString, quint64> m_missingImages; // reference → the asset library's generation it failed at
     struct ReloadState;
     std::unique_ptr<ReloadState> m_reload;
 };

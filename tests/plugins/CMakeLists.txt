@@ -21,12 +21,22 @@ target_compile_options(tst_pluginabi PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wal
 add_test(NAME tst_pluginabi COMMAND tst_pluginabi)
 add_test(NAME obc_header_hygiene COMMAND ${CMAKE_COMMAND} -DINCLUDE=${PROJECT_SOURCE_DIR}/sdk/include -P ${CMAKE_CURRENT_SOURCE_DIR}/HeaderHygiene.cmake)
 
+# The Modern Particle System's simulation core (specs/plugins/particles.md PRT§1.6, §8): no host,
+# no private vectors.
+find_package(Threads REQUIRED)
+add_executable(tst_particles_core tst_particles_core.cpp)
+target_link_libraries(tst_particles_core PRIVATE obc_particles Qt6::Test Threads::Threads)
+target_compile_options(tst_particles_core PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+add_test(NAME tst_particles_core COMMAND tst_particles_core)
+set_tests_properties(tst_particles_core PROPERTIES TIMEOUT 300)
+
 if(NOT OBC_PRIVATE_TESTS)
     return()
 endif()
 
 # Tests of the plugin SDK, the host and the modules (specs/plugins/sdk/testing.md SKT).
 list(LENGTH OBC_REPOSITORY_PLUGINS OBC_REPOSITORY_CLASSES) # one class per module (SKM§2)
+math(EXPR OBC_REPOSITORY_CLASSES "${OBC_REPOSITORY_CLASSES} + ${OBC_REPOSITORY_EXTRA_CLASSES}") # multi-class modules (RealFX)
 function(obc_add_plugin_test name)
     add_executable(${name} ${name}.cpp ${OBC_TEST_EXTRA_${name}})
     target_compile_definitions(${name} PRIVATE OBC_REPOSITORY_CLASSES=${OBC_REPOSITORY_CLASSES})
@@ -91,8 +101,8 @@ obc_fixture(ok_shader ok_shader CLASSES SHADER:FixtureShader DEFS FIXTURE_SHADER
 obc_fixture(abi_major0 refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(0,9)")
 obc_fixture_manifest(m abi_major2 "2.0" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi_major2.${fx_ext}\" }" "${fnjson}")
 obc_fixture(abi_major2 refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(2,0)" MANIFEST "${m}")
-obc_fixture_manifest(m abi_minor_newer "1.22" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi_minor_newer.${fx_ext}\" }" "${fnjson}")
-obc_fixture(abi_minor_newer refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(1,22)" MANIFEST "${m}")
+obc_fixture_manifest(m abi_minor_newer "1.24" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi_minor_newer.${fx_ext}\" }" "${fnjson}")
+obc_fixture(abi_minor_newer refused CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(1,24)" MANIFEST "${m}")
 # A module built for ABI 1.0 (before the DATA table and on_data) loads in the 1.1 host (SKA§13).
 obc_fixture_manifest(m abi10 "1.0" "{ \"${fx_tag}\": \"bin/${fx_tag}/Fixture_abi10.${fx_ext}\" }" "${fnjson}")
 obc_fixture(abi10 ok_abi10 CLASSES ${fn} DEFS "FIXTURE_ABI=OBC_ABI_VERSION(1,0)" MANIFEST "${m}")
@@ -125,6 +135,24 @@ add_custom_target(obc_plugin_fixtures DEPENDS ${OBC_FIXTURE_TARGETS})
 obc_add_plugin_test(tst_pluginhost)
 add_dependencies(tst_pluginhost obc_plugin_fixtures)
 target_compile_definitions(tst_pluginhost PRIVATE OBC_FIXTURES_DIR="${OBC_FIXTURES_DIR}")
+
+# Particles (SKA§34): the test bundle (not installed) and the host side of PRTC, simulate and RENDERER_SHADER.
+set(OBC_PARTICLE_PLUGINS_DIR "${CMAKE_BINARY_DIR}/tests/plugin-particles")
+set(OBC_PLUGIN_BUNDLE_DIR "${OBC_PARTICLE_PLUGINS_DIR}")
+obc_add_plugin(TestParticles
+    ID          org.integra.obc.test.particles
+    VERSION     1.0.0
+    DESCRIPTION "test particle classes"
+    CLASSES     GEOMETRY:TestParticleGeometry RENDERER_SHADER:TestParticleShader
+    SOURCES     particles/TestParticles.cpp
+    NO_INSTALL)
+unset(OBC_PLUGIN_BUNDLE_DIR)
+obc_add_plugin_test(tst_plugin_particles obcnative obccore)
+add_dependencies(tst_plugin_particles TestParticles)
+target_compile_definitions(tst_plugin_particles PRIVATE OBC_PARTICLE_PLUGINS_DIR="${OBC_PARTICLE_PLUGINS_DIR}")
+# The Modern Particle System module against the measured scenes and icons (particles.md §11).
+obc_add_plugin_test(tst_plugin_particlesystem obcnative obccore obc_particles)
+add_dependencies(tst_plugin_particlesystem ParticleSystem Cube)
 
 # SKT A10, A11 (and the A12 pass timing): overheads, the counting allocator, NB-2 / NB-P.
 obc_add_plugin_test(tst_plugin_perf obcnative)
@@ -164,6 +192,16 @@ obc_add_plugin_test(tst_plugin_b4d obcnative obc_texttools)
 
 # Batch B4e (PB4E): the container tools against b4e_tools.json / b4e_render.json.
 obc_add_plugin_test(tst_plugin_b4e obcnative obc_containerfx obc_containertools)
+
+# RealFX (PRT§1, §8): the host-independent particle simulation core of plugins/common/realfx.
+obc_add_plugin_test(tst_plugin_realfx obc_realfx)
+# The RealFX bundle on the host (PRT§0 … §8): registration, storage, simulation, V3 frames.
+obc_add_plugin_test(tst_plugin_realfx_bundle obcnative obccore)
+add_dependencies(tst_plugin_realfx_bundle RealFX)
+foreach(rhi gl vulkan)
+    add_test(NAME tst_plugin_realfx_bundle_${rhi} COMMAND tst_plugin_realfx_bundle frames)
+    set_tests_properties(tst_plugin_realfx_bundle_${rhi} PROPERTIES TIMEOUT 600 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_RHI=${rhi}")
+endforeach()
 
 # Batch B4g (PB4G): the classic shader plugins against b4g_shaders.json.
 obc_add_plugin_test(tst_plugin_b4g obcnative)

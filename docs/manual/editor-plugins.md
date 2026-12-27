@@ -28,6 +28,8 @@ The **Plugins** panel lists everything that can be added to a container or a sce
   **Multi Texture**, which is listed in both but acts only in Legacy scenes;
 * classic materials and textures are Legacy, material definitions (the *Material* kind)
   are Modern;
+* Material plugins such as **Particle System** are Modern only; they are listed under the
+  *Shader* kind ([Material plugins](#plugins-material));
 * **2D Ribbon**, **2D Patch** and the built-in **Extrude** are offered in Modern scenes too,
   as OBC extensions; the reference marks them.
 
@@ -83,7 +85,7 @@ the plugin's name. **F1** on the page opens the plugin's entry in the
 | Choice | Up to four short choices as segmented buttons, longer or more choices as a list box. |
 | List | A list of entries to pick from; some plugins show a list with several columns. |
 | Text | A one-line field (also for file and folder names; the tooltip of a file field names the file types) or a box of several lines. |
-| Container, image, font | A slot: drop a container from the Scene Tree, or an image or font from the Asset View, onto it; the clear button empties it. |
+| Container, image, font | A slot: drop a container from the Scene Tree, or an image or font from the Asset View, onto it; the clear button empties it. An image slot shows the image's thumbnail and name; click it to find the image in the Asset View. |
 | Button | Runs an action of the plugin (for example *Init* or *Reset*); the status bar confirms it. |
 | **Info** | Read-only values the plugin reports (sizes, counts) are in the collapsed **Info** section at the end. |
 
@@ -93,6 +95,49 @@ with their own page made in a script; OBC lists their parameters instead and say
 above them: "Simplified editor: this plugin's own page is not available, its parameters
 are listed instead." A plugin that describes no parameters shows "This plugin has no
 generated editor."
+
+### Curves, colour ramps and tabs {#editor-plugins-curves}
+
+![Particle System: the top block, the tabs and the Alpha curve](images/editor-plugins-page-tabs.png){width=45%}
+![Wave: the envelope with Mirror and the time line](images/editor-plugins-page-envelope.png){width=45%}
+![Particle System: the Texture tab with an image in the Texture slot](images/editor-plugins-page-texture.png){width=45%}
+
+The particle plugins (Particle System, RFxSmoke), CFX++, TFX++ and Wave get their own
+page. The particle plugins put the values that always matter at the top (Sort, Reference,
+Billboard, Reset…) and the rest on tabs, as in the original: Particle System has
+**Emission**, **Force**, **Texture**, **Size**, **Color** and **Alpha**; RFxSmoke has
+**Spawn**, **Impulse**, **Forces**, **Size**, **Rotation**, **Color** and **Alpha**. The tab
+you chose stays chosen for the next container with the same plugin. Fields of a mode that
+is not chosen (the Cube size when the emitter is a Sphere, the spawn image when the spawn
+type is not *Image*…) are greyed.
+
+![CFX++: a curve per channel and the colour ramp](images/editor-plugins-page-curves.png){width=45%}
+
+A **curve** is shown as a graph: across, the life of a particle (0 to *Life Time*, in
+seconds) or the effect's progress (0 to 100 %); up, the value (0 to 100 %; a size curve
+can go above). The line runs straight from key to key.
+
+| Do this | To |
+|---|---|
+| Click on the line or in the empty graph | Add a key there (keep the button down to drag it at once). |
+| Drag a key | Move it; it stays between its neighbours. The first and the last key only move up and down. |
+| **Delete** (or **Backspace**) | Remove the selected (green) key; the first and the last stay. |
+| Right-click | **Delete Key**, **Edit as Text…** (the values as numbers: time and value pairs) and **Reset to Default**. |
+
+A **colour ramp** (Color tab, CFX++ and TFX++) shows the colour over the particle's life
+or the effect. Click the ramp to add a key with the colour it has there, drag a key's
+handle to move it, click the colour bar under the ramp to change the selected key's colour,
+**Delete** to remove it. The menu is the same as on a curve.
+
+The **Wave** envelope (with *envelope generator* on) shows the two envelopes of the wave:
+the upper one (crests) above the zero line and the lower one (troughs) below it, with a
+faint preview of the wave they shape. With **Mirror** on, a key added or moved on one
+envelope does the same on the other. **Position X** and **Y** show the selected key and
+take typed values. The red line is the *time*; drag it to move the wave.
+
+A drag is one undo step; the renderer follows while you drag (on the Wave envelope, when
+you let go). **Build Alpha**, **Build
+Tile** and **Build Size** remain buttons and run the plugin's own action.
 
 Each change is one undo step and reaches the renderer at once, as with the built-in
 properties. A plugin page edits a single container.

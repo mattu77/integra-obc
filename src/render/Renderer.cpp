@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -458,6 +459,29 @@ struct SceneRenderer::Private {
         quint64 used = 0;
     };
     QHash<quint64, SharpGpu> sharpMeshes; // by content
+    // Particle sets of plugins (SDK ABI 1.22, SKA§34.1; DrawItem::particles): the scene_particle vertex
+    // variants (loaded with the first particle item), the unit quad (4 corners, 6 indices) and per node an
+    // instance buffer (64 bytes a particle) that only grows, written once per frame when the set or its
+    // sort order changed.
+    QShader vsParticle, vsParticleMt;
+    bool particleTried = false, particleOk = false;
+    QRhiBuffer *particleQuad = nullptr, *particleQuadIndex = nullptr;
+    struct ParticleGpu {
+        QRhiBuffer *buf = nullptr;
+        // What each frame slot of the dynamic buffer holds (a full update writes the current slot only).
+        struct Slot {
+            const void *set = nullptr;
+            quint64 revision = ~0ull;
+            std::array<double, 4> depthRow{};
+        };
+        std::array<Slot, 4> frameSlots{};
+        quint64 used = 0;
+        std::vector<float> depth;
+        std::vector<quint16> keys;
+        std::vector<quint32> order, swap;
+    };
+    QHash<const void *, ParticleGpu> particleBuffers; // by owner node
+    quint64 particleUploads = 0;
     quint64 sharpCurveUploads = 0, sharpCurveBytes = 0, sharpMeshUploads = 0;
     QRhiShaderResourceBindings *layoutSrbExt = nullptr; // its layout (bindings 14 … 17 too)
     QRhiBuffer *shadowUbuf = nullptr; // the Shadows block (made with the extended layout)
@@ -959,6 +983,12 @@ struct SceneRenderer::Private {
         for (SharpGpu &m : sharpMeshes)
             delete m.vbuf;
         sharpMeshes.clear();
+        for (ParticleGpu &g : particleBuffers)
+            delete g.buf;
+        particleBuffers.clear();
+        delete particleQuad;
+        delete particleQuadIndex;
+        particleQuad = particleQuadIndex = nullptr;
         delete sharpIbuf;
         sharpIbuf = nullptr;
         sharpIbufQuads = 0;
@@ -1793,6 +1823,123 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             updates->uploadStaticBuffer(d->sharpIbuf, std::move(indices));
         }
     }
+    // Particle sets (SKA§34.1): the vertex variants and the unit quad with the first particle item.
+    bool particleFrame = false;
+    for (const DrawItem &item : scene.items)
+        if (item.particles && item.particles->count > 0) {
+            particleFrame = true;
+            break;
+        }
+    if (particleFrame) {
+        if (!d->particleTried) {
+            d->particleTried = true;
+            d->vsParticle = loadShader(QStringLiteral("scene_particle.vert"));
+            d->vsParticleMt = loadShader(QStringLiteral("scene_particle_mt.vert"));
+            d->particleOk = d->vsParticle.isValid() && d->vsParticleMt.isValid() && rhi->isFeatureSupported(QRhi::Instancing);
+            if (!d->particleOk)
+                qWarning("obcrender: particle sets are not drawn (no instancing, or the particle shaders did not load)");
+        }
+        particleFrame = d->particleOk;
+        if (particleFrame && !d->particleQuad) {
+            static const float corners[8] = {-0.5f, -0.5f, 0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f};
+            static const quint32 quadIndices[6] = {0, 1, 2, 2, 1, 3};
+            d->particleQuad = rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof corners);
+            d->particleQuad->create();
+            updates->uploadStaticBuffer(d->particleQuad, corners);
+            d->particleQuadIndex = rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer, sizeof quadIndices);
+            d->particleQuadIndex->create();
+            updates->uploadStaticBuffer(d->particleQuadIndex, quadIndices);
+        }
+    }
+    // The instance data of a particle item: 16 floats a particle (centre and rotation; width, height, tile,
+    // index; colour; random, normalised age, age), written straight into the current frame slot of a dynamic
+    // buffer (no staging copy). A sorting set is drawn back to front by the view depth of its centres: one
+    // LSD radix sort of 16-bit depth keys over the set's depth range (2 passes of 8 bits, stable), here only
+    // (the publishing plugin does not sort: it does not know the views). Rewritten only when the set or, for
+    // a sorted set, the item's view changed since that slot was written; the buffer grows, never shrinks.
+    const Mat4d particleView = scene.camera.viewMatrix();
+    auto particleInstances = [&](const DrawItem &item) -> QRhiBuffer * {
+        const ParticleSet &set = *item.particles;
+        Private::ParticleGpu &g = d->particleBuffers[item.owner];
+        g.used = d->frame;
+        const bool sort = set.settings.flags & OBC_PARTICLES_SORT;
+        const Mat4d mv = particleView * item.world;
+        const std::array<double, 4> row{mv.at(2, 0), mv.at(2, 1), mv.at(2, 2), mv.at(2, 3)};
+        const quint32 n = set.count;
+        const quint32 bytes = std::max<quint32>(n, 64) * 16 * sizeof(float);
+        if (!g.buf || g.buf->size() < bytes) {
+            delete g.buf;
+            g.frameSlots = {};
+            g.buf = rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, bytes + bytes / 2);
+            if (!g.buf->create()) {
+                delete g.buf;
+                g.buf = nullptr;
+                return nullptr;
+            }
+        }
+        Private::ParticleGpu::Slot &slot = g.frameSlots[size_t(rhi->currentFrameSlot()) % g.frameSlots.size()];
+        if (slot.set == &set && slot.revision == set.revision && (!sort || slot.depthRow == row))
+            return g.buf;
+        const OBCParticle *src = set.particles.data();
+        const quint32 *order = nullptr;
+        if (sort && n > 1) {
+            // The view looks along −z: the farthest (smallest z) first, so ascending z.
+            g.depth.resize(n);
+            float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
+            for (quint32 i = 0; i < n; ++i) {
+                const float z = float(row[0] * src[i].x + row[1] * src[i].y + row[2] * src[i].z + row[3]);
+                g.depth[i] = z;
+                lo = std::min(lo, z);
+                hi = std::max(hi, z);
+            }
+            if (lo < hi && std::isfinite(hi - lo)) {
+                g.keys.resize(n);
+                g.order.resize(n);
+                g.swap.resize(n);
+                const float scale = 65535.0f / (hi - lo);
+                quint32 low[256] = {}, high[256] = {};
+                for (quint32 i = 0; i < n; ++i) {
+                    const float q = (g.depth[i] - lo) * scale; // NaN (a non-finite centre) sorts first
+                    const quint16 k = q >= 0 ? quint16(std::min(q, 65535.0f)) : 0;
+                    g.keys[i] = k;
+                    ++low[k & 255];
+                    ++high[k >> 8];
+                }
+                quint32 sl = 0, sh = 0;
+                for (int b = 0; b < 256; ++b) {
+                    const quint32 cl = low[b], ch = high[b];
+                    low[b] = sl;
+                    high[b] = sh;
+                    sl += cl;
+                    sh += ch;
+                }
+                for (quint32 i = 0; i < n; ++i)
+                    g.swap[low[g.keys[i] & 255]++] = i;
+                for (quint32 j = 0; j < n; ++j) {
+                    const quint32 i = g.swap[j];
+                    g.order[high[g.keys[i] >> 8]++] = i;
+                }
+                order = g.order.data();
+            }
+        }
+        if (n) {
+            float *out = reinterpret_cast<float *>(g.buf->beginFullDynamicBufferUpdateForCurrentFrame());
+            if (!out)
+                return nullptr;
+            for (quint32 k = 0; k < n; ++k, out += 16) {
+                const OBCParticle &q = src[order ? order[k] : k];
+                const float rec[16] = {q.x, q.y, q.z, q.rotation, q.width, q.height, float(q.tile % 16777216u), float(q.index % 16777216u),
+                                       q.r, q.g, q.b, q.a, q.random, q.life, q.age, 0.0f};
+                std::memcpy(out, rec, sizeof rec);
+            }
+            g.buf->endFullDynamicBufferUpdateForCurrentFrame();
+        }
+        slot.set = &set;
+        slot.revision = set.revision;
+        slot.depthRow = row;
+        ++d->particleUploads;
+        return g.buf;
+    };
     auto sharpLayout = [&](bool ext) -> QRhiShaderResourceBindings * {
         if (ext && !extLayout())
             return nullptr;
@@ -1947,6 +2094,9 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         QRhiBuffer *sharpVbuf = nullptr;
         quint32 sharpIndexCount = 0;
         int renderMode = rendermode::Blend; // the Expert render mode drawn (DrawItem::renderMode, XB)
+        // A particle set (DrawItem::particles): its instance buffer and count; the unit quad is shared.
+        QRhiBuffer *instBuf = nullptr;
+        quint32 instances = 0;
     };
     QList<Prepared> prepared;
     bool anyAoLayerT = false; // an item is drawn into the semi-transparent SSAO layer
@@ -2267,7 +2417,16 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             p.sharpVbuf = sharpBuffer(*item.sharp);
             p.sharpIndexCount = quint32(item.sharp->quadCount()) * 6;
         }
-        const bool triangles = !sharpItem || options.idPass || prePass || shadowPlan.active() || scene.masking;
+        // A particle set (SKA§34.1): instanced quads only (no triangles for ids, shadows or the pre-pass).
+        if (item.particles) {
+            if (!particleFrame || item.particles->count == 0 || item.maskSource || item.glowSplat || options.idPass)
+                continue;
+            p.instBuf = particleInstances(item);
+            p.instances = item.particles->count;
+            if (!p.instBuf)
+                continue;
+        }
+        const bool triangles = !p.instBuf && (!sharpItem || options.idPass || prePass || shadowPlan.active() || scene.masking);
         // Vertex and index buffers by mesh content (NF§2.3): identical meshes
         // share them (a rebuilt plugin host makes equal meshes again, many
         // containers have the same geometry), and a node whose mesh changed
@@ -2299,7 +2458,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             if (!p.lines)
                 gm.triFrom = mesh.primitives;
         }
-        if (triangles && count == 0 && !sharpItem)
+        if (triangles && count == 0 && !sharpItem && !p.instBuf)
             continue;
         if (triangles && count > 0) {
             p.ibuf = ib;
@@ -2611,6 +2770,34 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         } else if (v4 && rendermode::straightColour(p.renderMode)) {
             put4(u.glowOffset, 0, 0, 1, 0);
         }
+        if (p.instBuf) {
+            // A particle set (SKA§34.1): the quads' axes in the item's space (u.projector columns 0, 1),
+            // the atlas (column 2), vertex mapping of the sprite uv (the texture transform applies), and
+            // glowColor = (the set's time, 1, 0, −alpha mask threshold) (scene.frag, stage template 5).
+            const ParticleSet &set = *item.particles;
+            Vec3d ax{1, 0, 0}, ay{0, 1, 0};
+            if (set.settings.billboard == OBC_BILLBOARD_PLANE_XZ) {
+                ay = {0, 0, -1};
+            } else if (set.settings.billboard == OBC_BILLBOARD_CAMERA) {
+                const Vec3d right{particleView.at(0, 0), particleView.at(0, 1), particleView.at(0, 2)};
+                const Vec3d up{particleView.at(1, 0), particleView.at(1, 1), particleView.at(1, 2)};
+                bool invertible = false;
+                const Mat4d inv = item.world.inverted(&invertible);
+                if (invertible) {
+                    ax = inv.mapVector(right).normalized();
+                    ay = inv.mapVector(up).normalized();
+                }
+            }
+            std::fill(std::begin(u.projector), std::end(u.projector), 0.0f);
+            u.projector[0] = float(ax.x), u.projector[1] = float(ax.y), u.projector[2] = float(ax.z);
+            u.projector[4] = float(ay.x), u.projector[5] = float(ay.y), u.projector[6] = float(ay.z);
+            u.projector[8] = float(std::max<uint32_t>(1, set.settings.tiles_h));
+            u.projector[9] = float(std::max<uint32_t>(1, set.settings.tiles_v));
+            u.b4f[3] = 0;
+            u.flags[3] = 0;
+            u.extra[0] = 1; // both sides of a sprite show (no culling, no two-sided lighting)
+            put4(u.glowColor, float(set.time), 1, 0, set.settings.alpha_threshold > 0 ? -std::min(set.settings.alpha_threshold, 1.0f) : 0.0f);
+        }
         // The item's uniforms into the ring (one upload per frame); the
         // bindings are shared by every item with the same textures.
         p.offset = quint32(prepared.size()) * stride;
@@ -2687,6 +2874,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
     int itemMode = rendermode::Blend;
     bool intoFill = false;
     bool itemMt = false; // the item's Prepared::mt
+    bool itemParticle = false; // the item draws a particle set (Prepared::instBuf): instanced quads
     // `sharp`: the OBC_SHARP variants and the vertex layout of a Sharp text's quads (TV§7.1).
     auto pipeline = [&](Pass pass, bool lines, bool depthWrite, int stage = 0, quint8 maskTarget = 0, bool ext = false,
                         bool additive = false, QRhiGraphicsPipeline::CullMode rasterCull = QRhiGraphicsPipeline::None,
@@ -2702,6 +2890,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         const quint64 modeKey = mode == rendermode::Blend ? 0 : mode == rendermode::Invalid ? 1 : quint64(mode + 2); // 0 … 32
         const quint64 key = quint64(quint32(rasterCull)) << 32 | modeKey << 34 | quint64(int(pass)) << 40 | quint64(keyed) << 48
                           | quint64(depth) << 56 | quint64(sharp ? 1 : 0) << 60 | quint64(fill ? 1 : 0) << 61 | quint64(mt ? 1 : 0) << 62
+                          | quint64(itemParticle && !sharp ? 1 : 0) << 63
                           | quint32(((lines ? 2 : 0) + (depthWrite ? 1 : 0)) + 16 * stage + (int(maskTarget) << 22) + (ext ? 1 << 30 : 0)
                                     + (additive ? 1 << 21 : 0));
         if (QRhiGraphicsPipeline *ps = tg.pipelines.value(key))
@@ -2711,9 +2900,18 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         if (!fs.isValid() || !srbLayout)
             return nullptr;
         QRhiGraphicsPipeline *ps = rhi->newGraphicsPipeline();
-        ps->setShaderStages({{QRhiShaderStage::Vertex, sharp ? d->vsSharp : mt || stage ? d->vsMt : d->vs}, {QRhiShaderStage::Fragment, fs}});
+        const bool particle = itemParticle && !sharp;
+        const QShader &vs = sharp ? d->vsSharp : particle ? (mt || stage ? d->vsParticleMt : d->vsParticle) : mt || stage ? d->vsMt : d->vs;
+        ps->setShaderStages({{QRhiShaderStage::Vertex, vs}, {QRhiShaderStage::Fragment, fs}});
         QRhiVertexInputLayout layout;
-        if (sharp) {
+        if (particle) {
+            layout.setBindings({{2 * sizeof(float)}, {16 * sizeof(float), QRhiVertexInputBinding::PerInstance}});
+            layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0},
+                                  {1, 1, QRhiVertexInputAttribute::Float4, 0},
+                                  {1, 2, QRhiVertexInputAttribute::Float4, 4 * sizeof(float)},
+                                  {1, 3, QRhiVertexInputAttribute::Float4, 8 * sizeof(float)},
+                                  {1, 4, QRhiVertexInputAttribute::Float4, 12 * sizeof(float)}});
+        } else if (sharp) {
             layout.setBindings({{quint32(sizeof(SharpVertex))}});
             layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
                                   {0, 1, QRhiVertexInputAttribute::Float3, 3 * sizeof(float)},
@@ -2924,11 +3122,14 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
             const Prepared &p = prepared[i];
             if (p.item->maskSource)
                 continue; // never drawn on the output (RK§1)
-            if (!p.ibuf && !p.sharpVbuf)
+            if (!p.ibuf && !p.sharpVbuf && !p.instBuf)
                 continue;
+            if (p.instBuf && base == Id)
+                continue; // picking does not hit the particles (SKA§34.1)
             itemDepth = (p.item->depthWrite ? 0 : 1) | (p.item->depthTest ? 0 : 2);
             itemMode = base == Id ? rendermode::Blend : p.renderMode;
             itemMt = p.mt;
+            itemParticle = p.instBuf != nullptr;
             const bool transparent = p.item->transparent;
             const quint8 target = masks ? p.item->maskTarget : 0;
             const QRhiCommandBuffer::VertexInput input(p.vbuf, 0);
@@ -2938,6 +3139,12 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
                     return;
                 bindPipeline(ps, 0);
                 cb->setShaderResources(srb, 2, offsets);
+                if (p.instBuf) {
+                    const QRhiCommandBuffer::VertexInput inputs[2] = {{d->particleQuad, 0}, {p.instBuf, 0}};
+                    cb->setVertexInput(0, 2, inputs, d->particleQuadIndex, 0, QRhiCommandBuffer::IndexUInt32);
+                    cb->drawIndexed(6, p.instances);
+                    return;
+                }
                 cb->setVertexInput(0, 1, &input, p.ibuf, 0, QRhiCommandBuffer::IndexUInt32);
                 cb->drawIndexed(p.indexCount);
             };
@@ -3074,6 +3281,7 @@ bool SceneRenderer::record(QRhiCommandBuffer *cb, const EvaluatedScene &scene, c
         itemMode = rendermode::Blend;
         intoFill = false;
         itemMt = false;
+        itemParticle = false;
     };
 
     const QColor clear(0, 0, 0, 0); // transparent black (RM§7)
@@ -3551,6 +3759,14 @@ void SceneRenderer::endFrame()
     if (!evicted.isEmpty())
         for (auto o = d->ownerKeys.begin(); o != d->ownerKeys.end();)
             o = evicted.contains(o.value()) ? d->ownerKeys.erase(o) : std::next(o);
+    for (auto it = d->particleBuffers.begin(); it != d->particleBuffers.end();) {
+        if (d->frame - it->used > Private::EvictAfter) {
+            delete it->buf;
+            it = d->particleBuffers.erase(it);
+        } else {
+            ++it;
+        }
+    }
     for (auto it = d->sharpMeshes.begin(); it != d->sharpMeshes.end();) {
         if (d->frame - it->used > Private::EvictAfter) {
             delete it->vbuf;

@@ -1548,7 +1548,7 @@ bool ssrSurface(const DrawItem &i)
         return true;
     // Blended by alpha or alpha Fresnel, but with a whole surface: not cut out by a texture or
     // by vertices (the pre-pass has no coverage), and not faded out altogether.
-    return i.alpha > 1.0 / 255 && !(i.texture && i.texture->hasAlpha) && i.mesh && !i.mesh->vertexAlpha;
+    return i.alpha > 1.0 / 255 && !(i.texture && i.texture->hasAlpha) && i.mesh && !i.particles && !i.mesh->vertexAlpha;
 }
 
 bool ssrReflects(const DrawItem &i)

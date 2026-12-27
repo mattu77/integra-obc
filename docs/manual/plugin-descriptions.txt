@@ -3103,3 +3103,251 @@ A soft-edged wipe of the alpha, for reveals.
 - KeepAspect: Kept for scene compatibility; has no effect.
 - MirrorGradient: Fade on both sides of the centre line, leaving a band visible.
 - Blank: Moves the soft edge further, leaving a wider fully visible part, in percent of the frame width.
+
+# ---------------------------------------------------------------------------------------
+# RealFX particles (Legacy pipeline)
+# ---------------------------------------------------------------------------------------
+
+== RFxSmoke
+A particle system: sprites are born on the container at a rate, fly off with a speed and
+direction, are pulled by gravity, wind and air resistance and change size, colour, alpha and
+rotation over their life. The RealFX container plugins on the same container (Turbulance,
+Vortex, Magnet, Lat Long, Collider Target) add motion; a RealFX shader on the container
+changes how each sprite looks. Each sprite is drawn with the container's material and
+texture. The simulation runs one step per field (50 per second).
+
+The bounding box of the container follows the particles, every field.
+! Approximation: gravity, wind, air resistance, the start direction and the size over the life move and grow exactly as in the original; the turbulence, the opening angles, the spawn shapes and the look of the sprites are close to it. A Spawn Container without an open outline (a closed surface such as a sphere) uses its bounding rectangle.
+- Number of Particles: The most particles alive at a time; new ones wait until old ones die.
+- Birth Rate per Second: How many particles are born per second.
+- Size Birth X: The particle's size (half its width) when it is born.
+- Size Death X: The particle's size (half its width) at the end of its life.
+- Size Birth Y: The particle's half height when it is born (with Size Lock off).
+- Size Death Y: The particle's half height at the end of its life (with Size Lock off).
+- Size Lock: Keep the particles square: the height follows the width.
+- Rot Start: The particle's rotation in degrees when it is born.
+- rot_start_spread: How much the start rotation varies, in degrees.
+- rot_change: How far the particle turns over its life, in degrees.
+- rot_change_spread: How much the turn varies between particles, in degrees.
+- Rot Follow Path: Turn each particle along its direction of flight.
+- Alpha Curve: The alpha over the life: pairs of time (0 … 1) and alpha (0 … 1).
+- Color: The colour over the life: groups of time (0 … 1) and red, green, blue (0 … 1).
+- Life Time: How long a particle lives, in seconds.
+- Life Time Spread: How much the life varies between particles, in percent.
+- Spawn Type: Where particles are born: in a box, in a sphere, on the outline of another container, or on the light pixels of an image.
+- Spawn Range X: The size of the spawn box or sphere along x.
+- Spawn Range Y: The size of the spawn box or sphere along y.
+- Spawn Range Z: The size of the spawn box or sphere along z.
+- Spawn Offset: 100 fills the whole box or sphere; less keeps the particles in a shell near its surface.
+- Opening Angle X: How widely the start directions spread around the x axis, in degrees.
+- Opening Angle Z: How widely the start directions spread around the z axis, in degrees.
+- Opening Angle Twist: Turns the spread of directions about the y axis, in degrees.
+- Opening Angle Lock: Use Opening Angle X for both directions.
+- Initial Speed: The speed at birth, in units per second.
+- Initial Speed Spread: How much the start speed varies, in percent.
+- Initial Rot X: Tilts the start direction (straight up) about the x axis, in degrees.
+- Initial Rot Z: Tilts the start direction about the z axis, in degrees.
+- Initial Align To Spawn Center: Particles start away from the centre of the spawn shape.
+- Gravity: Pulls the particles down, in units per second per field.
+- Turbulence X: Random shaking of the particles along x.
+- Turbulence Y: Random shaking of the particles along y.
+- Turbulence Z: Random shaking of the particles along z.
+- Wind Force: A constant drift, in units per second (along +x, turned by Wind Rot X and Z).
+- Wind Rot X: Turns the wind direction about the x axis, in degrees.
+- Wind Rot Z: Turns the wind direction about the z axis, in degrees.
+- Air Resistance: Slows the particles down every field (0 … 1000; 1000 stops them).
+- Reference: Local: the particles move with the container. World: once born they stay where they are in the scene when the container moves.
+- Billboard: Particle: the sprites face the camera. None: they lie in the Particle Plane.
+- Show Forces: Kept for scene compatibility; has no effect.
+- Sort by Depth: Draw the particles from back to front.
+- Disable Depth Write: The particles do not hide what is drawn after them.
+- Use Array: Kept for scene compatibility; has no effect.
+- Freeze Motion: Stop the simulation; the particles stay as they are.
+- Spawn Container: The container whose outline particles are born on (Spawn Type Container).
+- Ref Plane: The plane of the spawn container the outline is taken in.
+- Coordinates: Local: the outline is placed on this container. World: where the spawn container is.
+- Death Acceleration: The life is scaled by this percentage (100: unchanged; less: particles die sooner).
+- Size Birth Spread X: How much the birth size varies, in percent.
+- Size Birth Spread Y: How much the birth height varies, in percent.
+- Size Death Spread X: How much the death size varies, in percent.
+- Size Death Spread Y: How much the death height varies, in percent.
+- Wind Image: An image whose colours give the wind direction across the spawn area.
+- Wind Image Range X: The width the wind image covers.
+- Wind Image Range Y: The height the wind image covers.
+- Use Wind Image: Take the wind from the Wind Image.
+- Spawn Image: An image: particles are born on its light pixels (Spawn Type Image).
+- Spawn Image Bool: On: only pixels above half brightness are used. Off: brighter pixels get more particles.
+- Preroll (fields): Fields simulated at once when the scene is loaded or reset, so the effect starts already running.
+- Particle Plane: The plane the sprites lie in when Billboard is None.
+- NormSpeed: Kept for scene compatibility; has no effect.
+- NormSize: Kept for scene compatibility; has no effect.
+- Reset: Remove all particles and start over.
+- Build Alpha: Apply the Alpha Curve after it was edited.
+- Return Value: Kept for scene compatibility; has no effect.
+
+== RFxTurb
+Turbulance: swirls the particles of an RFxSmoke on the same container with a smooth random
+flow field.
+! Approximation: the flow field is close to the original's.
+- Amount: The strength of the swirls.
+- Inertia: How slowly the particles follow the flow (larger: smoother).
+- Wavelength: The size of the swirls, in units.
+- Update Rate: How fast the flow field changes over time.
+
+== RFxVortex
+Turns the particles of an RFxSmoke on the same container around an axis.
+! Approximation: close to the original.
+- Amount: The speed of the turn.
+- Inertia: How slowly the particles take up the turn.
+- Center X: The axis position along x.
+- Center Y: The axis position along y.
+- Center Z: The axis position along z.
+- Rot X: Tilts the axis (straight up) about x, in degrees.
+- Rot Y: Turns the axis about y, in degrees.
+
+== RFxMagnet
+Pulls the particles of an RFxSmoke on the same container towards a point (pushes them away
+with a negative amount).
+! Approximation: close to the original.
+- Amount: The strength of the pull.
+- Center X: The magnet's position along x.
+- Center Y: The magnet's position along y.
+- Center Z: The magnet's position along z.
+- Power Law: How fast the pull weakens with the distance (0: not at all, 2: with its square).
+- Min Distance Clamp: Closer than this, the pull stops growing.
+
+== RFxLatLong
+Lat Long: wraps the particles of an RFxSmoke on the same container around a globe; they are
+born between a longitude and latitude range at a height above it.
+! Approximation: close to the original.
+- Radius: The globe's radius.
+- Spawn Min Long: The western edge of the birth area, in degrees.
+- Spawn Max Long: The eastern edge of the birth area, in degrees.
+- Spawn Min Lat: The southern edge of the birth area, in degrees.
+- Spawn Max Lat: The northern edge of the birth area, in degrees.
+- Update From Globe: Take the radius from a Globe geometry on the container or its parent.
+- Spawn Min Alt: The lowest birth height above the globe.
+- Spawn Max Alt: The highest birth height above the globe.
+- Orientation: How the sprites lie on the globe.
+- Trim Radius: Particles closer to the centre than the radius plus this are hidden.
+- Normalize Size: Scale the particle sizes with the globe radius (100 = unchanged).
+
+== RFxColliderTgt
+Collider Target: lets the particles of an RFxSmoke on the same container bounce off, or die
+on, containers that have a Collider Source.
+! Approximation: close to the original.
+- Flag1: Collide with sources that have the same flag on (Flag2 … Flag8 alike).
+- IsBounce: On: particles bounce off the obstacles. Off: they die when they hit one.
+- ProximityFade: Fade the particles out as they come close to an obstacle.
+- FadeRange: The distance over which they fade, in percent of the obstacle's size.
+
+== RfxColliderSrc
+Collider Source: makes its container an obstacle for particles with a Collider Target, as a
+sphere or a box around its geometry.
+! Approximation: close to the original.
+- ObjectType: Auto: a sphere for a Sphere geometry, else a box. Sphere or Box: that shape.
+- Bounce: How much speed the particles keep when they bounce, in percent.
+- Random: How much the bounce direction varies, in percent.
+- Flag1: Acts on targets that have the same flag on (Flag2 … Flag8 alike).
+
+== RFxCollisionManager
+Collision Mgr.: the scene's list of collision obstacles for the RealFX particles. Add it
+with the scene plugins; adding a Collider Source does not add it.
+! Stored only: kept with the scene; OBC finds the obstacles without it.
+- Spheres: Kept for scene compatibility; has no effect.
+- Boxes: Kept for scene compatibility; has no effect.
+
+== RFx2DSphere
+2D Sphere: draws each particle of an RFxSmoke as a small lit ball.
+! Approximation: the shading is close to the original's.
+- ColorMode: Material: the lit material colour. Color: the particle colour, lit. Color-Material: both multiplied.
+- Radius: The ball's size in percent of the sprite.
+- Blend: Mixes back towards the flat sprite, in percent.
+- UsingDefTex: Kept for scene compatibility; has no effect.
+
+== RFxClouds
+RFx Clouds: gives each particle of an RFxSmoke a soft, slowly changing cloud texture.
+! Approximation: the texture is close to the original's.
+- Brightness: The brightness of the clouds, in percent.
+- TurbScaleX: The size of the cloud pattern across, in percent.
+- TurbScaleY: The size of the cloud pattern up and down, in percent.
+- TurbSpeed: How fast the pattern changes.
+
+== RFxFlame
+RFx Flame: gives each particle of an RFxSmoke a flickering flame texture in the particle's
+colour.
+! Approximation: the texture is close to the original's.
+
+# ---------------------------------------------------------------------------------------
+# Material plugins (Modern pipeline)
+# ---------------------------------------------------------------------------------------
+
+== ParticleSystem
+Emits textured sprites (up to 65 536) from a sphere, a cube or a face, and moves them with
+gravity, wind, air resistance and turbulence. Over its life a particle changes its size,
+colour, alpha and sprite-sheet tile along the curves you draw. The container's own geometry is
+not drawn while the plugin is on.
+
+The simulation runs at 50 steps a second from the last reset; the same Random seed gives the
+same particles. Scrubbing the timeline or rendering a clip simulates the frames in order, so
+a frame always shows the same picture. Scene icons show the first tenth of a second.
+! The particles are simulated on the CPU (on several cores), not on the graphics card. The
+! turbulence law and the exact spawn distribution are close to the original's, not measured.
+- Emission Rate: New particles per second (fractions allowed).
+- Number of Particles: The particle limit; births beyond it are dropped until particles die.
+- Life Time: How long a particle lives, in seconds.
+- Life Time Spread: A random amount added to or taken from the life time.
+- Emitter Type: Where particles are born: in a cube, a sphere or on a face (the XZ plane).
+- Emitter Space: Surface: on the emitter's surface only; All: anywhere inside it.
+- Radius: The sphere emitter's radius.
+- X: The cube's (or face's) size along x.
+- Y: The cube's size along y.
+- Z: The cube's (or face's) size along z.
+- Initial Speed: The speed at birth, along the emitter's direction.
+- Initial Speed Spread: A random amount added to or taken from the initial speed.
+- Initial Rot X: Turns the birth direction about the x axis, in degrees.
+- Initial Rot Z: Turns the birth direction about the z axis, in degrees.
+- Gravity: The downward acceleration, in units per second squared.
+- Turbulence X: Random changes of the speed along x.
+- Turbulence Y: Random changes of the speed along y.
+- Turbulence Z: Random changes of the speed along z.
+- Wind Force: A constant acceleration, upwards when both wind rotations are 0.
+- Wind Rot X: Turns the wind about the x axis, in degrees.
+- Wind Rot Z: Turns the wind about the z axis, in degrees.
+- Air Resistance: Drag: slows particles in proportion to their speed.
+- Azimuth Range: The sphere emitter's opening around the vertical axis, in degrees (360: all round).
+- Polar Range: The sphere emitter's opening from the vertical, in degrees (360: every direction).
+- Reference: World: born particles stay where they were born when the container moves; Local: they move with the container.
+- Billboard: Particle: every sprite faces the camera; None: sprites lie in the container's XY plane.
+- Texture: The sprite image (one tile or a sprite sheet).
+- Is sRGB: The texture's colours are sRGB-encoded (most images are).
+- Pre-Multiply Alpha: The texture's colours are already multiplied by its alpha.
+- Texture horizontal Tiles: The sprite sheet's columns.
+- Texture vertical Tiles: The sprite sheet's rows.
+- Linear tile animation: Step through the tiles evenly over the life; off: follow the Tile Curve.
+- Tile Curve: The tile over the life (with Linear tile animation off): pairs of life (0 birth, 1 death) and position in the tiles (0 first, 1 last).
+- Tile Return Value: Kept for scene compatibility; has no effect.
+- Build Tile: Applies an edited Tile Curve.
+- Alpha Curve: The alpha over the life: pairs of life (0 birth, 1 death) and alpha (0 to 1).
+- Alpha Return Value: Kept for scene compatibility; has no effect.
+- Build Alpha: Applies an edited Alpha Curve.
+- Size Curve X: The width over the life: pairs of life (0 birth, 1 death) and a factor of Size Scale X.
+- Size Return Value X: Kept for scene compatibility; has no effect.
+- Size Scale X: The sprite's width.
+- Size Spread X: A random amount added to or taken from the width.
+- Build Size X: Applies an edited Size Curve X.
+- Size Curve Y: The height over the life: pairs of life (0 birth, 1 death) and a factor of Size Scale Y.
+- Size Return Value Y: Kept for scene compatibility; has no effect.
+- Size Scale Y: The sprite's height.
+- Size Spread Y: A random amount added to or taken from the height.
+- Build Size Y: Applies an edited Size Curve Y.
+- Color: The colour gradient over the life: groups of life (0 birth, 1 death) and red, green, blue (0 to 1).
+- Random seed: Different seeds give different particles; the same seed repeats them.
+- Burst Mode: Emit all particles (the limit) at once after a reset, then none.
+- Particle rotation speed (Z axis): How fast each sprite turns, in degrees per second.
+- Particle rotation speed spread (Z axis): A random amount added to or taken from the turning speed.
+- Sort Particles: Draw the far particles first; keep it on with transparent textures.
+- Pause Simulation: Stop the particles where they are.
+- Reset Simulation: Clear all particles and start again.
+- Enable alpha mask: Leave out the texture's pixels whose alpha is under the threshold.
+- Alpha mask threshold: The alpha under which pixels are left out, in percent.

@@ -1,7 +1,7 @@
 # Plugin reference {#plugins}
 
 The plugins that come with Integra OBC, grouped as the [Plugins panel](#editor-plugins-panel)
-shows them: by kind (Geometry, Container, Scene, Shader), then by category. Every plugin is
+shows them: by kind (Geometry, Container, Scene, Shader, Material), then by category. Every plugin is
 a loadable module next to the renderer; the plugin SDK builds new ones
 ([Writing plugins](#plugins-sdk)). The built-in properties (Transformation, Alpha, Expert,
 Material, Text …) are described in [Property editors](#editor-properties).
@@ -38,7 +38,7 @@ Press **F1** on a plugin's page in the Container panel to open its entry here.
 
 Geometry plugins give a container its shape. A container has at most one geometry; adding another replaces it. They are listed under *Geometry* in the Plugins panel.
 
-Categories: [Default](#plugins-geometry-default) (36), [Maps](#plugins-geometry-maps) (1), [Primitives](#plugins-geometry-primitives) (1), [Ticker](#plugins-geometry-ticker) (3), [VisualDataTools](#plugins-geometry-visualdatatools) (6).
+Categories: [Default](#plugins-geometry-default) (36), [Maps](#plugins-geometry-maps) (1), [Primitives](#plugins-geometry-primitives) (1), [RealFX](#plugins-geometry-realfx) (1), [Ticker](#plugins-geometry-ticker) (3), [VisualDataTools](#plugins-geometry-visualdatatools) (6).
 
 ### Default {#plugins-geometry-default}
 
@@ -921,6 +921,87 @@ A tessellated trapezoid: different top and bottom widths, shear, depth, cropping
 | Top Border Width | number | 0 … 1000 | 10 | The width of the border along the top edge (Border Geometry); the sides get the average of both border widths. |
 | Bottom Border Width | number | 0 … 1000 | 10 | The width of the border along the bottom edge (Border Geometry); the sides get the average of both border widths. |
 
+### RealFX {#plugins-geometry-realfx}
+
+#### RFxSmoke {#plugin-rfxsmoke}
+
+Class `RFxSmoke` · category RealFX · Legacy.
+
+A particle system: sprites are born on the container at a rate, fly off with a speed and direction, are pulled by gravity, wind and air resistance and change size, colour, alpha and rotation over their life. The RealFX container plugins on the same container (Turbulance, Vortex, Magnet, Lat Long, Collider Target) add motion; a RealFX shader on the container changes how each sprite looks. Each sprite is drawn with the container's material and texture. The simulation runs one step per field (50 per second).
+
+The bounding box of the container follows the particles, every field.
+
+*In OBC:* Approximation: gravity, wind, air resistance, the start direction and the size over the life move and grow exactly as in the original; the turbulence, the opening angles, the spawn shapes and the look of the sprites are close to it. A Spawn Container without an open outline (a closed surface such as a sphere) uses its bounding rectangle.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Number of Particles | integer | 0 … 25000 | 100 | The most particles alive at a time; new ones wait until old ones die. |
+| Birth Rate per Second | number | 0 … 10000000 | 30 | How many particles are born per second. |
+| Size Birth X | number | 0 … 1000000000 | 5 | The particle's size (half its width) when it is born. |
+| Size Death X | number | 0 … 1000000000 | 15 | The particle's size (half its width) at the end of its life. |
+| Size Birth Y | number | 0 … 1000000000 | 5 | The particle's half height when it is born (with Size Lock off). |
+| Size Death Y | number | 0 … 1000000000 | 15 | The particle's half height at the end of its life (with Size Lock off). |
+| Size Lock | on/off |  | on | Keep the particles square: the height follows the width. |
+| Rot Start | number | -10000000 … 10000000 | 0 | The particle's rotation in degrees when it is born. |
+| Rot Start Spread | number | 0 … 100 | 0 | How much the start rotation varies, in degrees. |
+| Rot Change Spread | number | -10000000 … 10000000 | 0 | How far the particle turns over its life, in degrees. |
+| Rot Change Spread | number | 0 … 100 | 0 | How much the turn varies between particles, in degrees. |
+| Rot Follow Path | on/off |  | off | Turn each particle along its direction of flight. |
+| Alpha Curve | text |  | "0.0 1.0 1.0 0.0" | The alpha over the life: pairs of time (0 … 1) and alpha (0 … 1). |
+| Color | text |  | "0.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0" | The colour over the life: groups of time (0 … 1) and red, green, blue (0 … 1). |
+| Life Time | number | 0 … 10000000 | 3 | How long a particle lives, in seconds. |
+| Life Time Spread | number | 0 … 100 | 0 | How much the life varies between particles, in percent. |
+| Spawn Type | choice | Cube, Sphere, Container, Image | Cube | Where particles are born: in a box, in a sphere, on the outline of another container, or on the light pixels of an image. |
+| Spawn Range X | number | 0 … 10000000 | 0 | The size of the spawn box or sphere along x. |
+| Spawn Range Y | number | 0 … 10000000 | 0 | The size of the spawn box or sphere along y. |
+| Spawn Range Z | number | 0 … 10000000 | 0 | The size of the spawn box or sphere along z. |
+| Spawn Offset | number | 0 … 100 | 100 | 100 fills the whole box or sphere; less keeps the particles in a shell near its surface. |
+| Opening Angle X | number | 0 … 360 | 45 | How widely the start directions spread around the x axis, in degrees. |
+| Opening Angle Z | number | 0 … 180 | 45 | How widely the start directions spread around the z axis, in degrees. |
+| Opening Angle Twist | number | -10000000 … 10000000 | 0 | Turns the spread of directions about the y axis, in degrees. |
+| Opening Angle Lock | on/off |  | on | Use Opening Angle X for both directions. |
+| Initial Speed | number | -1e06 … 1e06 | 50 | The speed at birth, in units per second. |
+| Initial Speed Spread | number | 0 … 100 | 0 | How much the start speed varies, in percent. |
+| Initial Rot X | number | -1e06 … 1e06 | 0 | Tilts the start direction (straight up) about the x axis, in degrees. |
+| Initial Rot Z | number | -1e06 … 1e06 | 0 | Tilts the start direction about the z axis, in degrees. |
+| Initial Align To Spawn Center | on/off |  | off | Particles start away from the centre of the spawn shape. |
+| Gravity | number | -1e06 … 1e06 | 0 | Pulls the particles down, in units per second per field. |
+| Turbulence X | number | -1e06 … 1e06 | 0 | Random shaking of the particles along x. |
+| Turbulence Y | number | -1e06 … 1e06 | 0 | Random shaking of the particles along y. |
+| Turbulence Z | number | -1e06 … 1e06 | 0 | Random shaking of the particles along z. |
+| Wind Force | number | -1e06 … 1e06 | 0 | A constant drift, in units per second (along +x, turned by Wind Rot X and Z). |
+| Wind Rot X | number | -1e06 … 1e06 | 0 | Turns the wind direction about the x axis, in degrees. |
+| Wind Rot Z | number | -1e06 … 1e06 | 0 | Turns the wind direction about the z axis, in degrees. |
+| Air Resistance | number | 0 … 100 | 0 | Slows the particles down every field (0 … 1000; 1000 stops them). |
+| Reference | choice | Local, World | Local | Local: the particles move with the container. World: once born they stay where they are in the scene when the container moves. |
+| Billboard | choice | None, Particle | Particle | Particle: the sprites face the camera. None: they lie in the Particle Plane. |
+| Show Forces | on/off |  | off | Kept for scene compatibility; has no effect. |
+| Sort by Depth | on/off |  | off | Draw the particles from back to front. |
+| Disable Depth Write | on/off |  | on | The particles do not hide what is drawn after them. |
+| Use Array | on/off |  | off | Kept for scene compatibility; has no effect. |
+| Freeze Motion | on/off |  | off | Stop the simulation; the particles stay as they are. |
+| Return Value | text |  |  | Kept for scene compatibility; has no effect. |
+| Spawn Container | container |  |  | The container whose outline particles are born on (Spawn Type Container). |
+| Ref Plane | choice | XY, XZ | XY | The plane of the spawn container the outline is taken in. |
+| Coordinates | choice | Local, World | World | Local: the outline is placed on this container. World: where the spawn container is. |
+| Death Acceleration | number | 0 … 100 | 100 | The life is scaled by this percentage (100: unchanged; less: particles die sooner). |
+| Size Birth Spread X | number | 0 … 100 | 0 | How much the birth size varies, in percent. |
+| Size Birth Spread Y | number | 0 … 100 | 0 | How much the birth height varies, in percent. |
+| Size Death Spread X | number | 0 … 100 | 0 | How much the death size varies, in percent. |
+| Size Death Spread Y | number | 0 … 100 | 0 | How much the death height varies, in percent. |
+| Wind Image | image |  |  | An image whose colours give the wind direction across the spawn area. |
+| Wind Image Range X | number | 0 … 10000000 | 0 | The width the wind image covers. |
+| Wind Image Range Y | number | 0 … 10000000 | 0 | The height the wind image covers. |
+| Use Wind Image | on/off |  | off | Take the wind from the Wind Image. |
+| Spawn Image | image |  |  | An image: particles are born on its light pixels (Spawn Type Image). |
+| Spawn Image Bool | on/off |  | on | On: only pixels above half brightness are used. Off: brighter pixels get more particles. |
+| Preroll (fields) | integer | 0 … 10000 | 0 | Fields simulated at once when the scene is loaded or reset, so the effect starts already running. |
+| Particle Plane | choice | XY, XZ | XY | The plane the sprites lie in when Billboard is None. |
+| NormSpeed | number | 0 … 999.9 | 0 | Kept for scene compatibility; has no effect. |
+| NormSize | number | 0 … 999.9 | 0 | Kept for scene compatibility; has no effect. |
+| Reset | button |  |  | Remove all particles and start over. |
+| Build Alpha | button |  |  | Apply the Alpha Curve after it was edited. |
+
 ### Ticker {#plugins-geometry-ticker}
 
 #### Dexter {#plugin-dexter}
@@ -1549,7 +1630,7 @@ A stock (candlestick) chart from open, close, high and low values.
 
 Container plugins (functions) act on their container and its sub-containers: they move, scale, arrange, count, link data or animate text. A container can have several. They are listed under *Container* in the Plugins panel; the dot in their icon switches them on and off.
 
-Categories: [Arrange](#plugins-container-arrange) (3), [Container](#plugins-container-container) (7), [ContainerFx](#plugins-container-containerfx) (12), [Control](#plugins-container-control) (31), [Data](#plugins-container-data) (55), [Default](#plugins-container-default) (2), [Presenter](#plugins-container-presenter) (5), [SplineFX](#plugins-container-splinefx) (1), [TextFx](#plugins-container-textfx) (18), [Texture](#plugins-container-texture) (8), [Ticker](#plugins-container-ticker) (1), [Time](#plugins-container-time) (2), [Tools](#plugins-container-tools) (30), [Transformation](#plugins-container-transformation) (3), [VisualDataTools](#plugins-container-visualdatatools) (7).
+Categories: [Arrange](#plugins-container-arrange) (3), [Container](#plugins-container-container) (7), [ContainerFx](#plugins-container-containerfx) (12), [Control](#plugins-container-control) (31), [Data](#plugins-container-data) (55), [Default](#plugins-container-default) (2), [Presenter](#plugins-container-presenter) (5), [RealFX](#plugins-container-realfx) (6), [SplineFX](#plugins-container-splinefx) (1), [TextFx](#plugins-container-textfx) (18), [Texture](#plugins-container-texture) (8), [Ticker](#plugins-container-ticker) (1), [Time](#plugins-container-time) (2), [Tools](#plugins-container-tools) (30), [Transformation](#plugins-container-transformation) (3), [VisualDataTools](#plugins-container-visualdatatools) (7).
 
 ### Arrange {#plugins-container-arrange}
 
@@ -4117,6 +4198,110 @@ Presenter: the values of up to 20 pie slices.
 | Slice | number | 0 … 19 | 19 | Grows the slices one after another; each whole step fully opens one more slice. |
 | Value 0 … Value 19 | number | 0 … 9999999 | 0 | One for each of 20 entries. |
 
+### RealFX {#plugins-container-realfx}
+
+#### Collider Source {#plugin-rfxcollidersrc}
+
+Class `RfxColliderSrc` · category RealFX · Legacy.
+
+Collider Source: makes its container an obstacle for particles with a Collider Target, as a sphere or a box around its geometry.
+
+*In OBC:* Approximation: close to the original.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Object Type | choice | Auto, Sphere, Box | Auto | Auto: a sphere for a Sphere geometry, else a box. Sphere or Box: that shape. |
+| Bounce | number | 0 … 200 | 50 | How much speed the particles keep when they bounce, in percent. |
+| Random | number | 0 … 200 | 20 | How much the bounce direction varies, in percent. |
+| Flag1 … Flag8 | on/off |  | on | Acts on targets that have the same flag on (Flag2 … Flag8 alike). |
+
+#### Collider Target {#plugin-rfxcollidertgt}
+
+Class `RFxColliderTgt` · category RealFX · Legacy and Modern (acts in Legacy scenes only).
+
+Collider Target: lets the particles of an RFxSmoke on the same container bounce off, or die on, containers that have a Collider Source.
+
+*In OBC:* Approximation: close to the original.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Flag1 … Flag8 | on/off |  | on | Collide with sources that have the same flag on (Flag2 … Flag8 alike). |
+| Bounce | on/off |  | on | On: particles bounce off the obstacles. Off: they die when they hit one. |
+| Proximity Fade | on/off |  | off | Fade the particles out as they come close to an obstacle. |
+| Fade Range | number | 0 … 100 | 20 | The distance over which they fade, in percent of the obstacle's size. |
+
+#### Lat Long {#plugin-rfxlatlong}
+
+Class `RFxLatLong` · category RealFX · Legacy and Modern (acts in Legacy scenes only).
+
+Lat Long: wraps the particles of an RFxSmoke on the same container around a globe; they are born between a longitude and latitude range at a height above it.
+
+*In OBC:* Approximation: close to the original.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Radius | number | 5 … 1000 | 100 | The globe's radius. |
+| Spawn Min Long | number | -360 … 360 | 0 | The western edge of the birth area, in degrees. |
+| Spawn Max Long | number | -360 … 360 | 50 | The eastern edge of the birth area, in degrees. |
+| Spawn Min Lat | number | -90 … 90 | 0 | The southern edge of the birth area, in degrees. |
+| Spawn Max Lat | number | -90 … 90 | 50 | The northern edge of the birth area, in degrees. |
+| Update From Globe | on/off |  | on | Take the radius from a Globe geometry on the container or its parent. |
+| Spawn Min Alt | number | -1000 … 1000 | 1 | The lowest birth height above the globe. |
+| Spawn Max Alt | number | -1000 … 1000 | 1 | The highest birth height above the globe. |
+| Orientation | choice | Horizontal, Radial | Horizontal | How the sprites lie on the globe. |
+| Trim Radius | number | -1000 … 1000 | 0 | Particles closer to the centre than the radius plus this are hidden. |
+| Normalize Size | on/off |  | off | Scale the particle sizes with the globe radius (100 = unchanged). |
+
+#### Magnet {#plugin-rfxmagnet}
+
+Class `RFxMagnet` · category RealFX · Legacy and Modern (acts in Legacy scenes only).
+
+Pulls the particles of an RFxSmoke on the same container towards a point (pushes them away with a negative amount).
+
+*In OBC:* Approximation: close to the original.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Amount | number | -2000 … 2000 | 200 | The strength of the pull. |
+| Center X | number | -1e06 … 1e06 | 0 | The magnet's position along x. |
+| Center Y | number | -1e06 … 1e06 | 0 | The magnet's position along y. |
+| Center Z | number | -1e06 … 1e06 | 0 | The magnet's position along z. |
+| Power Law | number | -2 … 3 | 0 | How fast the pull weakens with the distance (0: not at all, 2: with its square). |
+| Min Distance Clamp | number | 0 … 99999.9 | 1 | Closer than this, the pull stops growing. |
+
+#### Turbulance {#plugin-rfxturb}
+
+Class `RFxTurb` · category RealFX · Legacy and Modern (acts in Legacy scenes only).
+
+Turbulance: swirls the particles of an RFxSmoke on the same container with a smooth random flow field.
+
+*In OBC:* Approximation: the flow field is close to the original's.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Amount | number | -2000 … 2000 | 200 | The strength of the swirls. |
+| Inertia | number | 5 … 1000 | 100 | How slowly the particles follow the flow (larger: smoother). |
+| Wavelength | number | 1 … 2000 | 25 | The size of the swirls, in units. |
+| Update Rate | number | 1 … 2000 | 100 | How fast the flow field changes over time. |
+
+#### Vortex {#plugin-rfxvortex}
+
+Class `RFxVortex` · category RealFX · Legacy and Modern (acts in Legacy scenes only).
+
+Turns the particles of an RFxSmoke on the same container around an axis.
+
+*In OBC:* Approximation: close to the original.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Amount | number | -2000 … 2000 | 200 | The speed of the turn. |
+| Inertia | number | 5 … 1000 | 100 | How slowly the particles take up the turn. |
+| Center X | number | -1e06 … 1e06 | 0 | The axis position along x. |
+| Center Y | number | -1e06 … 1e06 | 0 | The axis position along y. |
+| Center Z | number | -1e06 … 1e06 | 0 | The axis position along z. |
+| Rot X | number | -1e06 … 1e06 | 0 | Tilts the axis (straight up) about x, in degrees. |
+| Rot Y | number | -1e06 … 1e06 | 0 | Turns the axis about y, in degrees. |
+
 ### SplineFX {#plugins-container-splinefx}
 
 #### 2D Follow {#plugin-2dfollow}
@@ -5863,7 +6048,7 @@ Stacks the Line Chart geometries of its children and shares their scaling.
 
 Scene plugins belong to the whole scene, not to one container (a background image, the scene's data fields, presets). They are listed under *Scene* in the Plugins panel; scenes that have them keep and run them.
 
-Categories: [Control](#plugins-scene-control) (1), [Data](#plugins-scene-data) (3), [Default](#plugins-scene-default) (1), [Image](#plugins-scene-image) (1), [Tools](#plugins-scene-tools) (1).
+Categories: [Control](#plugins-scene-control) (1), [Data](#plugins-scene-data) (3), [Default](#plugins-scene-default) (1), [Image](#plugins-scene-image) (1), [RealFX](#plugins-scene-realfx) (1), [Tools](#plugins-scene-tools) (1).
 
 ### Control {#plugins-scene-control}
 
@@ -6019,6 +6204,21 @@ A scene plugin that plays an image sequence behind the scene.
 | Stop | button |  |  | Stops. |
 | Reinitialize | button |  |  | Loads again. |
 
+### RealFX {#plugins-scene-realfx}
+
+#### Collision Mgr. {#plugin-rfxcollisionmanager}
+
+Class `RFxCollisionManager` · category RealFX · Legacy and Modern (acts in Legacy scenes only).
+
+Collision Mgr.: the scene's list of collision obstacles for the RealFX particles. Add it with the scene plugins; adding a Collider Source does not add it.
+
+*In OBC:* Stored only: kept with the scene; OBC finds the obstacles without it.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Spheres | integer | -1000 … 1000 | 0 | Kept for scene compatibility; has no effect. |
+| Boxes | integer | -1000 … 1000 | 0 | Kept for scene compatibility; has no effect. |
+
 ### Tools {#plugins-scene-tools}
 
 #### LOD Manager {#plugin-lodmanager}
@@ -6038,7 +6238,7 @@ Scene plugin: the reference zoom and scale for the LOD plugins.
 
 Shader plugins change how a container is drawn, pixel by pixel. They are classic shaders of the Legacy pipeline: the Plugins panel lists them in Legacy scenes only (Multi Texture in both). They are listed under *Shader* in the Plugins panel.
 
-Categories: [Effect](#plugins-shader-effect) (5), [Filter](#plugins-shader-filter) (6), [Material](#plugins-shader-material) (6), [Texture](#plugins-shader-texture) (3).
+Categories: [Effect](#plugins-shader-effect) (5), [Filter](#plugins-shader-filter) (6), [Material](#plugins-shader-material) (6), [RealFX](#plugins-shader-realfx) (3), [Texture](#plugins-shader-texture) (3).
 
 ### Effect {#plugins-shader-effect}
 
@@ -6380,6 +6580,47 @@ Per-pixel lighting with a normal map (simpler than Bump Map).
 | Scale Height | number | -100000 … 100000 | 100 | Kept for scene compatibility; has no effect. |
 | Parallax Mapping | on/off |  | off | Kept for scene compatibility; has no effect. |
 
+### RealFX {#plugins-shader-realfx}
+
+#### 2D Sphere {#plugin-rfx2dsphere}
+
+Class `RFx2DSphere` · category RealFX · Legacy.
+
+2D Sphere: draws each particle of an RFxSmoke as a small lit ball.
+
+*In OBC:* Approximation: the shading is close to the original's.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Color Mode | choice | Material, Color, Color-Material | Color-Material | Material: the lit material colour. Color: the particle colour, lit. Color-Material: both multiplied. |
+| Radius | number | 1 … 100 | 100 | The ball's size in percent of the sprite. |
+| Blend | number (slider) | 0 … 100 | 0 | Mixes back towards the flat sprite, in percent. |
+
+#### RFx Clouds {#plugin-rfxclouds}
+
+Class `RFxClouds` · category RealFX · Legacy.
+
+RFx Clouds: gives each particle of an RFxSmoke a soft, slowly changing cloud texture.
+
+*In OBC:* Approximation: the texture is close to the original's.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Brightness | number | 0 … 10000 | 100 | The brightness of the clouds, in percent. |
+| Turb Scale X | number | 1 … 10000 | 100 | The size of the cloud pattern across, in percent. |
+| Turb Scale Y | number | 1 … 10000 | 100 | The size of the cloud pattern up and down, in percent. |
+| Turb Speed | number | 0 … 10000 | 100 | How fast the pattern changes. |
+
+#### RFx Flame {#plugin-rfxflame}
+
+Class `RFxFlame` · category RealFX · Legacy.
+
+RFx Flame: gives each particle of an RFxSmoke a flickering flame texture in the particle's colour.
+
+*In OBC:* Approximation: the texture is close to the original's.
+
+No parameters.
+
 ### Texture {#plugins-shader-texture}
 
 #### Drop Shadow {#plugin-dropshadow}
@@ -6421,6 +6662,85 @@ Mixes the textures of texture units 1 and 2 of a surface, both placed as unit 1'
 | Parameter | Type | Range / values | Default | Meaning |
 |------------------|---------|--------------|------------|-------------------------|
 | Blend | number | 0 … 100 | 0 | 0 shows unit 2's texture, 100 unit 1's; values between mix the two. |
+
+## Material plugins {#plugins-material}
+
+Material plugins are the material of a container in the Modern pipeline: they draw the container in their own way, in place of its geometry. The Plugins panel lists them in Modern scenes only, under *Shader*; a container has at most one.
+
+Categories: [Material](#plugins-material-material) (1).
+
+### Material {#plugins-material-material}
+
+#### Particle System {#plugin-particlesystem}
+
+Class `ParticleSystem` · category Material · Modern.
+
+Emits textured sprites (up to 65 536) from a sphere, a cube or a face, and moves them with gravity, wind, air resistance and turbulence. Over its life a particle changes its size, colour, alpha and sprite-sheet tile along the curves you draw. The container's own geometry is not drawn while the plugin is on.
+
+The simulation runs at 50 steps a second from the last reset; the same Random seed gives the same particles. Scrubbing the timeline or rendering a clip simulates the frames in order, so a frame always shows the same picture. Scene icons show the first tenth of a second.
+
+*In OBC:* The particles are simulated on the CPU (on several cores), not on the graphics card. The turbulence law and the exact spawn distribution are close to the original's, not measured.
+
+| Parameter | Type | Range / values | Default | Meaning |
+|------------------|---------|--------------|------------|-------------------------|
+| Emission Rate | number | 0 … 10000000 | 40 | New particles per second (fractions allowed). |
+| Number of Particles | choice | 0, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536 | 1024 | The particle limit; births beyond it are dropped until particles die. |
+| Life Time | number | 0 … 10000000 | 3 | How long a particle lives, in seconds. |
+| Life Time Spread | number | 0 … 10000000 | 0 | A random amount added to or taken from the life time. |
+| Emitter Type | choice | Cube, Sphere, Face | Sphere | Where particles are born: in a cube, a sphere or on a face (the XZ plane). |
+| Emitter Space | choice | Surface, All | All | Surface: on the emitter's surface only; All: anywhere inside it. |
+| Radius | number | 0.1 … 10000000 | 25 | The sphere emitter's radius. |
+| X | number | 0.1 … 10000000 | 25 | The cube's (or face's) size along x. |
+| Y | number | 0.1 … 10000000 | 25 | The cube's size along y. |
+| Z | number | 0.1 … 10000000 | 25 | The cube's (or face's) size along z. |
+| Initial Speed | number | -1e06 … 1e06 | 50 | The speed at birth, along the emitter's direction. |
+| Initial Speed Spread | number | 0 … 10000000 | 0 | A random amount added to or taken from the initial speed. |
+| Initial Rot X | number | -1e06 … 1e06 | 0 | Turns the birth direction about the x axis, in degrees. |
+| Initial Rot Z | number | -1e06 … 1e06 | 0 | Turns the birth direction about the z axis, in degrees. |
+| Gravity | number | -1e06 … 1e06 | 0 | The downward acceleration, in units per second squared. |
+| Turbulence X | number | -1e06 … 1e06 | 0 | Random changes of the speed along x. |
+| Turbulence Y | number | -1e06 … 1e06 | 0 | Random changes of the speed along y. |
+| Turbulence Z | number | -1e06 … 1e06 | 0 | Random changes of the speed along z. |
+| Wind Force | number | -1e06 … 1e06 | 0 | A constant acceleration, upwards when both wind rotations are 0. |
+| Wind Rot X | number | -1e06 … 1e06 | 0 | Turns the wind about the x axis, in degrees. |
+| Wind Rot Z | number | -1e06 … 1e06 | 0 | Turns the wind about the z axis, in degrees. |
+| Air Resistance | number | 0 … 100 | 0 | Drag: slows particles in proportion to their speed. |
+| Azimuth Range | number | 0 … 360 | 360 | The sphere emitter's opening around the vertical axis, in degrees (360: all round). |
+| Polar Range | number | 0 … 360 | 20 | The sphere emitter's opening from the vertical, in degrees (360: every direction). |
+| Reference | choice | Local, World | World | World: born particles stay where they were born when the container moves; Local: they move with the container. |
+| Billboard | choice | None, Particle | Particle | Particle: every sprite faces the camera; None: sprites lie in the container's XY plane. |
+| Texture | image |  |  | The sprite image (one tile or a sprite sheet). |
+| Is sRGB | on/off |  | on | The texture's colours are sRGB-encoded (most images are). |
+| Pre-Multiply Alpha | on/off |  | off | The texture's colours are already multiplied by its alpha. |
+| Texture horizontal Tiles | integer | 1 … 100 | 1 | The sprite sheet's columns. |
+| Texture vertical Tiles | integer | 1 … 100 | 1 | The sprite sheet's rows. |
+| Linear tile animation | on/off |  | on | Step through the tiles evenly over the life; off: follow the Tile Curve. |
+| Tile Curve | text |  | "0.0 0.0 1.0 1.0" | The tile over the life (with Linear tile animation off): pairs of life (0 birth, 1 death) and position in the tiles (0 first, 1 last). |
+| Tile Return Value | text |  |  | Kept for scene compatibility; has no effect. |
+| Build Tile | button |  |  | Applies an edited Tile Curve. |
+| Alpha Curve | text |  | "0.0 1.0 1.0 0.0" | The alpha over the life: pairs of life (0 birth, 1 death) and alpha (0 to 1). |
+| Alpha Return Value | text |  |  | Kept for scene compatibility; has no effect. |
+| Build Alpha | button |  |  | Applies an edited Alpha Curve. |
+| Size Curve X | text |  | "0.0 0.33 1.0 1.0" | The width over the life: pairs of life (0 birth, 1 death) and a factor of Size Scale X. |
+| Size Return Value X | text |  |  | Kept for scene compatibility; has no effect. |
+| Size Scale X | number | 0 … 1000000000 | 30 | The sprite's width. |
+| Size Spread X | number | 0 … 10000000 | 0 | A random amount added to or taken from the width. |
+| Build Size X | button |  |  | Applies an edited Size Curve X. |
+| Size Curve Y | text |  | "0.0 0.33 1.0 1.0" | The height over the life: pairs of life (0 birth, 1 death) and a factor of Size Scale Y. |
+| Size Return Value Y | text |  |  | Kept for scene compatibility; has no effect. |
+| Size Scale Y | number | 0 … 1000000000 | 30 | The sprite's height. |
+| Size Spread Y | number | 0 … 10000000 | 0 | A random amount added to or taken from the height. |
+| Build Size Y | button |  |  | Applies an edited Size Curve Y. |
+| Color | text |  | "0.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0" | The colour gradient over the life: groups of life (0 birth, 1 death) and red, green, blue (0 to 1). |
+| Random seed | integer | 0 … 99999 | 0 | Different seeds give different particles; the same seed repeats them. |
+| Burst Mode | on/off |  | off | Emit all particles (the limit) at once after a reset, then none. |
+| Particle rotation speed (Z axis) | number | -10000000 … 10000000 | 0 | How fast each sprite turns, in degrees per second. |
+| Particle rotation speed spread (Z axis) | number | 0 … 10000000 | 0 | A random amount added to or taken from the turning speed. |
+| Sort Particles | on/off |  | on | Draw the far particles first; keep it on with transparent textures. |
+| Pause Simulation | on/off |  | off | Stop the particles where they are. |
+| Reset Simulation | button |  |  | Clear all particles and start again. |
+| Enable alpha mask | on/off |  | off | Leave out the texture's pixels whose alpha is under the threshold. |
+| Alpha mask threshold | number | 0 … 100 | 50 | The alpha under which pixels are left out, in percent. |
 
 <!-- END GENERATED -->
 

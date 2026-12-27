@@ -887,6 +887,13 @@ ThumbnailService::Answer ThumbnailService::objectIcon(const QString &key, int w,
             const codec::AssetId id = codec::AssetId::parse(r->slot, &ok);
             return ok ? assetIcon(id, w, h) : fallback(w, h);
         }
+        // A renderer shader material (SKA§34.4, ParticleSystem): the plugin's class icon, not a sphere
+        // preview (OBC's form; the original's tree icon is not measured).
+        if (const codec::Element *rs = model::rendererShaderPlugin(const_cast<codec::Element *>(&k->get().el))) {
+            bool found = false;
+            Answer a = classIcon(QStringLiteral("BUILT_IN*RENDERER_SHADER*") + el::getString(el::kid(rs, 0x0623)), w, h, &found);
+            return found ? a : fallback(w, h);
+        }
         const std::optional<thumbs::V4Material> m = thumbs::v4MaterialOf(rt, *k);
         if (!m)
             return fallback(w, h);

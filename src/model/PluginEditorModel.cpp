@@ -326,6 +326,36 @@ bool PluginEditorModel::commit(const QString &name, const QVariant &v)
     return true;
 }
 
+bool PluginEditorModel::commitMany(const QList<QPair<QString, QVariant>> &values, const QString &label)
+{
+    if (!m_link)
+        return false;
+    if (m_gesture.active)
+        endGesture();
+    QStringList commands;
+    for (const auto &[name, v] : values) {
+        const plugin::ParamDescriptor *d = param(name);
+        if (!d)
+            continue;
+        const int i = indexOf(name);
+        if (i < m_states.size() && (!m_states[i].enabled || !m_states[i].show))
+            continue;
+        const QVariant cur = value(name);
+        if (cur.isValid() && PropertyModel::sameValue(cur, v))
+            continue;
+        const QString c = plugin::setCommand(m_instance, *d, v);
+        if (!c.isEmpty())
+            commands << c;
+    }
+    if (commands.isEmpty())
+        return false;
+    m_link->send(cmd::rememberStart({m_instance}, label));
+    for (const QString &c : std::as_const(commands))
+        m_link->post(c);
+    closeBracket(label);
+    return true;
+}
+
 bool PluginEditorModel::resetToDefault(const QString &name)
 {
     const plugin::ParamDescriptor *d = param(name);

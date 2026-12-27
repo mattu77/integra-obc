@@ -1419,6 +1419,8 @@ EditorKind classify(const ContainerData::Property &p)
         return EditorKind::FunctionPlugin;
     if (k == QLatin1String("SHADER") && p.typeId.startsWith(QLatin1String("BUILT_IN*SHADER*")))
         return EditorKind::ShaderPlugin; // `{BUILT_IN*SHADER*SoftMask SHADER #c*SHADER}` (PSH§2.5)
+    if (k == QLatin1String("RENDERER_SHADER_PLUGIN") && p.typeId.startsWith(QLatin1String("BUILT_IN*RENDERER_SHADER*")))
+        return EditorKind::ShaderPlugin; // the generic page at #c*RENDERER_SHADER_PLUGIN (SKA§34.4)
     if (k == QLatin1String("SCRIPT"))
         return EditorKind::Script; // `{SCRIPT SCRIPT #c*SCRIPT {ICON …}}` (M6§8.1)
     if (k == QLatin1String("MATERIAL"))

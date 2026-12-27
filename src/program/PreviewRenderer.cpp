@@ -163,6 +163,8 @@ QImage PreviewRenderer::render(const PreviewRequest &r, QString *error)
         render::LiveScene &live = c.mirror->live();
         live.applyAnimation(l.times);
         live.settle();
+        if (r.iconParticleSteps > 0)
+            live.iconParticles(quint32(r.iconParticleSteps));
         render::EvalOptions eo;
         eo.v4 = c.mirror->v4Settings();
         eo.waitForEnvironment = true; // offscreen: complete image-based lighting

@@ -18,6 +18,7 @@
 #include "codec/SceneData.h"
 
 #include <QColor>
+#include <QMutex>
 #include <QtEndian>
 
 #include <algorithm>
@@ -356,7 +357,11 @@ private:
     };
     void emitItem(const LiveNode &n, const QString &path, const std::shared_ptr<const Mesh> &mesh, const Mat4d &world,
                   const Inherited &here, const std::optional<TextureInfo> &ownTexture, const OwnMask &ownMask,
-                  TextPartDraw *text = nullptr);
+                  TextPartDraw *text = nullptr, const std::shared_ptr<const ParticleSet> *particles = nullptr);
+    // The particle set n draws (SKA§34.1), or null.
+    std::shared_ptr<const ParticleSet> drawnParticles(const LiveNode &n) const;
+    // A particle item's world matrix and bounds (a WORLD-space set: identity, its world box).
+    void placeParticles(DrawItem &item, const ParticleSet &set, const Mat4d &world) const;
     bool emitTextParts(const LiveNode &n, const QString &path, const Inherited &here, const OwnMask &ownMask);
     void imageQuadSurface(DrawItem &item) const;
     void linearImageAspect(const LiveGeometry &g, DrawItem &item);
@@ -1493,9 +1498,74 @@ bool Evaluator::emitTextParts(const LiveNode &n, const QString &path, const Inhe
     return true;
 }
 
+namespace {
+
+// The V4 texture of a particle set as the unlit V4 path samples it (SKA§34.1): straight alpha, sRGB-encoded
+// (the shader decodes it). A premultiplied texture is unpremultiplied, a linear one (no OBC_PARTICLES_SRGB)
+// encoded; cached by image and flags (a set's texture is the same image frame after frame).
+QImage particleTexture(const ParticleSet &set)
+{
+    const bool premultiplied = set.settings.flags & OBC_PARTICLES_PREMULTIPLIED;
+    const bool srgb = set.settings.flags & OBC_PARTICLES_SRGB;
+    if (!premultiplied && srgb)
+        return set.image;
+    static QMutex lock;
+    static QHash<quint64, QImage> cache;
+    const quint64 key = quint64(set.image.cacheKey()) * 4 + (premultiplied ? 1 : 0) + (srgb ? 2 : 0);
+    QMutexLocker guard(&lock);
+    if (auto it = cache.constFind(key); it != cache.cend())
+        return *it;
+    QImage img = set.image.convertToFormat(QImage::Format_RGBA8888);
+    std::array<quint8, 256> encode{};
+    for (int i = 0; i < 256; ++i)
+        encode[size_t(i)] = quint8(std::lround(std::pow(i / 255.0, 1.0 / 2.2) * 255.0));
+    for (int y = 0; y < img.height(); ++y) {
+        quint8 *px = img.scanLine(y);
+        for (int x = 0; x < img.width(); ++x, px += 4) {
+            const int a = px[3];
+            for (int k = 0; k < 3; ++k) {
+                int v = px[k];
+                if (premultiplied)
+                    v = a ? std::min(255, (v * 255 + a / 2) / a) : 0;
+                px[k] = srgb ? quint8(v) : encode[size_t(v)];
+            }
+        }
+    }
+    if (cache.size() > 64)
+        cache.clear();
+    cache.insert(key, img);
+    return img;
+}
+
+} // namespace
+
+std::shared_ptr<const ParticleSet> Evaluator::drawnParticles(const LiveNode &n) const
+{
+    auto set = m_live.particleSet(n);
+    if (!set || set->count == 0)
+        return {};
+    if (n.geometry.instance && set->publisher == n.geometry.instance.get()) {
+        // A class that acts in the other pipeline only is kept and draws nothing (RFxSmoke in a Modern scene,
+        // particles.md §0; its V4 icon shows no sprite [V]).
+        const uint32_t effective = n.geometry.instance->pluginClass().enginesEffective;
+        const uint32_t engineBit = m_out.engine == RenderEngine::V4 ? OBC_ENGINE_V4 : OBC_ENGINE_V3;
+        return n.geometry.on && (!effective || (effective & engineBit)) ? set : nullptr;
+    }
+    if (n.rendererShader && set->publisher == n.rendererShader.get())
+        return n.rendererShaderOn && m_out.engine == RenderEngine::V4 ? set : nullptr; // a V4 material (SKA§34.4)
+    return {};
+}
+
+void Evaluator::placeParticles(DrawItem &item, const ParticleSet &set, const Mat4d &world) const
+{
+    item.particles = std::shared_ptr<const ParticleSet>(); // set by the caller
+    item.world = set.settings.space == OBC_PARTICLES_WORLD ? Mat4d::identity() : world;
+    item.bounds = set.drawBox;
+}
+
 void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shared_ptr<const Mesh> &mesh, const Mat4d &world,
                          const Inherited &here, const std::optional<TextureInfo> &ownTexture, const OwnMask &ownMask,
-                         TextPartDraw *text)
+                         TextPartDraw *text, const std::shared_ptr<const ParticleSet> *particles)
 {
     DrawItem item;
     item.path = path;
@@ -1710,6 +1780,50 @@ void Evaluator::emitItem(const LiveNode &n, const QString &path, const std::shar
             m_glow.append(h);
         }
         approximate(QStringLiteral("Glow: inferred halo (Gaussian splats)"));
+    }
+    if (particles && *particles) {
+        // A particle set (SKA§34.1): instanced quads, blended, never a mask, a caster or a glow.
+        if (ownMask.source)
+            return;
+        const ParticleSet &set = **particles;
+        placeParticles(item, set, world);
+        item.particles = *particles;
+        item.transparent = true;
+        item.depthWithColour = true; // one draw: no depth pass of its own before the colour
+        item.depthWrite = item.depthWrite && (set.settings.flags & OBC_PARTICLES_DEPTH_WRITE);
+        item.wireframe = false;
+        item.castsShadow = false;
+        item.backside = false; // both sides of a sprite show (the renderer does not cull them)
+        item.sharp.reset();
+        item.sharpOpaque = false;
+        item.vertexColorReplaces = false;
+        item.projection.reset();
+        if (m_out.engine == RenderEngine::V4) {
+            // Unlit colour × the set's own texture (SKA§34.1); the container's V4 material, texture
+            // slots and shader stage do not apply (the renderer shader is the material).
+            item.material = MaterialInfo{};
+            item.texture.reset();
+            item.textureUnits.clear();
+            item.textureLayers.clear();
+            item.v4Maps = {};
+            item.shader.reset();
+            item.chainMaterialAlpha = -1;
+            item.alpha = here.alpha;
+            item.vertexColourDisplay = false; // linear colours (the V4 working space)
+            if (!set.image.isNull()) {
+                TextureInfo t;
+                t.image = particleTexture(set);
+                t.v4 = true;
+                t.linearMapping = false;
+                t.hasAlpha = true;
+                t.clampU = t.clampV = true;
+                t.filter = TextureInfo::Mipmap;
+                t.mipmaps = true;
+                item.texture = t;
+            }
+        }
+        place(item, true);
+        return;
     }
     if (ownMask.source) {
         // The mask item (coverage only, any order: drawn before the
@@ -2026,7 +2140,10 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
             approximate(QStringLiteral("Texture Slot: only the first %1 slots are drawn").arg(MaxTextureLayers));
     }
 
-    if (n.geometry.source != LiveGeometry::None && n.geometry.on && here.receiverShow && !hiddenProjector) {
+    // A renderer shader (SKA§34.4) is the container's V4 material and draws its particles instead of the
+    // container's geometry.
+    const bool rendererShaderDraws = n.rendererShader && n.rendererShaderOn && m_out.engine == RenderEngine::V4;
+    if (n.geometry.source != LiveGeometry::None && n.geometry.on && here.receiverShow && !hiddenProjector && !rendererShaderDraws) {
         if (!n.assetChildren.isEmpty()) {
             // A merged / imported tree (AD§3.3): its containers are drawn in
             // place of the geometry, inheriting this container's state.
@@ -2037,6 +2154,11 @@ void Evaluator::visit(const LiveNode &n, const Inherited &parent)
             if (auto mesh = geometry(n, path, &ownTexture); mesh && mesh->vertexCount() > 0)
                 emitItem(n, path, mesh, here.world, here, ownTexture, ownMask);
         }
+    }
+    if (const auto set = drawnParticles(n); set && here.receiverShow && !hiddenProjector) {
+        // The particle set of a GEOMETRY or RENDERER_SHADER plugin (SKA§34.1), an item of its own.
+        static const auto none = std::make_shared<const Mesh>();
+        emitItem(n, path, none, here.world, here, std::nullopt, ownMask, nullptr, &set);
     }
     Inherited kids = here;
     kids.textureLayers.clear(); // a container built-in: not inherited (PTS§5)
@@ -2388,6 +2510,24 @@ bool Evaluator::update(const LiveNode &n, const Mat4d &parentWorld, double paren
             if (transparent != item.transparent && !item.maskSource)
                 return false;
         }
+    } else if (const auto it = m_out.itemOf.constFind(&n); it != m_out.itemOf.cend() && m_out.items[*it].particles) {
+        // A particle item (SKA§34.1): the newest set, moved. A geometry of the same container drawn as
+        // an item of its own takes the full evaluation (one item per node here).
+        DrawItem &item = m_out.items[*it];
+        const auto set = drawnParticles(n);
+        if (!set || set->settings.space != item.particles->settings.space || set->image.cacheKey() != item.particles->image.cacheKey()
+            || set->settings.flags != item.particles->settings.flags)
+            return false;
+        if (n.geometry.source != LiveGeometry::None && n.geometry.on && !(n.geometry.instance && set->publisher == n.geometry.instance.get())
+            && !(n.rendererShader && n.rendererShaderOn && m_out.engine == RenderEngine::V4))
+            if (auto mesh = m_live.drawMesh(n, nullptr); mesh && mesh->vertexCount() > 0)
+                return false;
+        placeParticles(item, *set, world);
+        item.particles = set;
+        if (m_out.engine == RenderEngine::V4)
+            item.alpha = here;
+        else
+            item.alpha = here * itemMaterialAlpha(item), item.shader = shader;
     } else if (const auto it = m_out.itemOf.constFind(&n); it != m_out.itemOf.cend()) {
         DrawItem &item = m_out.items[*it];
         item.world = world;
@@ -2445,6 +2585,8 @@ bool Evaluator::update(const LiveNode &n, const Mat4d &parentWorld, double paren
         if (auto mesh = m_live.drawMesh(n, nullptr); mesh && mesh->vertexCount() > 0)
             return false;
     }
+    if (!m_out.itemOf.contains(&n) && drawnParticles(n))
+        return false; // a particle set that was not drawn (SKA§34.1)
     for (const LiveNode *k : n.children)
         if (!update(*k, world, here, shader, v4Light))
             return false;
@@ -2631,6 +2773,7 @@ EvaluatedScene SceneEvaluator::evaluate(SceneDocument &doc, AssetLibrary *assets
     lo.mode = options.plugins;
     lo.engine = options.engine;
     lo.classicShaderGuess = options.classicShaderGuess;
+    lo.offlineSimulation = true; // a still frame: the particle simulation at exactly options.time (SKA§34.2)
     LiveScene live(doc, assets, lo);
     live.prepareFrame(options.animate, options.time);
     return Evaluator(live, options).run();

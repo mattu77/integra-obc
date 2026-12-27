@@ -54,6 +54,10 @@ KINDS = [
      'Shader plugins change how a container is drawn, pixel by pixel. They are classic shaders of the '
      'Legacy pipeline: the Plugins panel lists them in Legacy scenes only (Multi Texture in both). '
      'They are listed under *Shader* in the Plugins panel.'),
+    ('RENDERER_SHADER', 'Material plugins', 'plugins-material',
+     'Material plugins are the material of a container in the Modern pipeline: they draw the container '
+     'in their own way, in place of its geometry. The Plugins panel lists them in Modern scenes only, '
+     'under *Shader*; a container has at most one.'),
 ]
 
 # Plugins the editor offers in Modern scenes as OBC extensions (src/model/PluginCatalog.cpp).

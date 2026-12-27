@@ -54,6 +54,7 @@ public:
         m_commands = static_cast<const OBCCommandApi *>(q(OBC_IFACE_CMND));
         m_stage = static_cast<const OBCGpuStageApi *>(q(OBC_IFACE_GPU_STAGE));
         m_data = static_cast<const OBCDataApi *>(q(OBC_IFACE_DATA));
+        m_particles = static_cast<const OBCParticleApi *>(q(OBC_IFACE_PRTC));
         return m_core && m_params && m_scene && m_geom;
     }
 
@@ -68,6 +69,7 @@ public:
     const OBCCommandApi *commands() const { return m_commands; }
     const OBCGpuStageApi *stage() const { return m_stage; }
     const OBCDataApi *data() const { return m_data; } // ABI 1.1; null on a 1.0 host
+    const OBCParticleApi *particles() const { return m_particles; } // ABI 1.22; null on an older host
 
 private:
     const OBCHost *m_host = nullptr;
@@ -81,6 +83,7 @@ private:
     const OBCCommandApi *m_commands = nullptr;
     const OBCGpuStageApi *m_stage = nullptr;
     const OBCDataApi *m_data = nullptr;
+    const OBCParticleApi *m_particles = nullptr;
 };
 
 // --- class and parameter specifications ---------------------------------------------------
@@ -548,6 +551,66 @@ public:
             return false;
         return s.frame_position(m_c, &world, xy) == OBC_OK;
     }
+    // SCEN version 12 (ABI 1.22, SKA§34.3): the container-function instances of a class in the whole
+    // scene, in tree order (empty on an older host).
+    std::vector<OBCInstance> functionInstances(std::string_view className) const
+    {
+        const OBCSceneApi &s = m_h.scene();
+        std::vector<OBCInstance> out;
+        if (s.version < 12 || s.struct_size < offsetof(OBCSceneApi, function_instances) + sizeof(s.function_instances))
+            return out;
+        const uint32_t n = s.function_instances(m_c, obc::str(className), nullptr, 0);
+        out.resize(n);
+        if (n)
+            out.resize(s.function_instances(m_c, obc::str(className), out.data(), n) < n ? 0 : n);
+        return out;
+    }
+    // SCEN version 13 (ABI 1.23, SKA§35): the boundary edges of n's mesh in its object space, two points
+    // per segment; false on an older host (the vector is then empty).
+    bool geometryOutline(OBCNode n, std::vector<OBCVec3> *points) const
+    {
+        const OBCSceneApi &s = m_h.scene();
+        points->clear();
+        if (s.version < 13 || s.struct_size < offsetof(OBCSceneApi, geometry_outline) + sizeof(s.geometry_outline))
+            return false;
+        const uint32_t n2 = s.geometry_outline(m_c, n, nullptr, 0);
+        points->resize(size_t(n2) * 2);
+        if (n2 && s.geometry_outline(m_c, n, points->data(), n2) < n2)
+            points->clear();
+        return true;
+    }
+    // PRTC (ABI 1.22, SKA§34.1): the calling instance's particle set. begin() is null on an older host.
+    OBCParticle *beginParticles(uint32_t capacity) const
+    {
+        const OBCParticleApi *p = m_h.particles();
+        return p ? p->begin(m_c, capacity) : nullptr;
+    }
+    OBCResult publishParticles(uint32_t count, const OBCParticleSettings &settings) const
+    {
+        const OBCParticleApi *p = m_h.particles();
+        return p ? p->publish(m_c, count, &settings) : OBC_ERR_NOT_AVAILABLE;
+    }
+    void clearParticles() const
+    {
+        if (const OBCParticleApi *p = m_h.particles())
+            p->clear(m_c);
+    }
+    // Asks for OBC_SIM_RESET with the next simulate (a Reset button).
+    void requestReset() const
+    {
+        if (const OBCParticleApi *p = m_h.particles())
+            p->request_reset(m_c);
+    }
+    // PRTC.parallel_for: f(begin, end) over [0, count) on the host's worker pool (serial on a host without it).
+    template<typename F> OBCResult parallelFor(uint32_t count, uint32_t chunk, F &&f) const
+    {
+        auto thunk = [](void *user, uint32_t b, uint32_t e) { (*static_cast<std::remove_reference_t<F> *>(user))(b, e); };
+        if (const OBCParticleApi *p = m_h.particles(); p && p->parallel_for)
+            return p->parallel_for(m_c, count, chunk, thunk, &f);
+        if (count)
+            f(uint32_t(0), count);
+        return OBC_OK;
+    }
     // PARM version 3 (ABI 1.17, SKA§29): the number a scene save writes for an own parameter in
     // place of its current value; false on an older host.
     bool setSavedNumber(uint32_t index, double v, bool on = true) const
@@ -799,6 +862,9 @@ struct HasOnParamChanged<T, std::void_t<decltype(std::declval<T &>().onParamChan
 template<typename, typename = void> struct HasOnButton : std::false_type {};
 template<typename T>
 struct HasOnButton<T, std::void_t<decltype(std::declval<T &>().onButton(std::declval<Context &>(), uint32_t()))>> : std::true_type {};
+template<typename, typename = void> struct HasSimulate : std::false_type {};
+template<typename T>
+struct HasSimulate<T, std::void_t<decltype(std::declval<T &>().simulate(std::declval<Context &>(), std::declval<const OBCSimStep &>()))>> : std::true_type {};
 template<typename, typename = void> struct HasExecute : std::false_type {};
 template<typename T> struct HasExecute<T, std::void_t<decltype(std::declval<T &>().execute(std::declval<Context &>()))>> : std::true_type {};
 template<typename, typename = void> struct HasShade : std::false_type {};
@@ -900,6 +966,13 @@ template<typename T> struct Thunks {
         OBC_DETAIL_BARRIER(ctx, {
             Context c(ctx);
             return invoke([&] { return static_cast<T *>(self)->onButton(c, i); });
+        })
+    }
+    static OBCResult simulate(OBCCtx *ctx, void *self, const OBCSimStep *s) noexcept
+    {
+        OBC_DETAIL_BARRIER(ctx, {
+            Context c(ctx);
+            return invoke([&] { return static_cast<T *>(self)->simulate(c, *s); });
         })
     }
     static OBCResult execute(OBCCtx *ctx, void *self) noexcept
@@ -1057,6 +1130,8 @@ template<typename T> const OBCCallbacks &callbacksOf()
             c.adjust_texture = &Th::adjustTexture;
         if constexpr (detail::HasAdjustColor<T>::value)
             c.adjust_color = &Th::adjustColor;
+        if constexpr (detail::HasSimulate<T>::value)
+            c.simulate = &Th::simulate;
         return c;
     }();
     return cb;

@@ -197,6 +197,7 @@ ProgramController::ProgramController(native::Interpreter &interpreter, ProgramCh
         r.renderSize = m_channel.format().size;
         r.outputSize = size;
         r.samples = m_channel.settings().samples;
+        r.iconParticleSteps = 5; // the Modern icon clock (particles.md §11.2 [V])
         auto promise = std::make_shared<std::promise<QImage>>();
         std::future<QImage> result = promise->get_future();
         r.done = [promise](QImage image, QString error) {

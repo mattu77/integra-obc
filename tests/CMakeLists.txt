@@ -486,6 +486,19 @@ target_link_libraries(tst_tl_editor PRIVATE obccore obcnativetesting Qt6::Test Q
 target_compile_options(tst_tl_editor PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 add_test(NAME tst_tl_editor COMMAND tst_tl_editor)
 set_tests_properties(tst_tl_editor PROPERTIES TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
+# The custom plugin pages (the particle, CFX++ / TFX++ and Wave pages): curve strings, the layouts against the loaded
+# classes, the curve / envelope / colour ramp editors.
+add_executable(tst_plugin_pages tst_plugin_pages.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/props/CurveEditors.cpp ${PROJECT_SOURCE_DIR}/src/app/props/PropWidgets.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/docks/TreeIcons.cpp ${PROJECT_SOURCE_DIR}/src/app/assets/ServerTreeModel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Theme.cpp ${PROJECT_SOURCE_DIR}/resources/icons.qrc)
+set_target_properties(tst_plugin_pages PROPERTIES AUTORCC ON)
+target_include_directories(tst_plugin_pages PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(tst_plugin_pages PRIVATE obccore obchelp obcrender Qt6::Test Qt6::Widgets Qt6::Svg Qt6::GuiPrivate)
+add_test(NAME tst_plugin_pages COMMAND tst_plugin_pages)
+set_tests_properties(tst_plugin_pages PROPERTIES TIMEOUT 120
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
+
 if(NOT OBC_PRIVATE_TESTS)
     obc_tests_after_plugins()
     return()

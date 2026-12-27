@@ -182,7 +182,7 @@ void appendHidden(Element &b, const pluginhost::ParamInfo &p)
 // clip fields, PB4H§0; PathFinder fTotalTime, LOD fade, PB4E§0) are written at their declared places,
 // and so is a declared INFO entry (the DataPool plugins store `info` first, PB4I§1). A class flagged
 // OBC_CLASS_OWN_INFO (ABI 1.8) gets no trailing INFO entry.
-Element paramBlock(const QList<ParamDescriptor> &params, const pluginhost::ClassRecord *pc = nullptr)
+Element paramBlock(const QList<ParamDescriptor> &params, const pluginhost::ClassRecord *pc = nullptr, bool info = true)
 {
     Element b(0x0624);
     QList<const pluginhost::ParamInfo *> hidden;
@@ -225,7 +225,7 @@ Element paramBlock(const QList<ParamDescriptor> &params, const pluginhost::Class
             if (!done.contains(p.name))
                 appendDescriptor(b, p);
     }
-    if (!pc || !(pc->flags & OBC_CLASS_OWN_INFO)) {
+    if (info && (!pc || !(pc->flags & OBC_CLASS_OWN_INFO))) {
         b.appendChild(Element::leaf(0x062E, stringBytes(QStringLiteral("info")))); // the INFO entry the engine stores last
         b.appendChild(Element::leaf(0x0631, u32Bytes(10)));
     }
@@ -733,6 +733,73 @@ Reply Commands::copyProperty(Container &k, const QString &owner, const Container
     return ok();
 }
 
+// A V4 renderer shader plugin (kind RENDERER_SHADER, SKA§34.4; particles.md §5.3 [V]). On the container:
+// `#c*RENDERER_SHADER_PLUGIN SET BUILT_IN*RENDERER_SHADER*<Name>` puts a new material definition of class
+// RenderSystemMaterialPlugin holding a fresh instance (default parameters) into the V4 material slot 1 (a
+// second SET replaces it, also a Phong / PBR definition) with the slot flag 2 set; `SET ""` is an invalid
+// parameter; GET answers `BUILT_IN*RENDERER_SHADER*<Name>` (empty without one); the parameters are not
+// addressed here (invalid command): they belong to the material, `#m*RENDERER_SHADER_PLUGIN*<param>`
+// (rendererShaderOfMaterial).
+Reply Commands::rendererShaderPlugin(Container &k, ParsedCommand &c, int first)
+{
+    const QStringList steps = c.steps.mid(first + 1);
+    const QString &v = c.verb;
+    Element *rd = const_cast<Element *>(&k.get().el);
+    if (!steps.isEmpty())
+        return fail(why::invalidCommand(v));
+    if (v == QLatin1String("GET")) {
+        const Element *inst = model::rendererShaderPlugin(rd);
+        return ok(inst ? QStringLiteral("BUILT_IN*RENDERER_SHADER*") + getString(kid(inst, 0x0623)) : QString());
+    }
+    if (v != QLatin1String("SET"))
+        return fail(why::invalidCommand(v));
+    const QString id = c.args.value(0);
+    const QString prefix = QStringLiteral("BUILT_IN*RENDERER_SHADER*");
+    const PluginClass *cls = id.startsWith(prefix) ? catalog().plugin(QStringLiteral("RENDERER_SHADER"), id.mid(prefix.size())) : nullptr;
+    if (!cls || cls->parameterError)
+        return fail(why::invalidParameter());
+    Element *dst = writableSlot(m_rt, k, 1);
+    if (!dst)
+        return fail(why::notAvailable());
+    // The stored block: the descriptor's parameters in order, no hidden entries (particles.md §5.3 [V]).
+    dropChannels(m_rt, k, QStringLiteral("RENDERER_SHADER_PLUGIN"));
+    dropChannels(m_rt, k, QStringLiteral("MATERIAL_DEFINITION"));
+    *dst = model::rendererShaderSlotValue(cls->name, paramBlock(cls->params, nullptr, false));
+    setU8(writableSlot(m_rt, k, 2), 1);
+    ContainerData &d = k.mut();
+    for (auto it = d.side.begin(); it != d.side.end();)
+        it = it.key().startsWith(QLatin1String("MATERIAL_DEFINITION*")) ? d.side.erase(it) : std::next(it);
+    renewObject(m_rt, k, QStringLiteral("MATERIAL_DEFINITION"), Obj::MaterialDefinition);
+    m_rt.containerChanged(k);
+    return ok();
+}
+
+// `#m*RENDERER_SHADER_PLUGIN…` / `#c*MATERIAL_DEFINITION*RENDERER_SHADER_PLUGIN…` (particles.md §5.3 [V]):
+// GET → the class id; `*<param> SET|GET|INVOKE`, `*DATA GET[_WITH_ESCAPED_CHARS]` as for the other plugin
+// kinds; `*ACTIVE` the material slot's flag (OBC). `first` indexes the step after RENDERER_SHADER_PLUGIN.
+Reply Commands::rendererShaderOfMaterial(Container &k, ParsedCommand &c, int first)
+{
+    const QStringList steps = c.steps.mid(first);
+    const QString &v = c.verb;
+    Element *rd = const_cast<Element *>(&k.get().el);
+    const Element *inst = model::rendererShaderPlugin(rd);
+    if (!inst)
+        return fail(why::atLocation(QStringLiteral("RENDERER_SHADER_PLUGIN")));
+    if (steps.isEmpty() && v == QLatin1String("GET"))
+        return ok(QStringLiteral("BUILT_IN*RENDERER_SHADER*") + getString(kid(inst, 0x0623)));
+    if (steps.size() == 1 && steps.first() == QLatin1String("ACTIVE") && (v == QLatin1String("GET") || v == QLatin1String("SET"))) {
+        if (v == QLatin1String("GET"))
+            return ok(QString::number(getU8(tableValue(rd, 2), 1) != 0 ? 1 : 0));
+        const QString t = c.raw.trimmed();
+        const auto f = fmt::number(t);
+        const bool on = t.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0 || t.compare(QLatin1String("on"), Qt::CaseInsensitive) == 0 || (f && *f != 0);
+        setU8(writableSlot(m_rt, k, 2), on);
+        m_rt.containerChanged(k);
+        return ok();
+    }
+    return plugin(k, QStringLiteral("RENDERER_SHADER_PLUGIN"), c, first);
+}
+
 Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c, int first)
 {
     const QStringList steps = c.steps.mid(first + 1);
@@ -1074,6 +1141,8 @@ Reply Commands::propertySlot(Container &k, const QString &kind, ParsedCommand &c
         Scene *s = m_rt.scene(k.scene);
         return script(&k, *s, c, first + 1);
     }
+    if (kind == QLatin1String("RENDERER_SHADER_PLUGIN"))
+        return rendererShaderPlugin(k, c, first);
     if (kind == QLatin1String("SHADER")) {
         if (steps.isEmpty() && set) {
             const QString id = c.args.value(0);

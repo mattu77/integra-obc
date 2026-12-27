@@ -1,5 +1,7 @@
 #include "LiveScene.h"
 
+#include <QElapsedTimer>
+
 #include "LiveInputs.h"
 
 #include "CustomGeometry.h"
@@ -877,6 +879,7 @@ LiveScene::~LiveScene()
     for (auto &n : m_storage) {
         n->functions.clear();
         n->shader.reset();
+        n->rendererShader.reset();
         n->geometry.instance.reset();
     }
     m_scenePlugins.clear();
@@ -993,6 +996,7 @@ InstancePtr LiveScene::instantiate(const ClassRecord *cls, const codec::ScenePlu
     }
     m_slots.append(p.get());
     m_passDirty = true;
+    m_tickersDirty = true;
     return p;
 }
 
@@ -1026,6 +1030,14 @@ void LiveScene::removeInstance(InstanceRecord *p)
     m_charWriters.remove(p);
     m_slots.removeAll(p);
     m_passDirty = true;
+    m_tickersDirty = true;
+    m_tickStates.remove(p);
+    if (LiveNode *o = static_cast<LiveNode *>(p->owner); o && o->particles) {
+        // Its particles go with it (a buffer still held by a frame being drawn stays alive there).
+        if (o->particles->current && o->particles->current->publisher == p)
+            o->particles->current.reset();
+        o->particles->begun.reset();
+    }
     m_anims.removeIf([&](const Anim &a) { return a.plugin == p; });
     const size_t index = size_t(p->handle & 0xffffffffu);
     if (index >= 1 && index <= m_byHandle.size() && m_byHandle[index - 1] == p) {
@@ -1375,6 +1387,8 @@ void LiveScene::dropAssetNodes(LiveNode &n)
         m_textBoxes.remove(k);
         k->functions.clear();
         k->shader.reset();
+        k->rendererShader.reset();
+        k->particles.reset();
         k->geometry.instance.reset();
         k->active = false; // orphaned in m_storage (handles stay stable)
     }
@@ -1471,6 +1485,14 @@ void LiveScene::readNode(LiveNode &node)
         n->shaderOn = !c.shaderActive.present() || c.shaderActive.value != 0;
         if (!n->shader && engine() == RenderEngine::V3)
             approximate(QStringLiteral("shader plugin %1 not implemented").arg(name));
+    }
+    if (c.rendererShader) {
+        // A V4 renderer shader in the material slot (SKA§34.4); the flag is the slot's (key 2).
+        const QString name = codec::fieldText(c.rendererShader->name);
+        n->rendererShader = instantiate(*c.rendererShader, OBC_KIND_RENDERER_SHADER, n, false);
+        n->rendererShaderOn = !c.rendererShaderActive.present() || c.rendererShaderActive.value != 0;
+        if (!n->rendererShader && engine() == RenderEngine::V4)
+            approximate(QStringLiteral("renderer shader plugin %1 not implemented").arg(name));
     }
 }
 
@@ -1577,6 +1599,7 @@ void LiveScene::refresh(LiveNode &n)
     n.geometry = LiveGeometry{};
     n.functions.clear();
     n.shader.reset();
+    n.rendererShader.reset();
     n.alphaOn = false;
     n.alpha = 1;
     readNode(n);
@@ -1886,6 +1909,7 @@ void LiveScene::applyAnimation(double t)
 {
     // PL§3.3 step 1. Only values that change touch the caches.
     m_stageTime = t;
+    m_tickTarget = t;
     applyMediaAnimation([&](const QString &director) { return SceneEvaluator::directorTime(m_doc, director, t); });
     for (Anim &a : m_anims) {
         const double at = t + a.offset - (a.node ? a.node->timeOffset : 0.0);
@@ -1922,6 +1946,7 @@ void LiveScene::applyAnimation(const QHash<QString, double> &directorTimes)
     });
     const auto main = directorTimes.constFind(QString());
     const double t = main != directorTimes.cend() ? *main : m_stageTime; // the main director (path "") [I]
+    m_tickTarget = t;
     for (LiveNode *n : m_order)
         if (n->pathAnimation)
             n->position = n->pathAnimation->at(t - n->timeOffset);
@@ -2132,6 +2157,225 @@ void LiveScene::callButton(InstanceRecord &p, int index)
     guard(p, "on_button", r, sig);
 }
 
+// --- particles (PRTC, tick: SDK ABI 1.22, SKA§34) --------------------------------------------------
+
+namespace {
+
+bool particleKind(const InstanceRecord &p)
+{
+    const uint32_t k = p.pluginClass().kind;
+    return k == OBC_KIND_GEOMETRY || k == OBC_KIND_RENDERER_SHADER;
+}
+
+} // namespace
+
+OBCParticle *LiveScene::beginParticles(InstanceRecord &p, quint32 capacity)
+{
+    LiveNode *n = ownerOf(p);
+    if (!n || !particleKind(p) || capacity > OBC_PARTICLES_MAX)
+        return nullptr;
+    if (!n->particles)
+        n->particles = std::make_shared<ParticleState>();
+    ParticleState &st = *n->particles;
+    // A buffer nothing else holds (not the drawn set, not a frame the renderer still draws).
+    std::shared_ptr<ParticleSet> buf;
+    for (const auto &b : st.pool)
+        if (b.use_count() == 1) {
+            buf = b;
+            break;
+        }
+    if (!buf) {
+        buf = std::make_shared<ParticleSet>();
+        if (st.pool.size() < 6)
+            st.pool.push_back(buf);
+    }
+    if (buf->particles.size() < capacity)
+        buf->particles.resize(capacity);
+    buf->count = 0;
+    buf->publisher = &p;
+    st.begun = buf;
+    return capacity ? buf->particles.data() : buf->particles.data() /* may be null for 0 */;
+}
+
+OBCResult LiveScene::publishParticles(InstanceRecord &p, quint32 count, const OBCParticleSettings &in)
+{
+    LiveNode *n = ownerOf(p);
+    if (!n || !n->particles || !n->particles->begun || n->particles->begun->publisher != &p)
+        return OBC_ERR_INVALID_ARG;
+    ParticleState &st = *n->particles;
+    const std::shared_ptr<ParticleSet> set = std::move(st.begun);
+    if (count > set->particles.size())
+        return OBC_ERR_INVALID_ARG;
+    OBCParticleSettings s{};
+    std::memcpy(&s, &in, std::min<size_t>(sizeof s, in.struct_size ? in.struct_size : sizeof s));
+    s.struct_size = sizeof s;
+    s.tiles_h = std::max<uint32_t>(1, s.tiles_h);
+    s.tiles_v = std::max<uint32_t>(1, s.tiles_v);
+    if (!std::isfinite(s.alpha_threshold))
+        s.alpha_threshold = 0;
+    set->count = count;
+    set->settings = s;
+    // The V4 texture: an image the instance resolved (ASST); the previous set's when it is the same.
+    if (s.image.h == 0)
+        set->image = QImage();
+    else if (!(st.current && st.current->settings.image.h == s.image.h && !st.current->image.isNull())) {
+        QImage img = stageImage(s.image.h);
+        set->image = img.isNull() || img.format() == QImage::Format_RGBA8888 ? img : img.convertToFormat(QImage::Format_RGBA8888);
+    } else {
+        set->image = st.current->image;
+    }
+    particleBounds(set->particles.data(), count, s.billboard, &set->box, &set->drawBox);
+    set->revision = ++st.revision;
+    set->publisher = &p;
+    set->time = double(m_tickStates.value(&p, TickState{}).field) / (m_options.fieldRate > 0 ? m_options.fieldRate : 50.0);
+    st.current = set;
+    return OBC_OK;
+}
+
+void LiveScene::clearParticles(InstanceRecord &p)
+{
+    LiveNode *n = ownerOf(p);
+    if (!n || !n->particles)
+        return;
+    if (n->particles->current && n->particles->current->publisher == &p) {
+        n->particles->current.reset();
+        ++n->particles->revision;
+    }
+    if (n->particles->begun && n->particles->begun->publisher == &p)
+        n->particles->begun.reset();
+}
+
+bool LiveScene::callSimulate(InstanceRecord &p, quint32 steps)
+{
+    const ClassRecord &c = p.pluginClass();
+    if (!c.cb.simulate || !c.alive())
+        return false;
+    if (p.suspended) {
+        if (p.revision() == p.suspendedRevision)
+            return false;
+        p.suspended = false; // its parameters changed: try again
+        p.failures = 0;
+    }
+    TickState &ts = m_tickStates[&p];
+    const double rate = m_options.fieldRate > 0 ? m_options.fieldRate : 50.0;
+    OBCSimStep st{};
+    st.struct_size = sizeof st;
+    st.flags = (ts.reset ? uint32_t(OBC_SIM_RESET) : 0u) | (m_options.offlineSimulation ? uint32_t(OBC_SIM_OFFLINE) : 0u);
+    if (ts.reset)
+        ts.field = 0;
+    ts.reset = false;
+    ts.field += steps;
+    st.steps = steps;
+    st.dt = 1.0 / rate;
+    st.field_rate = rate;
+    st.time = double(ts.field) / rate;
+    st.field = ts.field;
+    HostContext ctx = context(p, false);
+    OBCResult r = OBC_OK;
+    pluginhost::CallScope scope;
+    const int sig = pluginhost::FaultGuard::run(c.module, "simulate", [&] { r = c.cb.simulate(&ctx, p.self, &st); });
+    return guard(p, "simulate", r, sig);
+}
+
+void LiveScene::requestParticleReset(InstanceRecord &p)
+{
+    m_tickStates[&p].reset = true;
+}
+
+void LiveScene::resetParticles()
+{
+    for (auto it = m_tickStates.begin(); it != m_tickStates.end(); ++it)
+        it->reset = true;
+    m_tickLastNs = -1;
+    m_tickDebt = 0;
+}
+
+int LiveScene::iconParticles(quint32 steps)
+{
+    if (m_options.mode == PluginMode::Off)
+        return 0;
+    int calls = 0;
+    for (InstanceRecord *p : std::as_const(m_slots)) {
+        if (p->pluginClass().kind != OBC_KIND_RENDERER_SHADER || !p->pluginClass().cb.simulate)
+            continue;
+        m_tickStates[p].reset = true;
+        callSimulate(*p, steps);
+        ++calls;
+    }
+    if (calls)
+        m_tickLastNs = -1; // the live clock starts again from this state
+    return calls;
+}
+
+void LiveScene::refreshTickers()
+{
+    if (!m_tickersDirty)
+        return;
+    m_tickers.clear();
+    for (InstanceRecord *p : std::as_const(m_slots))
+        if (particleKind(*p) && p->pluginClass().cb.simulate)
+            m_tickers.append(p);
+    m_tickersDirty = false;
+}
+
+bool LiveScene::simulatesParticles()
+{
+    if (m_options.mode == PluginMode::Off || m_options.offlineSimulation)
+        return false;
+    refreshTickers();
+    return !m_tickers.isEmpty();
+}
+
+int LiveScene::tickParticles()
+{
+    if (m_options.mode == PluginMode::Off)
+        return 0;
+    refreshTickers();
+    if (m_tickers.isEmpty())
+        return 0;
+    const double rate = m_options.fieldRate > 0 ? m_options.fieldRate : 50.0;
+    // The list may change while the plugins run (a reset request): a copy.
+    const QList<InstanceRecord *> tickers = m_tickers;
+    int calls = 0;
+    if (m_options.offlineSimulation) {
+        // Offline: every instance at round(t · rate) steps since its reset; a rewind starts over.
+        constexpr quint64 MaxSteps = 30000; // 10 minutes at 50 Hz per frame
+        const quint64 target = quint64(std::llround(std::max(0.0, m_tickTarget) * rate));
+        for (InstanceRecord *p : tickers) {
+            TickState &ts = m_tickStates[p];
+            if (!ts.reset && ts.field > target)
+                ts.reset = true;
+            const quint64 done = ts.reset ? 0 : ts.field;
+            const quint64 steps = std::min(target - done, MaxSteps);
+            if (steps == 0 && !ts.reset)
+                continue;
+            callSimulate(*p, quint32(steps));
+            ++calls;
+        }
+        return calls;
+    }
+    // Live: the fields since the last frame, at most 4 per frame (then the simulation slows down).
+    static QElapsedTimer clock;
+    if (!clock.isValid())
+        clock.start();
+    const qint64 now = clock.nsecsElapsed();
+    quint32 steps = 1;
+    if (m_tickLastNs >= 0) {
+        m_tickDebt += double(now - m_tickLastNs) / 1e9;
+        const double fields = std::floor(m_tickDebt * rate + 1e-6);
+        steps = quint32(std::clamp(fields, 0.0, 4.0));
+        m_tickDebt = fields > 4 ? 0.0 : m_tickDebt - steps / rate;
+    }
+    m_tickLastNs = now;
+    for (InstanceRecord *p : tickers) {
+        if (steps == 0 && !m_tickStates.value(p, TickState{}).reset)
+            continue;
+        callSimulate(*p, steps);
+        ++calls;
+    }
+    return calls;
+}
+
 std::vector<OBCGuiFlags> LiveScene::guiStatus(InstanceRecord &p)
 {
     const ClassRecord &c = p.pluginClass();
@@ -2276,6 +2520,7 @@ int LiveScene::settle(int maxPasses)
         if (c == 0)
             break;
     }
+    tickParticles();
     return total;
 }
 
@@ -3524,6 +3769,8 @@ std::shared_ptr<const Mesh> LiveScene::buildInstanceMesh(InstanceRecord &p, cons
 {
     const ClassRecord &c = p.pluginClass();
     auto *self = const_cast<LiveScene *>(this);
+    if (!c.cb.build_geometry)
+        return std::make_shared<const Mesh>(); // a particle geometry (simulate, SKA§34.2): it draws its published set
     if (!c.alive()) {
         if (c.module && c.module->quarantined)
             self->approximate(QStringLiteral("plugin %1 not available (module %2 quarantined after a fault)").arg(c.name, c.module->id));
@@ -3862,6 +4109,45 @@ BoundingBox LiveScene::geometryBox(const LiveNode &n, bool *textMeasured, bool *
 {
     if (n.boxOverride)
         return *n.boxOverride; // a plugin's box (SCEN.set_box_override, BoundingBox PB4E§1)
+    // A renderer shader material (V4 particles): the box answers zeros, also over a geometry of the
+    // container (particles.md §11.2 [V]).
+    if (n.rendererShader && n.rendererShaderOn)
+        return BoundingBox{};
+    const ParticleSet *ps = n.particles ? n.particles->current.get() : nullptr;
+    if (!ps)
+        return storedGeometryBox(n, textMeasured, standIn);
+    // A particle set (SKA§34.1): its quads' box in the container's space; with a geometry of the
+    // container that does not publish it, united with that geometry's box.
+    BoundingBox b = ps->box;
+    if (b.valid && ps->settings.space == OBC_PARTICLES_WORLD) {
+        // World positions: the box seen from the container (its world matrix inverted).
+        Mat4d w = Mat4d::identity();
+        for (const LiveNode *k = &n; k; k = k->parent)
+            w = k->localMatrix() * w;
+        const Mat4d inv = w.inverted();
+        BoundingBox l;
+        for (int i = 0; i < 8; ++i) {
+            const Vec3d c = inv.mapPoint({(i & 1) ? b.max[0] : b.min[0], (i & 2) ? b.max[1] : b.min[1], (i & 4) ? b.max[2] : b.min[2]});
+            l.add(c.x, c.y, c.z);
+        }
+        b = l;
+    }
+    const bool own = n.geometry.instance && ps->publisher == n.geometry.instance.get();
+    if (own || !n.geometry.on || n.geometry.source == LiveGeometry::None)
+        return b;
+    BoundingBox g = storedGeometryBox(n, textMeasured, standIn);
+    if (!b.valid)
+        return g;
+    if (g.valid) {
+        g.add(b.min[0], b.min[1], b.min[2]);
+        g.add(b.max[0], b.max[1], b.max[2]);
+        return g;
+    }
+    return b;
+}
+
+BoundingBox LiveScene::storedGeometryBox(const LiveNode &n, bool *textMeasured, bool *standIn) const
+{
     const LiveGeometry &g = n.geometry;
     if (!g.on || g.source == LiveGeometry::None)
         return {};
@@ -4266,11 +4552,17 @@ bool LiveScene::applyProperty(LiveNode &n, const QString &property, const QStrin
         }
         return fail(QStringLiteral("unsupported"));
     }
-    if ((head == QLatin1String("FUNCTION") && p.size() == 3) || (head == QLatin1String("SHADER") && p.size() == 2)) {
-        InstanceRecord *target = head == QLatin1String("FUNCTION") ? function(n, p[1]) : n.shader.get();
+    if ((head == QLatin1String("FUNCTION") && p.size() == 3) || (head == QLatin1String("SHADER") && p.size() == 2)
+        || (head == QLatin1String("RENDERER_SHADER_PLUGIN") && p.size() == 2)) {
+        const bool renderer = head == QLatin1String("RENDERER_SHADER_PLUGIN");
+        InstanceRecord *target = head == QLatin1String("FUNCTION") ? function(n, p[1]) : renderer ? n.rendererShader.get() : n.shader.get();
         const QString param = p.last();
         if (head == QLatin1String("SHADER") && param == QLatin1String("ACTIVE") && set) {
             n.shaderOn = value.trimmed().toDouble() != 0;
+            return true;
+        }
+        if (renderer && param == QLatin1String("ACTIVE") && set) {
+            n.rendererShaderOn = value.trimmed().toDouble() != 0;
             return true;
         }
         if (!target)
@@ -4938,6 +5230,8 @@ void LiveScene::orphanSubtree(LiveNode &n)
         m_offscreenTexts.remove(k);
         k->functions.clear();
         k->shader.reset();
+        k->rendererShader.reset();
+        k->particles.reset();
         k->geometry.instance.reset();
         k->assetChildren.clear();
         k->assetModel.reset();
@@ -5013,7 +5307,7 @@ bool LiveScene::removeFunction(InstanceRecord &p)
 struct LiveScene::ReloadState {
     struct Saved {
         LiveNode *owner = nullptr;
-        enum Where { Geometry, Function, Shader, Scene } where = Function;
+        enum Where { Geometry, Function, Shader, Scene, RendererShader } where = Function;
         int position = 0; // in the function list
         uint32_t kind = 0;
         QString name;
@@ -5065,6 +5359,10 @@ void LiveScene::beforeUnload(const pluginhost::ModuleRecord &module)
             save(*n.shader, &n, ReloadState::Saved::Shader, 0);
             n.shader.reset();
         }
+        if (n.rendererShader && n.rendererShader->pluginClass().module == &module) {
+            save(*n.rendererShader, &n, ReloadState::Saved::RendererShader, 0);
+            n.rendererShader.reset();
+        }
     }
     for (int i = int(m_scenePlugins.size()) - 1; i >= 0; --i)
         if (m_scenePlugins[size_t(i)]->pluginClass().module == &module) {
@@ -5110,6 +5408,9 @@ void LiveScene::afterLoad(const pluginhost::ModuleRecord &)
         case ReloadState::Saved::Shader:
             s.owner->shader = std::move(p);
             break;
+        case ReloadState::Saved::RendererShader:
+            s.owner->rendererShader = std::move(p);
+            break;
         case ReloadState::Saved::Scene:
             if (p)
                 m_scenePlugins.insert(m_scenePlugins.begin() + std::min<size_t>(size_t(s.position), m_scenePlugins.size()), std::move(p));
@@ -5128,8 +5429,11 @@ void LiveScene::afterLoad(const pluginhost::ModuleRecord &)
             m_slots.append(f.get());
         if (n->shader)
             m_slots.append(n->shader.get());
+        if (n->rendererShader)
+            m_slots.append(n->rendererShader.get());
     }
     m_passDirty = true;
+    m_tickersDirty = true;
     collectAnimation();
     reload();
 }
@@ -5176,6 +5480,9 @@ quint64 LiveScene::resolveImage(QStringView reference)
     QString ref = reference.trimmed().toString();
     if (auto it = m_imageRefs.constFind(ref); it != m_imageRefs.cend())
         return *it;
+    const quint64 generation = m_assets ? m_assets->generation() : 0;
+    if (auto it = m_missingImages.constFind(ref); it != m_missingImages.cend() && *it == generation)
+        return 0;
     QString id = ref;
     if (const qsizetype star = id.lastIndexOf(u'*'); star >= 0)
         id = id.mid(star + 1);
@@ -5184,11 +5491,14 @@ quint64 LiveScene::resolveImage(QStringView reference)
     QImage img = ok && m_assets && !ref.isEmpty() ? m_assets->image(asset) : QImage();
     if (img.isNull() && !ref.isEmpty() && m_link.image)
         img = m_link.image(ref); // a path reference, or an image not loaded with the scene (PB4J§11)
-    quint64 h = 0;
-    if (!img.isNull()) {
-        m_images.push_back(img.convertToFormat(QImage::Format_RGBA8888));
-        h = quint64(m_images.size());
+    // Not found: tried again once the scene's asset library has gained items (an image fetched later).
+    if (img.isNull()) {
+        m_missingImages.insert(ref, generation);
+        return 0;
     }
+    m_missingImages.remove(ref);
+    m_images.push_back(img.convertToFormat(QImage::Format_RGBA8888));
+    const quint64 h = quint64(m_images.size());
     m_imageRefs.insert(ref, h);
     return h;
 }

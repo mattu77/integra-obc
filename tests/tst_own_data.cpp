@@ -469,7 +469,9 @@ private slots:
         QVERIFY(functions.contains(QLatin1String("{ BUILT_IN*FUNCTION*Coco {")));
         QVERIFY(f.run(QStringLiteral("FUNCTION GET_BUILT_IN_GROUPS PLUGINTYPE_SCENE NO_VIP_NAME INCLUDE_DISPLAY_NAME")).contains(QLatin1String("BUILT_IN*FUNCTION*")));
         QVERIFY(f.run(QStringLiteral("SHADER GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME")).contains(QLatin1String("BUILT_IN*SHADER*SoftMask")));
-        QCOMPARE(f.run(QStringLiteral("RENDERER_SHADER_PLUGIN GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME")), QString());
+        // The renderer shaders of the loaded modules, in the Viz form (PRT§0).
+        QCOMPARE(f.run(QStringLiteral("RENDERER_SHADER_PLUGIN GET_BUILT_IN_GROUPS PLUGINTYPE_SHADER NO_VIP_NAME INCLUDE_DISPLAY_NAME")),
+                 QStringLiteral("{ BUILT_IN*RENDERER_SHADER*ParticleSystem {Material} {Particle System} {V4}}"));
         QVERIFY(f.run(QStringLiteral("IMAGE GET_BUILT_IN_GROUPS")).contains(QLatin1String("{BUILT_IN*IMAGE*LIVE1 {Live Channels} {}}")));
         const QString descriptor = f.run(QStringLiteral("BUILT_IN*GEOM*Rectangle*PARAMETER GET_WITH_ESCAPED_CHARS"));
         QVERIFY2(descriptor.contains(QLatin1String("{ \"width\" \"Width\" FLOAT 100.000000 0.000000 100000.000000 }")), qPrintable(descriptor));
@@ -530,6 +532,68 @@ private slots:
         const QString again = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_icons2\"").arg(s, kFolder));
         const auto *file2 = fx.store->file(codec::AssetId::parse(again, &okId));
         QVERIFY(okId && file2 && file2->item.unit("IconLarge"));
+    }
+
+    // The Modern Particle System's `texture`: an image asset set on the material's plugin (the
+    // editor's image slot) reaches the drawn particle set, also when it was not loaded with the scene.
+    void particleTexture()
+    {
+        setDefaultEngine("V4");
+        Fixture fx;
+        const QString s = fx.newScene();
+        Scene *scene = fx.in.runtime().scene(Handle(s.mid(1).toInt()));
+        QVERIFY(scene);
+        const QString c = fx.create(s, QStringLiteral("particles"));
+        if (!fx.run(c + QStringLiteral("*RENDERER_SHADER_PLUGIN SET BUILT_IN*RENDERER_SHADER*ParticleSystem")).isEmpty())
+            QSKIP("the ParticleSystem plugin is not loaded");
+        const QString slot = c + QStringLiteral("*MATERIAL_DEFINITION*RENDERER_SHADER_PLUGIN*texture");
+        auto drawnImage = [&] {
+            SceneMirror &m = fx.in.runtime().mirror(*scene);
+            render::LiveScene &live = m.live();
+            if (live.iconParticles(25) == 0)
+                return QImage();
+            const render::LiveNode *n = m.node(Handle(c.mid(1).toInt()));
+            const auto set = n ? live.particleSet(*n) : nullptr;
+            return set ? set->image : QImage();
+        };
+        QVERIFY(drawnImage().isNull()); // no texture: white quads
+        const QString red = fx.addImage(QStringLiteral("own_particle_red"), qRgba(250, 10, 10, 255));
+        QCOMPARE(fx.run(QStringLiteral("%1 SET %2").arg(slot, red)), QString());
+        QCOMPARE(fx.run(slot + QStringLiteral(" GET")), red);
+        QImage img = drawnImage();
+        QVERIFY2(!img.isNull(), "the particles have no texture");
+        QCOMPARE(QColor(img.pixel(8, 8)).red(), 250);
+        // Another image replaces it; an empty value removes it.
+        const QString blue = fx.addImage(QStringLiteral("own_particle_blue"), qRgba(10, 10, 250, 255));
+        QCOMPARE(fx.run(QStringLiteral("%1 SET %2").arg(slot, blue)), QString());
+        img = drawnImage();
+        QVERIFY(!img.isNull());
+        QCOMPARE(QColor(img.pixel(8, 8)).blue(), 250);
+        // A save keeps the image in the scene's reference list (as the uuid text names it); the loaded
+        // scene draws it again.
+        const QString uuid = fx.run(QStringLiteral("SCENE SAVE_AS \"%1\" \"%2/own_particle_scene\"").arg(s, kFolder));
+        bool okId = false;
+        const MemoryAssetStore::File *saved = fx.store->file(codec::AssetId::parse(uuid, &okId));
+        QVERIFY2(okId && saved, qPrintable(uuid));
+        bool referenced = false;
+        for (const codec::AssetItem::Reference &r : saved->item.references)
+            referenced = referenced || r.id.toEngineString(true) == blue;
+        QVERIFY(referenced);
+        const QString l = fx.run(QStringLiteral("SCENE LOAD \"%1\" -1").arg(uuid));
+        QVERIFY2(l.startsWith(u'#'), qPrintable(l));
+        {
+            Scene *loaded = fx.in.runtime().scene(Handle(l.mid(1).toInt()));
+            QVERIFY(loaded);
+            const QString lc = fx.named(l, QStringLiteral("particles"));
+            QCOMPARE(fx.run(lc + QStringLiteral("*MATERIAL_DEFINITION*RENDERER_SHADER_PLUGIN*texture GET")), blue);
+            SceneMirror &m = fx.in.runtime().mirror(*loaded);
+            QVERIFY(m.live().iconParticles(25) > 0);
+            const render::LiveNode *n = m.node(Handle(lc.mid(1).toInt()));
+            const auto set = n ? m.live().particleSet(*n) : nullptr;
+            QVERIFY2(set && !set->image.isNull(), "the loaded scene's particles have no texture");
+        }
+        QCOMPARE(fx.run(slot + QStringLiteral(" SET")), QString());
+        QVERIFY(drawnImage().isNull());
     }
 
     // The scene's environment image: set, read back, seen by the renderer's copy of the scene,

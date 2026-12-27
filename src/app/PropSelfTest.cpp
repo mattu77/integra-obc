@@ -1,4 +1,9 @@
 #include "PropSelfTest.h"
+#include "props/CurveEditors.h"
+#include "model/PluginPageLayout.h"
+#include "props/PropWidgets.h"
+
+#include <QTabWidget>
 
 #include "EngineController.h"
 #include "docks/PropertyPanels.h"
@@ -844,6 +849,106 @@ void PropSelfTest::run(const QString &imagePathIn, int holdMs, std::function<voi
                              expectEq(QStringLiteral("function switched off"), loc(m_rect) + QStringLiteral("*FUNCTION*Coco*ACTIVE"), QStringLiteral("0"), [this, pm, next] {
                                  pm->setActive(true);
                                  waitIdle(next);
+                             });
+                         });
+                     });
+                 });
+             });
+         }},
+        {QStringLiteral("curve editors (CFxPlusPlus)"),
+         [this, cp, loc, grab](Next next) {
+             // The custom page's curve and colour ramp (particles.md §6.2): a key added on the graph and on
+             // the ramp reaches the plugin as the canonical string, one undo step each.
+             makeContainer(QStringLiteral("obc_prop_cfx"), {QStringLiteral("BUILT_IN*FUNCTION*CFxPlusPlus")}, [this, cp, loc, grab, next](int h) {
+                 if (!h) {
+                     next();
+                     return;
+                 }
+                 select(h, QStringLiteral("FUNCTION*CFxPlusPlus"), [this, cp, loc, grab, h, next] {
+                     ui::EditorPage *page = cp->currentPage();
+                     auto *g = page ? page->findChild<ui::CurveGraph *>(QStringLiteral("curve_alpha_curve")) : nullptr;
+                     auto *ge = page ? page->findChild<ui::GradientEditor *>(QStringLiteral("gradient_color")) : nullptr;
+                     check(g && ge, QStringLiteral("CFxPlusPlus page has the curve and colour ramp editors"));
+                     if (!g || !ge) {
+                         next();
+                         return;
+                     }
+                     grab(QStringLiteral("plugin-curves"));
+                     const int before = stackPos();
+                     g->setKeys(0, props::parseCurve(QStringLiteral("0 1 1 1")));
+                     g->addKey(0, 0.5, 0.25);
+                     waitIdle([this, loc, h, ge, before, next] {
+                         check(stackPos() == before + 1, QStringLiteral("curve key = one undo step (stack %1 -> %2)").arg(before).arg(stackPos()));
+                         expect(QStringLiteral("alpha_curve key at 0.5"), loc(h) + QStringLiteral("*FUNCTION*CFxPlusPlus*alpha_curve"),
+                                [](const QString &p) { return p.contains(QLatin1String("0.5 0.25")); },
+                                [this, loc, h, ge, next] {
+                                    ge->addKey(0.5);
+                                    ge->setSelectedColor(0, 1, 0);
+                                    waitIdle([this, loc, h, next] {
+                                        expect(QStringLiteral("colour ramp key at 0.5 green"), loc(h) + QStringLiteral("*FUNCTION*CFxPlusPlus*color"),
+                                               [](const QString &p) { return p.contains(QLatin1String("0.5 0 1 0")); }, next);
+                                    });
+                                });
+                     });
+                 });
+             });
+         }},
+        {QStringLiteral("tabbed page (Particle System)"),
+         [this, cp, loc, grab](Next next) {
+             // particles.md §6.2: the top block and the six tabs; the modes not chosen are greyed; the Alpha
+             // curve writes the plugin's string. Modern scenes only (the class is V4).
+             if (m_engine->renderEngine() != QLatin1String("V4")) {
+                 skip(QStringLiteral("Particle System page"), QStringLiteral("not a Modern scene"));
+                 next();
+                 return;
+             }
+             makeContainer(QStringLiteral("obc_prop_ps"), {QStringLiteral("BUILT_IN*RENDERER_SHADER*ParticleSystem")}, [this, cp, loc, grab, next](int h) {
+                 if (!h) {
+                     next();
+                     return;
+                 }
+                 select(h, QStringLiteral("RENDERER_SHADER_PLUGIN"), [this, cp, loc, grab, h, next] {
+                     ui::EditorPage *page = cp->currentPage();
+                     auto *tabs = page ? page->findChild<QTabWidget *>(QStringLiteral("pluginTabs")) : nullptr;
+                     QStringList titles;
+                     for (int i = 0; tabs && i < tabs->count(); ++i)
+                         titles << tabs->tabText(i);
+                     check(titles == QStringList{QStringLiteral("Emission"), QStringLiteral("Force"), QStringLiteral("Texture"), QStringLiteral("Size"),
+                                                 QStringLiteral("Color"), QStringLiteral("Alpha")},
+                           QStringLiteral("Particle System tabs (%1)").arg(titles.join(u',')));
+                     auto *g = page ? page->findChild<ui::CurveGraph *>(QStringLiteral("curve_alpha_curve")) : nullptr;
+                     check(g != nullptr, QStringLiteral("Alpha tab has the curve editor"));
+                     if (!tabs || !g) {
+                         next();
+                         return;
+                     }
+                     auto *pp = static_cast<ui::PluginPage *>(page);
+                     ui::NumberField *cubeX = pp->numberField(QStringLiteral("cube_x"));
+                     ui::NumberField *radius = pp->numberField(QStringLiteral("sphere_radius"));
+                     check(cubeX && !cubeX->isEnabled() && radius && radius->isEnabled(),
+                           QStringLiteral("Cube X greyed, Sphere Radius live for the Sphere emitter"));
+                     // One tab per picture: the grab is taken 250 ms later.
+                     tabs->setCurrentIndex(0);
+                     grab(QStringLiteral("plugin-ps-emission"));
+                     QTimer::singleShot(400, this, [this, loc, h, tabs, g, grab, next] {
+                         tabs->setCurrentIndex(4);
+                         grab(QStringLiteral("plugin-ps-color"));
+                         QTimer::singleShot(400, this, [this, loc, h, tabs, g, grab, next] {
+                             tabs->setCurrentIndex(5);
+                             grab(QStringLiteral("plugin-ps-alpha"));
+                             QTimer::singleShot(400, this, [this, loc, h, tabs, g, next] {
+                             g->addKey(0, 0.5, 0.5);
+                             // The page's own instance path (the slot's parameters, read independently).
+                             ui::EditorPage *pg = m_p.container->currentPage();
+                             const QString inst = pg && pg->pluginModel() ? pg->pluginModel()->instance() : loc(h) + QStringLiteral("*RENDERER_SHADER_PLUGIN");
+                             waitIdle([this, inst, tabs, next] {
+                                 expect(QStringLiteral("Particle System alpha_curve key at 0.5"), inst + QStringLiteral("*alpha_curve"),
+                                        [](const QString &p) { return p.contains(QLatin1String("0.5 0.5")); },
+                                        [tabs, next] {
+                                            tabs->setCurrentIndex(0);
+                                            next();
+                                        });
+                             });
                              });
                          });
                      });

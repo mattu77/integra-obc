@@ -186,6 +186,26 @@ qt_add_shaders(obcrender "obcrender_scene_mt"
     FILES shaders/scene.frag
     OUTPUTS shaders/scene_mt.frag.qsb
 )
+# Particle sets of plugins (SDK ABI 1.22, SKA§34.1): instanced quads, the plain vertex stage and the one
+# of the texture-unit chain and the shader-plugin stages; the fragment stages are the usual ones.
+qt_add_shaders(obcrender "obcrender_scene_particle_vert"
+    PREFIX "/obcrender"
+    GLSL "120,150,300es,330"
+    HLSL 50
+    MSL 12
+    DEFINES OBC_PARTICLE
+    FILES shaders/scene.vert
+    OUTPUTS shaders/scene_particle.vert.qsb
+)
+qt_add_shaders(obcrender "obcrender_scene_particle_mt_vert"
+    PREFIX "/obcrender"
+    GLSL "120,150,300es,330"
+    HLSL 50
+    MSL 12
+    DEFINES OBC_PARTICLE OBC_MULTITEXTURE
+    FILES shaders/scene.vert
+    OUTPUTS shaders/scene_particle_mt.vert.qsb
+)
 # Sharp text (render/text-v4.md TV§7.1): the colour pass with one quad per glyph whose
 # coverage comes from the outline curves (SharpText.h); plain and extended.
 qt_add_shaders(obcrender "obcrender_scene_sharp_vert"

@@ -326,15 +326,22 @@ render::Mat4d SceneMirror::worldMatrix(qint64 handle)
     return m;
 }
 
+// A particle geometry's box is its current set (PRT§11.2 [V]: the Legacy BOUNDING_BOX changes every
+// field): the mirror's particle classes run the fields since the last read first (on the wall clock, at
+// most 4 per read; nothing when the scene has none).
 render::BoundingBox SceneMirror::subtreeBox(qint64 handle)
 {
     render::LiveNode *n = node(handle);
+    if (n)
+        live().tickParticles();
     return n ? live().box(*n) : render::BoundingBox{};
 }
 
 render::BoundingBox SceneMirror::measuredBox(qint64 handle)
 {
     render::LiveNode *n = node(handle);
+    if (n)
+        live().tickParticles();
     return n ? live().measuredBox(*n) : render::BoundingBox{};
 }
 

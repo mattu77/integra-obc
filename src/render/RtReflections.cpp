@@ -26,7 +26,7 @@ namespace obc::render {
 bool rtReflected(const DrawItem &i)
 {
     // Not an item without colour (Key DRAW_RGB off): it is not in the picture, so not in a reflection.
-    return i.mesh && !i.maskSource && i.drawColour && !i.wireframe && !i.glowSplat && i.material.kind != MaterialInfo::Invisible && i.alpha > 1.0 / 255;
+    return i.mesh && !i.particles && !i.maskSource && i.drawColour && !i.wireframe && !i.glowSplat && i.material.kind != MaterialInfo::Invisible && i.alpha > 1.0 / 255;
 }
 
 #if !OBC_VULKAN

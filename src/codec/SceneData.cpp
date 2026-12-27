@@ -762,7 +762,11 @@ SceneContainer decodeContainer(Element *c) // 0300
     // V4 property slots (S§6.2).
     if (Element *v = tableValue(c, 1)) {
         const quint32 cls = objectClass(kid(v, 0x0006));
-        if (Element *m = kid(v, 0x0600); cls && m)
+        Element *inner = cls == kRendererShaderMaterialClass ? tableValue(kid(v, 0x0600), 1) : nullptr;
+        if (Element *rs = kid(inner, 0x2027); rs && objectClass(kid(inner, 0x0006)) == kRendererShaderInstanceClass) {
+            s.rendererShader = decodePlugin(rs); // a renderer shader material (SKA§34.4, particles.md §5.3 [V])
+            s.rendererShaderActive = field<quint8>(tableValue(c, 2));
+        } else if (Element *m = kid(v, 0x0600); cls && m && cls != kRendererShaderMaterialClass)
             s.v4Material = decodeV4MaterialObject(m, cls);
         else if (!kid(v, 0x0006))
             s.v4MaterialRef = field<quint32>(kid(v, 0x0004)); // reference to an MD asset (S§6.2, §3.4)

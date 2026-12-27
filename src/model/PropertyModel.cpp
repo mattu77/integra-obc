@@ -1099,6 +1099,11 @@ void PropertyModel::setAssetNameResolver(AssetNameResolver r)
     nameResolver() = std::move(r);
 }
 
+const PropertyModel::AssetNameResolver &PropertyModel::assetNameResolver()
+{
+    return nameResolver();
+}
+
 CommandBackend *PropertyModel::link() const
 {
     return m_link.data();

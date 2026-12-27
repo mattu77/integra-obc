@@ -60,6 +60,8 @@ public:
     void addPath(const QString &path);
     // Items of an already parsed archive / blob.
     void addItem(const codec::AssetItem &item);
+    // Grows with every addItem / addPath: a lookup that failed may succeed after it changed.
+    quint64 generation() const { return m_generation; }
 
     bool contains(const codec::AssetId &id) const;
     std::optional<codec::AssetItem> item(const codec::AssetId &id) const;
@@ -88,6 +90,7 @@ public:
                                                 AssetLibrary *library = nullptr, QString *error = nullptr);
 
 private:
+    quint64 m_generation = 0;
     void scanDirectory(const QString &dir);
     void addArchive(const QString &path);
 

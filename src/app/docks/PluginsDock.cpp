@@ -176,8 +176,8 @@ PluginsDock::PluginsDock(QWidget *parent)
     m_kind->addItem(theme::icon(QStringLiteral("function-plugin")), tr("Container"),
                     int(PluginInfo::Kind::ContainerFunction));
     m_kind->addItem(theme::icon(QStringLiteral("scene")), tr("Scene"), int(PluginInfo::Kind::SceneFunction));
-    // Classic shader plugins (`#c*SHADER SET`, PSH§2.5). Renderer-shader plugins are not listed:
-    // the kind is reserved, nothing attaches one (specs/plugins/sdk/README.md).
+    // Classic shader plugins (`#c*SHADER SET`, PSH§2.5) and, in Modern scenes, the renderer shaders
+    // (`#c*RENDERER_SHADER_PLUGIN SET`, SKA§34.4; the catalogue's PLUGINTYPE_SHADER group, folder Material).
     m_kind->addItem(theme::icon(QStringLiteral("shader-plugin")), tr("Shader"), int(PluginInfo::Kind::Shader));
     m_kind->addItem(theme::icon(QStringLiteral("image-plugin")), tr("Image"), int(PluginInfo::Kind::Image));
     m_kind->addItem(theme::icon(QStringLiteral("alpha")), tr("Built-in"), int(PluginInfo::Kind::BuiltIn));
@@ -253,10 +253,12 @@ void PluginsDock::retryIcons()
 }
 
 namespace {
-// Renderer-shader plugins cannot be added to anything (the kind is reserved): not listed.
+// Every kind is listed; renderer shaders (V4 materials, SKA§34.4) only for Modern scenes, by their
+// engines (PluginCatalog forces V4).
 bool listed(const PluginInfo &p)
 {
-    return p.kind != PluginInfo::Kind::RendererShader;
+    Q_UNUSED(p);
+    return true;
 }
 } // namespace
 
@@ -353,7 +355,8 @@ void PluginsDock::rebuildGrid()
     const int kind = m_kind->currentData().toInt();
     m_grid->clear();
     for (const PluginInfo &p : m_catalog.filtered(category, m_renderEngine, m_search->text())) {
-        if ((kind >= 0 && int(p.kind) != kind) || !listed(p))
+        const bool sameKind = int(p.kind) == kind || (kind == int(PluginInfo::Kind::Shader) && p.kind == PluginInfo::Kind::RendererShader);
+        if ((kind >= 0 && !sameKind) || !listed(p))
             continue;
         auto *item = new QListWidgetItem(p.displayName);
         item->setData(PluginIdRole, p.id);
