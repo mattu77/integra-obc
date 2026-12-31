@@ -32,6 +32,8 @@ public:
         LightPanel *light = nullptr;
         ScenePanel *scene = nullptr;
         std::function<void(const QString &dockId)> showDock; // raise a property tab
+        std::function<void(const QString &path)> openAssetFolder; // the Asset View's folder
+        std::function<QString()> selectedAsset;                   // uuid of its one selected file, else ""
         std::function<void(const QString &name)> grab;       // save a PNG of the property dock
     };
     PropSelfTest(EngineController *engine, gh::AssetServerClient *gh, Panels panels, QObject *parent = nullptr);
@@ -46,6 +48,8 @@ private:
     };
     void runStep(int i);
     void waitIdle(Next next, int extraMs = 300);
+    // Double-clicks the slot's box with the Asset View in another folder: the test image gets selected there.
+    void checkReveal(QWidget *slot, const QString &what, Next next);
     void waitPage(const QString &path, Next next, int tries = 0);
     void check(bool ok, const QString &what);
     void skip(const QString &what, const QString &why);

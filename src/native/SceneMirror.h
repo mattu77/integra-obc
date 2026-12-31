@@ -122,6 +122,7 @@ private:
     QHash<qint64, codec::SceneContainer *> m_containers; // handle → decoded container
     QHash<const codec::SceneContainer *, qint64> m_handles;
     QHash<const codec::SceneContainer *, render::LiveNode *> m_nodes; // of m_live
+    QList<SceneSource::FrozenFunction> m_frozen; // the source's and those switched off since
     qsizetype m_syncedAssets = 0; // items of the scene's asset list added so far
     render::V4Settings m_v4;
     QString m_error;

@@ -103,7 +103,7 @@ several containers selected the page says **Select a single container to edit Sc
 | `RegisterParameterString`, `RegisterParameterText` | A one-line field; a multi-line text box. |
 | `RegisterParameterBool` | A check box. |
 | `RegisterParameterColor` | A colour field. |
-| `RegisterParameterContainer` | A container slot: drag a Scene Tree row onto it. |
+| `RegisterParameterContainer` | A container slot: drag a Scene Tree row onto it; it shows the container's name, and a double-click on its icon selects the container in the Scene Tree. |
 | `RegisterParameterImage` | An image slot: drop an image from the [Asset View](#editor-asset-view). |
 | `RegisterParameterList`, `…DropDown`, `…HList`, `RegisterRadioButton` | A choice of entries. |
 | `RegisterFileSelector`, `RegisterDirSelector` | A path field. |

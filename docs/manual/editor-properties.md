@@ -39,7 +39,7 @@ parameters need a single container.
 | Segmented buttons | A row of exclusive choices (Parent / Local / World, Flat / Smooth …). |
 | List box | One choice of a list. |
 | Section | Click the title (or its chevron) to fold or unfold it. The editor remembers which sections are folded, per kind of page. |
-| Image, font or container slot | A square drop area. Drop an image or font from the [Asset View](#editor-asset-view), a container from the Scene Tree (tracking slots), or — where offered — a Live, Clip or GFX channel from the Plugins panel. The name and the size are shown under it; click a filled slot to show the asset in the Asset View. |
+| Image, font or container slot | A square drop area. Drop an image or font from the [Asset View](#editor-asset-view), a container from the Scene Tree (tracking slots), or — where offered — a Live, Clip or GFX channel from the Plugins panel. The name and the size are shown under it; double-click a filled slot to show the asset in the Asset View, or its container in the Scene Tree. |
 | Key button (diamond) | At the right end of a row that can be animated: sets key frames ([Key buttons](#editor-stage-key-buttons)). |
 
 Press **F1** on a page to open its section of this manual.

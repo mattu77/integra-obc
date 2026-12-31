@@ -383,6 +383,8 @@ struct Scene {
     };
     QHash<QString, Extent> directorExtents; // the rest of a length computation, same lifetime
     quint64 contentRevision = 0;            // every content change (Runtime::touch)
+    // SceneSource::frozen, by container and plugin; an entry of a plugin that is on again does nothing.
+    QHash<std::pair<Handle, QString>, std::shared_ptr<const codec::Element>> frozenFunctions;
     QByteArray stageAllKey;                 // STAGE GET ALL reuse (CmdStage.cpp)
     QString stageAll;
     // stage::mergedDirectors per structural revision (asked for every clock publish).

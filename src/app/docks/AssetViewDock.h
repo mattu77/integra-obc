@@ -38,7 +38,7 @@ public:
     // Reveals and selects a folder by path ("/a/b"); `done` gets success.
     void selectFolderPath(const QString &path, std::function<void(bool)> done = {});
     // Shows the folder that holds asset `id` and selects it in the grid (the
-    // slot "click to locate" of the property editors); `done` gets success.
+    // slot "double-click to locate" of the property editors); `done` gets success.
     void revealAsset(const gh::GhUuid &id, std::function<void(bool)> done = {});
     ServerTreeModel *treeModel() const { return m_treeModel; }
     AssetItemsModel *itemsModel() const { return m_items; }

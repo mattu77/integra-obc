@@ -165,7 +165,7 @@ void bindFontSlot(EditorForm *f, AssetSlot *slot, const QString &key)
             name = a.object;
         slot->setContent(name, QString());
         slot->setThumbnailKey(a.uuid);
-        slot->setAssetUuid(a.uuid);
+        slot->setAssetRef(a.uuid);
     };
     // The field is a FontSlot: commit sends `[#c*GEOM*EDITOR*SELECT ALL]` (the
     // FieldDef pre-command, V4) + `<loc> SET <uuid>` inside a REMEMBER bracket.

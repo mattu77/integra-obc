@@ -110,7 +110,7 @@ image is stored on the graphics card: **Select Automatically**, **None** (full q
 * Drop it on the empty space of the tree: a new container is made for each image, named
   after it.
 * Drop it on an image slot of a property page — a texture slot, a map of a PBR or Phong
-  material, an image field of a plugin or script. Clicking a filled slot shows the image
+  material, an image field of a plugin or script. Double-clicking a filled slot shows the image
   in the Asset View.
 
 The Asset View shows images as thumbnails, and the properties panel shows the size of

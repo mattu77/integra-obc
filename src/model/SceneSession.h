@@ -99,6 +99,9 @@ public:
     QList<int> selection() const { return m_selection; }
     void select(const QList<int> &handles); // sends EDITED_OBJECTS SET
     void clearSelection() { select({}); }
+    // Selects a container named elsewhere (a container slot) and shows its row: collapsed ancestors
+    // are opened as after a pick. False when the tree does not hold it.
+    bool selectAndReveal(int handle);
 
     // Structural edits (§4)
     void createContainer(TreePos pos, int target, const QString &label = QStringLiteral("Create Containers"));

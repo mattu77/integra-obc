@@ -91,6 +91,8 @@ public:
     const void *stored = nullptr;  // codec::ScenePlugin * it was read from (null: created)
     uint64_t handle = 0;           // OBCInstance.h within its scene
     bool function = false;         // in the function pass
+    bool active = true;            // FUNCTION*<Name>*ACTIVE; off: out of the pass, its last results stay (PL§3.5)
+    bool hasRun = false;           // `self` holds the results of an execute (the draw-time hooks of an inactive one)
     bool hasBaseline = false;
     uint64_t baseline = 0;         // the read signature on the scene as loaded
     uint64_t baselineValues = 0;   // valuesHash() when the baseline was taken

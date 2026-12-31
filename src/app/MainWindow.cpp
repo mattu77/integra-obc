@@ -254,6 +254,14 @@ void MainWindow::buildDocks()
                 done(e ? QString() : info.name);
             });
         });
+    ui::AssetSlot::setSceneTree(m_engine.sceneTree()); // container slots show the containers' names
+    // A double-click on a filled container slot selects the container in the Scene Tree.
+    ui::AssetSlot::setContainerHandler([this](int handle) {
+        if (m_engine.session()->selectAndReveal(handle))
+            showDockTab(QStringLiteral("SceneTree"));
+        else
+            statusBar()->showMessage(tr("The container is not in the Scene Tree"), 4000);
+    });
     m_containerPanel = new ContainerPanel(ctx);
     makeDock(QStringLiteral("Container"), tr("Container"), m_containerPanel);
     m_cameraPanel = new CameraPanel(ctx);
@@ -299,16 +307,43 @@ void MainWindow::buildDocks()
             m_assetView->itemsModel()->refreshDefinitionIcons();
     });
     makeDock(QStringLiteral("AssetView"), tr("Asset View"), m_assetView);
-    // A click on a filled property slot (font, image) locates the asset.
-    ui::AssetSlot::setRevealHandler([this](const QString &uuid) {
+    // A double-click on a filled property slot (font, image) locates the asset: by its uuid, or by
+    // the path of a classic texture's image (`IMAGE*<folder>/<name>`).
+    ui::AssetSlot::setRevealHandler([this](const QString &ref) {
+        auto notFound = [this] { statusBar()->showMessage(tr("The asset is not on the asset server"), 4000); };
+        auto reveal = [this, notFound](const gh::GhUuid &id) {
+            m_assetView->revealAsset(id, [notFound](bool found) {
+                if (!found)
+                    notFound();
+            });
+        };
         bool ok = false;
-        const gh::GhUuid id = gh::GhUuid::parse(uuid, &ok);
-        if (!ok || id.isNull())
+        const gh::GhUuid id = gh::GhUuid::parse(ref, &ok);
+        const QString path = ref.startsWith(QLatin1String("IMAGE*")) ? ref.mid(6) : QString();
+        if ((!ok || id.isNull()) && path.isEmpty())
             return;
         showDockTab(QStringLiteral("AssetView"));
-        m_assetView->revealAsset(id, [this](bool found) {
-            if (!found)
-                statusBar()->showMessage(tr("The asset is not on the asset server"), 4000);
+        if (ok && !id.isNull()) {
+            reveal(id);
+            return;
+        }
+        if (!m_gh.isLoggedIn()) {
+            notFound();
+            return;
+        }
+        const QString full = path.startsWith(u'/') ? path : u'/' + path;
+        const QString folder = full.section(u'/', 0, -2), name = full.section(u'/', -1);
+        m_gh.resolveFolderPath(folder.isEmpty() ? QStringLiteral("/") : folder, this, [this, name, reveal, notFound](const gh::GhError &e, gh::GhUuid dir) {
+            if (e || dir.isNull()) {
+                notFound();
+                return;
+            }
+            m_gh.fileId(dir, name, gh::ObjectType::Image, this, [reveal, notFound](const gh::GhError &e2, gh::GhUuid file) {
+                if (e2 || file.isNull())
+                    notFound();
+                else
+                    reveal(file);
+            });
         });
     });
     m_stageDock = new stage::StageDock(m_stageController, ctx);
@@ -2559,6 +2594,11 @@ void MainWindow::automationStep(int step)
         panels.showDock = [this](const QString &id) {
             if (auto *d = m_docks.value(id))
                 d->setAsCurrentTab();
+        };
+        panels.openAssetFolder = [this](const QString &path) { m_assetView->selectFolderPath(path, {}); };
+        panels.selectedAsset = [this] {
+            const QList<DraggedAsset> sel = m_assetView->selectedAssets();
+            return sel.size() == 1 ? sel.first().id.toEngineString() : QString();
         };
         panels.grab = [this](const QString &name) {
             // A PNG of the property dock area next to --screenshot (our own window only).

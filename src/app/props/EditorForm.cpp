@@ -896,14 +896,13 @@ QWidget *EditorForm::addSlot(const QString &key, AssetSlot::Accept accept, const
         if (v.mixed) {
             slot->setMixed();
         } else if (track) {
-            const QString t = v.value.toString();
-            slot->setContent(t.section(u' ', 1).isEmpty() ? t : t.section(u' ', 1), t.section(u' ', 0, 0));
+            slot->setContainer(v.value.toString());
         } else {
             const props::AssetRef a = v.value.value<props::AssetRef>();
             slot->setContent(assetName(a), assetInfo(a));
             if (accept == AssetSlot::Accept::Image)
                 slot->setThumbnailKey(imageThumbnailKey(a));
-            slot->setAssetUuid(a.uuid);
+            slot->setAssetRef(a.uuid.isEmpty() ? a.object : a.uuid);
         }
     });
     return row;

@@ -99,6 +99,13 @@ std::array<float, 4> byteColor(const Element *v)
     return c;
 }
 
+// `ACTIVE SET`: 1, ON and TRUE switch on, anything else off, no error (PL§3.5 [V]).
+bool activeArg(const ParsedCommand &c)
+{
+    const QString a = c.args.value(0);
+    return a == QLatin1String("1") || a.compare(QLatin1String("ON"), Qt::CaseInsensitive) == 0 || a.compare(QLatin1String("TRUE"), Qt::CaseInsensitive) == 0;
+}
+
 } // namespace
 
 Element *Commands::pluginInstance(Element *c, const QString &slot)
@@ -269,11 +276,14 @@ Reply Commands::plugin(Container &k, const QString &slot, ParsedCommand &c, int 
         if (get)
             return ok(QString::number(getU8(a, 1)));
         if (set) {
-            QString why;
-            const auto f = parseFloat(c.args, &why);
-            if (!f)
-                return fail(why);
-            setU8(kid(pluginInstance(&k.mut().el, slot), 0x0621), *f != 0);
+            const bool on = activeArg(c);
+            if (!on && getU8(a, 1) != 0 && slot.startsWith(QLatin1String("FUNCTION*"))) {
+                const QString name = slot.mid(9);
+                if (Scene *s = m_rt.scene(k.scene))
+                    s->frozenFunctions.insert({k.handle, name}, std::make_shared<const Element>(*pluginInstance(const_cast<Element *>(&k.get().el), slot)));
+                storeFunctionResults(k, name);
+            }
+            setU8(kid(pluginInstance(&k.mut().el, slot), 0x0621), on);
             m_rt.containerChanged(k);
             return ok();
         }
@@ -777,6 +787,105 @@ void Commands::functionParamChanged(Container &k, const QString &plugin, const Q
         }
     }
     --depth;
+}
+
+// A plugin that is switched off leaves what it wrote (PL§3.5 [V]): the engine's plugins write into the
+// scene itself, OBC's into the evaluated copy, so its values are stored in the containers here.
+void Commands::storeFunctionResults(Container &k, const QString &plugin)
+{
+    Scene *s = m_rt.scene(k.scene);
+    if (!s)
+        return;
+    const bool nested = m_rt.pluginCallbacks > 0;
+    SceneMirror *m = nested ? s->mirror.get() : &m_rt.mirror(*s);
+    if (!m || (nested && !m->hasLive()))
+        return;
+    const render::LiveNode *owner = m->node(k.handle);
+    if (!owner)
+        return;
+    render::LiveScene &live = m->live();
+    if (!nested)
+        live.settle(); // the pass as the view ran it
+    struct Stored {
+        Handle handle;
+        render::LiveScene::FunctionResults what;
+        render::Vec3d position, rotation, scaling, center;
+        int rotationOrder;
+        bool active;
+        double alpha;
+        QString text;
+        bool v4Text;
+        QStringList params; // "GEOM*size SET 5"
+    };
+    // Collected first: storing a value refreshes the mirror's nodes.
+    QList<Stored> all;
+    auto number = [](double v) { return QString::number(float(v), 'g', 9); };
+    const auto results = live.functionResults(*owner, plugin);
+    for (auto it = results.cbegin(); it != results.cend(); ++it) {
+        const render::LiveNode &n = *it.key();
+        const Handle h = m->handleOf(&n);
+        if (!h)
+            continue; // a node the plugin made itself (Cloner)
+        Stored r{h, it.value(), n.position, n.rotation, n.scaling, n.center, n.rotationOrder, n.active, n.alpha, n.geometry.text,
+                 n.geometry.source == render::LiveGeometry::V4Text, {}};
+        if (n.geometry.instance)
+            for (const QString &p : std::as_const(it.value().geometryParams))
+                if (const int i = n.geometry.instance->pluginClass().paramIndex(p); i >= 0)
+                    r.params.append(QStringLiteral("GEOM*%1 SET %2").arg(p, number(n.geometry.instance->numberAt(i))));
+        for (const auto &[slot, i] : std::as_const(it.value().pluginParams)) {
+            const pluginhost::InstanceRecord *p = slot == QLatin1String("GEOM") ? n.geometry.instance.get() : live.function(n, slot.mid(9));
+            if (!p || i < 0 || size_t(i) >= p->pluginClass().params.size())
+                continue;
+            const pluginhost::ParamInfo &d = p->pluginClass().params[size_t(i)];
+            QString value;
+            if (d.type == OBC_PARAM_STRING || d.type == OBC_PARAM_TEXT) {
+                value = p->textAt(i);
+            } else if (d.isColor()) {
+                const auto c = p->colorAt(i);
+                value = QStringList{number(c[0]), number(c[1]), number(c[2]), number(c[3])}.join(u' ');
+            } else if (d.numeric()) {
+                value = number(p->numberAt(i));
+            } else {
+                continue;
+            }
+            r.params.append(QStringLiteral("%1*%2 SET %3").arg(slot, d.name, value));
+        }
+        all.append(r);
+    }
+    auto run = [this](const QString &command) {
+        ParsedCommand pc = ParsedCommand::parse(command);
+        dispatch(pc);
+    };
+    for (const Stored &r : std::as_const(all)) {
+        Container *t = m_rt.container(r.handle);
+        if (!t)
+            continue;
+        auto vector = [&](int member, const render::Vec3d &v) { transformationSet(*t, member, -1, false, {number(v.x), number(v.y), number(v.z)}); };
+        if (r.what.center) // its SET moves the position too: the position follows
+            vector(3, r.center);
+        if (r.what.position || r.what.center)
+            vector(0, r.position);
+        if (r.what.rotation)
+            vector(1, r.rotation);
+        if (r.what.scaling)
+            vector(2, r.scaling);
+        if (r.what.rotationOrder) {
+            setU32(kid(&t->mut().el, 0x034E), quint32(r.rotationOrder));
+            m_rt.containerChanged(*t);
+        }
+        const QString at = loc(r.handle);
+        if (r.what.active)
+            run(at + QStringLiteral("*ACTIVE SET ") + (r.active ? u'1' : u'0'));
+        if (r.what.alpha) {
+            if (!path(const_cast<Element *>(&t->get().el), {0x0302, 0x0220}))
+                run(at + QStringLiteral("*ALPHA SET ALPHA*ALPHA"));
+            run(at + QStringLiteral("*ALPHA*ALPHA SET ") + number(r.alpha * 100));
+        }
+        if (r.what.text)
+            run(at + (r.v4Text ? QStringLiteral("*GEOM*UTF8_TEXT SET ") : QStringLiteral("*GEOM*TEXT SET ")) + r.text);
+        for (const QString &p : r.params)
+            run(at + u'*' + p);
+    }
 }
 
 // The parameters a plugin wrote to its own instance in on_param_changed (strings and texts
@@ -2103,6 +2212,21 @@ Reply Commands::sceneFunction(Scene &s, const QString &name, ParsedCommand &c, i
         return fail(why::atLocation(QStringLiteral("FUNCTION")));
     const QString param = c.steps.mid(first).join(u'*');
     const QString &v = c.verb;
+    if (param == QLatin1String("ACTIVE")) {
+        // The switch of a container function (PL§3.5 [V DataPool]).
+        Element *a = kid(inst, 0x0621);
+        if (v == QLatin1String("GET"))
+            return ok(QString::number(getU8(a, 1)));
+        if (v != QLatin1String("SET") || !a)
+            return fail(why::invalidCommand(v));
+        const bool on = activeArg(c), was = getU8(a, 1) != 0;
+        setU8(a, on);
+        if (on != was)
+            m_rt.structureChanged(s); // the scene plugins are read with the scene
+        else
+            m_rt.touch(s);
+        return ok();
+    }
     const PluginClass *cls = catalog().plugin(QStringLiteral("FUNCTION"), name);
     const ParamDescriptor *d = nullptr;
     if (cls)

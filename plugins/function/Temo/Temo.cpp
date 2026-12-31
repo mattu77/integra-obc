@@ -27,13 +27,19 @@ public:
     }
     static const obc::ParamList &params() { return obc::plugins::Temo::params(); }
 
+    // The tile of the last run: a switched-off Temo keeps it (PL§3.5).
+    OBCResult execute(obc::Context &ctx)
+    {
+        m_tile = tileOf(ctx.params());
+        m_haveTile = true;
+        return OBC_OK;
+    }
+
     void adjustTexture(obc::Context &ctx, OBCNode owner, double *a) const
     {
         if (owner.h != ctx.self().h)
             return;
-        const obc::Params p = ctx.params();
-        const long h = std::max(1L, p.i(P_no_horizontal)), v = std::max(1L, p.i(P_no_vertical));
-        const long k = std::clamp(p.i(P_show_tile) - 1, 0L, h * v - 1);
+        const auto [h, v, k] = m_haveTile ? m_tile : tileOf(ctx.params());
         const double cx = double(k % h), cy = double(k / h);
         a[0] /= double(h);
         a[1] /= double(h);
@@ -42,6 +48,18 @@ public:
         a[4] /= double(v);
         a[5] = (a[5] + double(v - 1) - cy) / double(v);
     }
+
+private:
+    struct Tile {
+        long h = 1, v = 1, k = 0;
+    };
+    static Tile tileOf(const obc::Params &p)
+    {
+        const long h = std::max(1L, p.i(P_no_horizontal)), v = std::max(1L, p.i(P_no_vertical));
+        return {h, v, std::clamp(p.i(P_show_tile) - 1, 0L, h * v - 1)};
+    }
+    Tile m_tile;
+    bool m_haveTile = false;
 };
 
 } // namespace

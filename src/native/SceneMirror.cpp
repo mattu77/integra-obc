@@ -45,6 +45,7 @@ SceneMirror::SceneMirror(std::shared_ptr<const SceneSource> source, const render
     m_doc = std::make_unique<codec::SceneDocument>(std::move(*doc));
     m_doc->channelImages = m_source->channelImages;
     m_doc->vizVersion = m_source->vizVersion;
+    m_frozen = m_source->frozen;
     indexContainers();
 }
 
@@ -100,8 +101,22 @@ void SceneMirror::applyContainer(qint64 handle, const Element &element)
     SceneContainer *c = m_containers.value(handle);
     if (!c || !c->el)
         return;
+    QList<SceneSource::FrozenFunction> on; // the plugins that were on, for m_frozen
+    for (const codec::ScenePlugin &p : std::as_const(c->functions))
+        if (p.el && !(p.active.present() && p.active.value == 0))
+            on.append({handle, codec::fieldText(p.name), std::make_shared<const Element>(*p.el)});
     *c->el = element;
     codec::SceneDocument::redecodeContainer(*c); // in place: the node keeps pointing at it
+    for (const codec::ScenePlugin &p : std::as_const(c->functions)) {
+        if (!p.active.present() || p.active.value != 0)
+            continue;
+        const QString name = codec::fieldText(p.name);
+        for (const SceneSource::FrozenFunction &f : std::as_const(on))
+            if (f.name == name) {
+                m_frozen.removeIf([&](const SceneSource::FrozenFunction &x) { return x.container == handle && x.name == name; });
+                m_frozen.append(f);
+            }
+    }
     // Incremental (NF§2.3): only this node of the plugin host is re-read.
     if (m_live && !m_liveDirty)
         if (render::LiveNode *n = m_nodes.value(c))
@@ -256,10 +271,19 @@ void SceneMirror::rebuildLive()
     if (m_commandSink)
         m_live->setCommandSink(m_commandSink);
     m_live->setInterpreterLink(m_link);
+    m_live->setTrackResults(bool(m_link.handle)); // the interpreter's mirror: functionResults()
     m_liveDirty = false;
     m_nodes.clear();
     for (render::LiveNode *n : m_live->nodes())
         m_nodes.insert(n->source, n);
+    for (const SceneSource::FrozenFunction &f : std::as_const(m_frozen)) {
+        SceneContainer *c = m_containers.value(f.container);
+        render::LiveNode *n = c ? m_nodes.value(c) : nullptr;
+        if (!n)
+            continue;
+        Element el = *f.plugin;
+        m_live->restoreFrozen(*n, codec::decodePluginElement(&el));
+    }
 }
 
 void SceneMirror::setCommandSink(std::function<bool(const QString &)> sink)
@@ -278,8 +302,10 @@ void SceneMirror::setDataTable(std::shared_ptr<render::DataFieldTable> table, qu
 void SceneMirror::setInterpreterLink(render::LiveScene::InterpreterLink link)
 {
     m_link = std::move(link);
-    if (m_live)
+    if (m_live) {
         m_live->setInterpreterLink(m_link);
+        m_live->setTrackResults(bool(m_link.handle));
+    }
 }
 
 render::LiveScene &SceneMirror::live()

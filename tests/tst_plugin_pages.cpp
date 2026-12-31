@@ -3,12 +3,15 @@
 // and the curve / envelope / ramp editors driven with the mouse and the keyboard.
 #include "model/PluginPageLayout.h"
 #include "model/PluginParams.h"
+#include "model/SceneTree.h"
 #include "pluginhost/PluginHost.h"
 #include "props/CurveEditors.h"
+#include "props/PropWidgets.h"
 #include "render/Plugin.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QLabel>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -133,6 +136,123 @@ private slots:
             const plugin::ParamType t = byName[r.control].type;
             QVERIFY(t == plugin::ParamType::Radio || t == plugin::ParamType::Bool);
         }
+    }
+
+    // A container slot shows the container's name from the Scene Tree with the handle under it, follows a
+    // rename and a re-read tree, and keeps what the renderer answered for a container the tree lacks.
+    void containerSlotNames()
+    {
+        SceneTreeRow a;
+        a.path = {1};
+        a.handle = 101;
+        a.name = QStringLiteral("Title <b>");
+        SceneTreeRow b;
+        b.path = {2};
+        b.handle = 102;
+        b.name = QStringLiteral("Photo");
+        SceneTreeModel tree;
+        tree.setRows({a});
+        ui::AssetSlot::setSceneTree(&tree);
+        ui::AssetSlot slot(ui::AssetSlot::Accept::Container);
+        auto *name = slot.findChild<QLabel *>(QStringLiteral("assetName"));
+        auto *info = slot.findChild<QLabel *>(QStringLiteral("assetInfo"));
+        QVERIFY(name && info);
+        slot.setContainer(QStringLiteral("#101"));
+        QCOMPARE(name->text(), QStringLiteral("Title <b>"));
+        QCOMPARE(name->textFormat(), Qt::PlainText);
+        QCOMPARE(info->text(), QStringLiteral("#101"));
+        tree.setName(101, QStringLiteral("Headline"));
+        QCOMPARE(name->text(), QStringLiteral("Headline"));
+        tree.setName(101, QStringLiteral("Headline 2")); // still followed after the first change
+        QCOMPARE(name->text(), QStringLiteral("Headline 2"));
+        slot.setContainer(QStringLiteral("#102")); // not in the tree yet
+        QCOMPARE(name->text(), QStringLiteral("#102"));
+        QVERIFY(info->isHidden());
+        tree.setRows({a, b});
+        QCOMPARE(name->text(), QStringLiteral("Photo"));
+        QCOMPARE(info->text(), QStringLiteral("#102"));
+        slot.setContainer(QStringLiteral("#103 My name")); // TRACK*OBJECT answers the name itself
+        QCOMPARE(name->text(), QStringLiteral("My name"));
+        QCOMPARE(info->text(), QStringLiteral("#103"));
+        slot.setContainer(QString());
+        QVERIFY(name->isHidden() && name->text().isEmpty());
+        tree.setName(102, QStringLiteral("Other")); // an empty slot stays empty
+        QVERIFY(name->text().isEmpty());
+        slot.setContainer(QStringLiteral("#102"));
+        slot.setMixed();
+        tree.setName(102, QStringLiteral("Again"));
+        QCOMPARE(name->text(), QStringLiteral("-"));
+        ui::AssetSlot::setSceneTree(nullptr);
+    }
+
+    // A double-click on a filled container slot's box hands the container over; nothing else does.
+    void containerSlotDoubleClick()
+    {
+        QList<int> got;
+        ui::AssetSlot::setContainerHandler([&got](int h) { got.append(h); });
+        ui::AssetSlot slot(ui::AssetSlot::Accept::Container);
+        slot.resize(200, 110);
+        slot.show();
+        auto *box = slot.findChild<QFrame *>(QStringLiteral("assetSlot"));
+        QVERIFY(box);
+        QTest::mouseDClick(box, Qt::LeftButton); // empty
+        slot.setContainer(QStringLiteral("#101"));
+        QTest::mouseClick(box, Qt::LeftButton);
+        QTest::mouseDClick(box, Qt::RightButton);
+        QCoreApplication::processEvents();
+        QVERIFY(got.isEmpty());
+        QTest::mouseDClick(box->findChild<QLabel *>(), Qt::LeftButton); // the icon
+        QVERIFY(got.isEmpty()); // after the event
+        QCoreApplication::processEvents();
+        QCOMPARE(got, QList<int>{101});
+        slot.setContainer(QStringLiteral("#102 Photo"));
+        QTest::mouseDClick(box, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QCOMPARE(got, (QList<int>{101, 102}));
+        slot.setMixed();
+        QTest::mouseDClick(box, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QCOMPARE(got.size(), 2);
+        ui::AssetSlot::setContainerHandler({});
+    }
+
+    // Image and font slots: a double-click (not a click) hands over the asset, by uuid or by the
+    // renderer's image path; channels, handles and mixed values are no asset.
+    void assetSlotDoubleClick()
+    {
+        QStringList got;
+        ui::AssetSlot::setRevealHandler([&got](const QString &r) { got.append(r); });
+        ui::AssetSlot slot(ui::AssetSlot::Accept::Image);
+        slot.resize(200, 110);
+        slot.show();
+        auto *box = slot.findChild<QFrame *>(QStringLiteral("assetSlot"));
+        QVERIFY(box);
+        auto fire = [&](const QString &ref) {
+            got.clear();
+            slot.setContent(QStringLiteral("name"), QString());
+            slot.setAssetRef(ref);
+            QTest::mouseClick(box, Qt::LeftButton);
+            QCoreApplication::processEvents();
+            if (!got.isEmpty())
+                return QStringLiteral("clicked");
+            QTest::mouseDClick(box, Qt::LeftButton);
+            QCoreApplication::processEvents();
+            return got.join(u'|');
+        };
+        const QString uuid = QStringLiteral("<7730131C-0A11-4C4B-9C2D-0123456789AB>");
+        QCOMPARE(fire(uuid), uuid);
+        QCOMPARE(fire(QStringLiteral("IMAGE*Demo/images/a b")), QStringLiteral("IMAGE*Demo/images/a b"));
+        for (const char *none : {"", "#8318", "IMAGE*", "IMAGE*#8318", "BUILT_IN*IMAGE*LIVE1", "<00000000-0000-0000-0000000000000000>"})
+            QCOMPARE(fire(QString::fromLatin1(none)), QString());
+        fire(uuid);
+        got.clear();
+        slot.setMixed();
+        QTest::mouseDClick(box, Qt::LeftButton);
+        slot.setContent({}, {});
+        QTest::mouseDClick(box, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QVERIFY(got.isEmpty());
+        ui::AssetSlot::setRevealHandler({});
     }
 
     // The rules grey the modes not chosen: Particle System's Cube / Sphere / Face dimensions, the tile curve.

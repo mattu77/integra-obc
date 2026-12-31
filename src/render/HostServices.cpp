@@ -989,7 +989,7 @@ public:
         uint32_t count = 0;
         for (const LiveNode *n : hc(c).scene->nodes()) {
             for (const auto &f : n->functions)
-                if (f->pluginClass().nameUtf8 == want) {
+                if (f->active && f->pluginClass().nameUtf8 == want) { // a switched-off modifier does nothing (PRT§1.4 [I])
                     if (out && count < capacity)
                         out[count] = OBCInstance{f->handle};
                     ++count;

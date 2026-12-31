@@ -880,6 +880,8 @@ std::shared_ptr<const SceneSource> Runtime::sceneSource(Scene &s) const
         }
     };
     walk(s.roots, 0);
+    for (auto it = s.frozenFunctions.cbegin(); it != s.frozenFunctions.cend(); ++it)
+        src->frozen.append({it.key().first, it.key().second, it.value()});
     src->assemble = [skeleton = s.root, nodes]() {
         Element root = skeleton;
         Element *doc = root.child(0x0690);

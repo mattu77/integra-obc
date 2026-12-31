@@ -158,6 +158,7 @@ inline constexpr quint32 kRendererShaderMaterialClass = 0x0146, kRendererShaderI
 struct ScenePlugin { // 0524 / 04E1 (S§8.3, §8.4)
     Element *el = nullptr;
     StringField name;
+    Field<quint8> active; // 0621: FUNCTION*<Name>*ACTIVE (a shader's is the container's 0336)
     QList<ScenePluginParam> params;
     QList<SceneChannel> channels;
     ScenePluginParam *param(const QString &name);

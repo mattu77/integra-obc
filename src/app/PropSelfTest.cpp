@@ -15,14 +15,21 @@
 #include "props/PropWidgets.h"
 #include "props/ScreenSection.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFrame>
+#include <QLabel>
 #include <QLoggingCategory>
+#include <QMouseEvent>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeView>
 
 #include <cmath>
+#include <memory>
 
 namespace obc {
 
@@ -200,6 +207,40 @@ void PropSelfTest::makeContainer(const QString &name, const QStringList &adds, s
         for (const QString &id : adds)
             s->addProperty({h}, PropertySource::fromId(id));
         waitIdle([then, h] { then(h); }, 400);
+    });
+}
+
+void PropSelfTest::checkReveal(QWidget *slot, const QString &what, Next next)
+{
+    auto *box = slot ? slot->findChild<QFrame *>(QStringLiteral("assetSlot")) : nullptr;
+    if (!box || !m_p.openAssetFolder || !m_p.selectedAsset) {
+        check(false, what + QStringLiteral(": no slot"));
+        next();
+        return;
+    }
+    m_p.openAssetFolder(QStringLiteral("/Demo"));
+    QPointer<QFrame> guard(box);
+    QTimer::singleShot(1200, this, [this, guard, what, next] {
+        check(guard && m_p.selectedAsset() != m_imageUuid, what + QStringLiteral(": another folder is shown first"));
+        if (!guard) {
+            next();
+            return;
+        }
+        const QPoint c = guard->rect().center();
+        QMouseEvent e(QEvent::MouseButtonDblClick, c, guard->mapToGlobal(c), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(guard, &e);
+        auto tries = std::make_shared<int>(0);
+        auto *t = new QTimer(this);
+        connect(t, &QTimer::timeout, this, [this, t, tries, what, next] {
+            const bool shown = m_p.selectedAsset() == m_imageUuid;
+            if (!shown && ++*tries < 50)
+                return;
+            t->stop();
+            t->deleteLater();
+            check(shown, what + QStringLiteral(": double-click selects the image in the Asset View"));
+            next();
+        });
+        t->start(100);
     });
 }
 
@@ -852,6 +893,115 @@ void PropSelfTest::run(const QString &imagePathIn, int holdMs, std::function<voi
                              });
                          });
                      });
+                 });
+             });
+         }},
+        {QStringLiteral("image slots reveal their image"),
+         [this, cp, form](Next next) {
+             if (m_imageUuid.isEmpty()) {
+                 skip(QStringLiteral("image slots reveal their image"), QStringLiteral("no image"));
+                 next();
+                 return;
+             }
+             // The first image slot of the shown page, filled or not.
+             auto slotOf = [](QWidget *page) { return page ? page->findChild<ui::AssetSlot *>() : nullptr; };
+             auto zone = [this, slotOf, next] {
+                 // Scene settings: the Background drop zone.
+                 if (m_p.showDock)
+                     m_p.showDock(QStringLiteral("Scene"));
+                 m_p.scene->showPanel(0);
+                 waitIdle([this, slotOf, next] {
+                     QWidget *row = m_p.scene->findChild<QWidget *>(QStringLiteral("imageZone_BACKGROUND"));
+                     ui::AssetSlot *slot = slotOf(row);
+                     if (!slot) {
+                         check(false, QStringLiteral("scene background slot found"));
+                         next();
+                         return;
+                     }
+                     emit slot->assetDropped(m_imageUuid, QStringLiteral("image"));
+                     waitIdle([this, slot = QPointer<ui::AssetSlot>(slot), next] {
+                         checkReveal(slot, QStringLiteral("scene background slot (%1)").arg(slot ? slot->assetRef() : QString()), [slot, next] {
+                             if (slot)
+                                 emit slot->clearRequested();
+                             next();
+                         });
+                     }, 1500);
+                 }, 1500);
+             };
+             auto classic = [this, cp, slotOf, zone] {
+                 select(m_classic, QStringLiteral("TEXTURE"), [this, cp, slotOf, zone] {
+                     waitIdle([this, cp, slotOf, zone] {
+                         ui::AssetSlot *slot = slotOf(cp->currentPage());
+                         checkReveal(slot, QStringLiteral("Legacy texture slot (%1)").arg(slot ? slot->assetRef() : QString()), zone);
+                     }, 600);
+                 });
+             };
+             select(m_rect, QStringLiteral("MATERIAL_DEFINITION"), [this, cp, form, slotOf, classic] {
+                 props::AssetRef a;
+                 a.uuid = m_imageUuid;
+                 if (ui::EditorForm *f = form())
+                     f->commitValue(QStringLiteral("COLOR"), QVariant::fromValue(a));
+                 waitIdle([this, cp, slotOf, classic] {
+                     ui::AssetSlot *slot = slotOf(cp->currentPage());
+                     checkReveal(slot, QStringLiteral("Modern material slot (%1)").arg(slot ? slot->assetRef() : QString()), classic);
+                 }, 1500);
+             });
+         }},
+        {QStringLiteral("container slot (Autofollow)"),
+         [this, cp, grab](Next next) {
+             // The slot shows the container's name; a double-click on its icon selects the container and
+             // shows its row, also under a closed parent.
+             SceneTreeModel *tree = m_engine->sceneTree();
+             int child = 0, parent = 0;
+             for (int h : tree->handlesInOrder())
+                 if (const int up = tree->parentHandle(h); up && !tree->row(up)->merged()) {
+                     child = h;
+                     parent = up;
+                     break;
+                 }
+             if (!child) {
+                 check(true, QStringLiteral("container slot: the scene has no child container, skipped"));
+                 next();
+                 return;
+             }
+             makeContainer(QStringLiteral("obc_prop_slot"), {QStringLiteral("BUILT_IN*FUNCTION*Autofollow")}, [this, cp, grab, tree, child, parent, next](int h) {
+                 select(h, QStringLiteral("FUNCTION*Autofollow"), [this, cp, grab, tree, child, parent, next] {
+                     PluginEditorModel *pm = cp->currentPage() ? cp->currentPage()->pluginModel() : nullptr;
+                     if (!pm) {
+                         check(false, QStringLiteral("Autofollow page shown"));
+                         next();
+                         return;
+                     }
+                     pm->commit(QStringLiteral("REFER_CONTAINER"), QStringLiteral("#%1").arg(child));
+                     m_engine->session()->setOpen(parent, false);
+                     waitIdle([this, cp, grab, tree, child, parent, next] {
+                         ui::AssetSlot *slot = cp->currentPage() ? cp->currentPage()->findChild<ui::AssetSlot *>() : nullptr;
+                         auto *name = slot ? slot->findChild<QLabel *>(QStringLiteral("assetName")) : nullptr;
+                         auto *box = slot ? slot->findChild<QFrame *>(QStringLiteral("assetSlot")) : nullptr;
+                         check(name && name->text() == tree->row(child)->name,
+                               QStringLiteral("container slot shows the name '%1'").arg(name ? name->text() : QString()));
+                         grab(QStringLiteral("plugin-container-slot"));
+                         if (!box) {
+                             next();
+                             return;
+                         }
+                         check(tree->row(parent)->open == 0, QStringLiteral("container slot: the parent is closed"));
+                         const QPoint c = box->rect().center();
+                         QMouseEvent e(QEvent::MouseButtonDblClick, c, box->mapToGlobal(c), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                         QCoreApplication::sendEvent(box, &e);
+                         waitIdle([this, tree, child, parent, next] {
+                             check(m_engine->session()->selection() == QList<int>{child}, QStringLiteral("container slot: double-click selects the container"));
+                             check(tree->row(parent)->open == 1, QStringLiteral("container slot: its parent is opened"));
+                             bool shown = false;
+                             for (QWidget *w : QApplication::allWidgets())
+                                 if (auto *v = qobject_cast<QTreeView *>(w); v && v->model() == tree) {
+                                     const QModelIndex i = tree->indexForHandle(child);
+                                     shown = shown || (v->isVisible() && v->selectionModel()->isSelected(i) && v->viewport()->rect().intersects(v->visualRect(i)));
+                                 }
+                             check(shown, QStringLiteral("container slot: the row is selected and visible in the Scene Tree"));
+                             next();
+                         });
+                     }, 400);
                  });
              });
          }},

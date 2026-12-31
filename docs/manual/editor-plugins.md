@@ -77,7 +77,7 @@ the plugin's name. **F1** on the page opens the plugin's entry in the
 
 | Part | How it works |
 |---|---|
-| **Active** | Container and shader plugins have an **Active** box in the page header: off, the plugin stays on the container (with all its values) but does nothing. The dot left of the icon in the Container panel and in the Scene Tree does the same. Geometry plugins have no such box. |
+| **Active** | Container and shader plugins have an **Active** box in the page header: off, the plugin stays on the container (with all its values) but no longer runs. What a container plugin did last stays: containers arranged by Grid keep their places and can now be moved by hand, a text or container effect stops where it is. Changed parameters take effect when the plugin is switched on again. Control and Data plugins still pass on new input while off. A shader plugin that is off is not drawn. The dot left of the icon in the Container panel and in the Scene Tree does the same. Geometry plugins have no such box. |
 | Labels | As on every page: blue when the value differs from the plugin's default; **click** a blue label to reset the value. Labels indented under another one belong to it. |
 | Number | A number field (drag, type, expressions — see [common controls](#editor-props-common)); some numbers have a slider next to the field. |
 | On / off | A check box. |
@@ -85,7 +85,7 @@ the plugin's name. **F1** on the page opens the plugin's entry in the
 | Choice | Up to four short choices as segmented buttons, longer or more choices as a list box. |
 | List | A list of entries to pick from; some plugins show a list with several columns. |
 | Text | A one-line field (also for file and folder names; the tooltip of a file field names the file types) or a box of several lines. |
-| Container, image, font | A slot: drop a container from the Scene Tree, or an image or font from the Asset View, onto it; the clear button empties it. An image slot shows the image's thumbnail and name; click it to find the image in the Asset View. |
+| Container, image, font | A slot: drop a container from the Scene Tree, or an image or font from the Asset View, onto it; right-click it to clear it. A container slot shows the container's name, with its number (`#…`) under it; double-click its icon to select that container in the Scene Tree. An image slot shows the image's thumbnail and name; double-click the thumbnail to find the image in the Asset View. |
 | Button | Runs an action of the plugin (for example *Init* or *Reset*); the status bar confirms it. |
 | **Info** | Read-only values the plugin reports (sizes, counts) are in the collapsed **Info** section at the end. |
 

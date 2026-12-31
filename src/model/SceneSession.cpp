@@ -475,6 +475,16 @@ void SceneSession::select(const QList<int> &handles)
     emit selectionChanged(m_selection, false);
 }
 
+bool SceneSession::selectAndReveal(int handle)
+{
+    if (!m_model->contains(handle))
+        return false;
+    if (m_link && !m_scene.isEmpty() && m_selection != QList<int>{handle})
+        m_link->post(cmd::editedObjectsSet(m_scene, {handle}));
+    applySelectionFromEngine({handle});
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Structural edits
 

@@ -20,6 +20,10 @@ class QToolButton;
 class QVBoxLayout;
 class QHBoxLayout;
 
+namespace obc {
+class SceneTreeModel;
+}
+
 namespace obc::ui {
 
 // Numeric field: a dark line edit with stacked up/down arrows.
@@ -215,6 +219,15 @@ public:
     static bool accepts(Accept accept, int type);
     explicit AssetSlot(Accept accept, QWidget *parent = nullptr);
     void setContent(const QString &name, const QString &info);
+    // A container slot's value as the renderer answers it: `#<handle>` (plugin and script
+    // parameters), `#<handle> <name>` (TRACK*OBJECT) or empty. Shows the container's name with
+    // the handle under it; the name is the Scene Tree's and follows a rename there.
+    void setContainer(const QString &ref);
+    // The tree the container names come from (MainWindow installs it).
+    static void setSceneTree(SceneTreeModel *tree);
+    // A double-click on a filled container slot's box selects that container through the handler
+    // (MainWindow installs it); called after the event, as the slot's page goes with the selection.
+    static void setContainerHandler(std::function<void(int handle)> handler);
     // The 6998 key of the filled slot's thumbnail (an image uuid / pool path,
     // L§ "Thumbnails"); shown instead of the generic icon once it arrives.
     void setThumbnailKey(const QString &key);
@@ -226,11 +239,13 @@ public:
     void setAcceptMediaChannels(bool on) { m_mediaChannels = on; }
     // The Live / Clip channel name a drag carries, or "" (also GFX when `gfx`).
     static QString mediaChannel(const QMimeData *m, bool gfx = false);
-    // The asset uuid of the filled slot; a click on the box then reveals it in
-    // the Asset View through the handler (MainWindow installs it).
-    void setAssetUuid(const QString &uuid);
-    QString assetUuid() const { return m_assetUuid; }
-    static void setRevealHandler(std::function<void(const QString &uuid)> handler);
+    // The asset of the filled slot: its uuid, or `IMAGE*<path>` as the renderer names a classic
+    // texture's image. A double-click on the box then reveals it in the Asset View through the
+    // handler (MainWindow installs it; called after the event). Anything else (`IMAGE*#<handle>`
+    // and `BUILT_IN*IMAGE*…` of a Live, Clip or GFX channel, an object handle) is no asset.
+    void setAssetRef(const QString &ref);
+    QString assetRef() const { return m_assetRef; }
+    static void setRevealHandler(std::function<void(const QString &ref)> handler);
 
 signals:
     void assetDropped(const QString &uuid, const QString &name);
@@ -242,11 +257,11 @@ protected:
     void dragMoveEvent(QDragMoveEvent *e) override;
     void dropEvent(QDropEvent *e) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
-    void mouseReleaseEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
 
 private:
     Accept m_accept;
-    QString m_assetUuid;
+    QString m_assetRef;
     QFrame *m_box = nullptr;
     QLabel *m_icon = nullptr;
     QLabel *m_name = nullptr;
@@ -256,6 +271,9 @@ private:
     bool m_mediaChannels = false;
     QString m_thumbKey;
     bool m_thumbConnected = false;
+    QString m_containerRef;
+    bool m_treeConnected = false;
+    void showContainer();
     void showIcon();
     bool canDrop(const QMimeData *m) const;
 };

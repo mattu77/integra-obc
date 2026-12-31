@@ -1816,19 +1816,24 @@ QWidget *PluginPage::makeParamRow(int index)
             pm->commit(name, QStringLiteral("#%1").arg(handle));
         });
         connect(slot, &AssetSlot::clearRequested, this, [pm, name] { pm->commit(name, QString()); });
-        r.update = [pm, name, slot, image] {
+        const bool container = d.type == plugin::ParamType::Container;
+        r.update = [pm, name, slot, image, container] {
             const QString v = pm->value(name).toString();
+            if (container) {
+                slot->setContainer(v);
+                return;
+            }
             if (!image) {
                 slot->setContent(v, QString());
                 return;
             }
             // An image: its thumbnail (the renderer's icon of the uuid or IMAGE*<path>, L§ "Thumbnails"),
-            // its name from the asset server, a click shows it in the Asset View (as the property slots).
+            // its name from the asset server, a double-click shows it in the Asset View (as the property slots).
             const QString key = v.trimmed();
             const bool uuid = key.startsWith(u'<');
             slot->setContent(pluginImageNames().value(key, key), QString());
             slot->setThumbnailKey(key);
-            slot->setAssetUuid(uuid ? key : QString());
+            slot->setAssetRef(key);
             slot->setProperty("obcImageKey", key);
             const props::PropertyModel::AssetNameResolver &resolve = props::PropertyModel::assetNameResolver();
             if (uuid && resolve && !pluginImageNames().contains(key) && !pluginImageLookups().contains(key)) {
@@ -1842,7 +1847,7 @@ QWidget *PluginPage::makeParamRow(int index)
                     if (guard && guard->property("obcImageKey").toString() == key) {
                         guard->setContent(n, QString());
                         guard->setThumbnailKey(key);
-                        guard->setAssetUuid(key);
+                        guard->setAssetRef(key);
                     }
                 });
             }

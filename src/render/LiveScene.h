@@ -493,6 +493,20 @@ public:
     bool removeNode(LiveNode &node);
     void setName(LiveNode &node, const QString &name);
     InstanceRecord *addFunction(LiveNode &node, const QString &className);
+    // What the function `className` of `owner` wrote in the passes so far (setTrackResults): the
+    // containers with the kinds of values, for storing them in the document when the plugin is
+    // switched off (PL§3.5). The values are the nodes' current ones.
+    struct FunctionResults {
+        bool position = false, rotation = false, scaling = false, center = false, rotationOrder = false;
+        bool active = false, alpha = false, text = false;
+        QSet<QString> geometryParams;
+        QSet<std::pair<QString, int>> pluginParams; // parameters of the container's plugins: "GEOM" / "FUNCTION*<Name>" and the index
+    };
+    void setTrackResults(bool on) { m_trackResults = on; }
+    // A rebuilt scene: the inactive function of `node` of the class of `was` draws again what it
+    // computed before it was switched off, `was` being its parameters then (CFx, TFx, Temo, Magnify).
+    void restoreFrozen(LiveNode &node, const codec::ScenePlugin &was);
+    QHash<LiveNode *, FunctionResults> functionResults(const LiveNode &owner, const QString &className) const;
     bool removeFunction(InstanceRecord &p); // SCEN v4: a function plugin off its container's list
     quint64 structureRevision() const { return m_structure; }
     // Many refreshes in one frame: the slot order and the plugins' reload run
@@ -762,6 +776,7 @@ private:
     bool setRawGeometryValue(LiveNode &n, const QString &name, double value);
     void parameterChanged(InstanceRecord &p, int index);
     bool callLoad(InstanceRecord &p);
+    static bool drawHooks(const InstanceRecord &p);
     void callButton(InstanceRecord &p, int index);
     // PRTC (SKA§34.1) and the tick (SKA§34.2).
     OBCParticle *beginParticles(InstanceRecord &p, quint32 capacity);
@@ -934,6 +949,11 @@ private:
     };
     QList<CharWrite> m_charWrites; // deferred set_char_fx values (by PendingWrite::textOff)
     QSet<const InstanceRecord *> m_charWriters;     // instances that wrote per-character effects
+    void trackResult(const InstanceRecord &p, const PendingWrite &w);
+    bool m_onlyCharEffects = false; // runPlugin applies no other writes (restoreFrozen)
+    bool m_trackResults = false;
+    // By owner and class: an instance is made anew at every refresh of its container.
+    QHash<std::pair<const void *, const ClassRecord *>, QHash<LiveNode *, FunctionResults>> m_results;
     mutable QHash<qint64, bool> m_imageAlpha;
     std::vector<QImage> m_images;          // images resolved for plugins (RGBA8888)
     std::optional<SceneBackground> m_background;

@@ -474,6 +474,11 @@ set_tests_properties(tst_script_rules PROPERTIES TIMEOUT 120
 obc_add_test(tst_transition_logic obcnative)
 target_compile_options(tst_transition_logic PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
 set_tests_properties(tst_transition_logic PROPERTIES TIMEOUT 180)
+# The on/off switch of function plugins (plugins/README.md §3.5): own scenes, the repository's plugins.
+obc_add_test(tst_plugin_switch obcnative)
+target_compile_options(tst_plugin_switch PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)
+set_tests_properties(tst_plugin_switch PROPERTIES TIMEOUT 180
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;OBC_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins")
 # The editor side of Transition Logic (plugins/transition-logic.md TL§4, §6.3): the dock's model,
 # the stage's push-button keys, the Toggle and ControlObject pages; native backend in process.
 add_executable(tst_tl_editor tst_tl_editor.cpp

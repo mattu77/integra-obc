@@ -210,6 +210,7 @@ void addImageZone(ui::EditorForm *f, const QString &zone, const QString &label)
         }
         if (!empty)
             slot->setThumbnailKey(a.object);
+        slot->setAssetRef(empty ? QString() : a.uuid.isEmpty() ? a.object : a.uuid);
         clear->setEnabled(!empty);
         const QSignalBlocker block(active);
         active->setChecked(m->value(activeKey).value.toBool());

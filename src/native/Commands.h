@@ -368,6 +368,8 @@ public:
     void functionAdded(Container &k, const QString &plugin);
     void controlPluginAdded(Container &k, const QString &name);
     void storeBack(Container &k, const QString &slot, const pluginhost::InstanceRecord &p);
+    // The values the function `plugin` of `k` wrote into containers become the stored ones (PL§3.5).
+    void storeFunctionResults(Container &k, const QString &plugin);
     // A geometry plugin's parameter was SET or its button pressed (2DRibbon's side effects, Reset
     // and UpdateCommand, PRB§9): prepareGeometryNotify() before the value is stored (the
     // interpreter mirror's instance still has the old values), geometryParamChanged() after it

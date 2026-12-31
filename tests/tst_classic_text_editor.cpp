@@ -590,21 +590,21 @@ private slots:
         QVERIFY(ui::AssetSlot::accepts(ui::AssetSlot::Accept::ClassicFont, 51));
         const QString ownHandle = geom(QStringLiteral("FONT GET"));
         QCOMPARE(geom(QStringLiteral("DROP_SHADOW*FONT GET")), ownHandle); // a fresh shadow has the text's font
-        QTRY_COMPARE_WITH_TIMEOUT(shadow->assetUuid(), m_font, 5000);
-        QCOMPARE(own->assetUuid(), m_font);
+        QTRY_COMPARE_WITH_TIMEOUT(shadow->assetRef(), m_font, 5000);
+        QCOMPARE(own->assetRef(), m_font);
         // A font dropped on the slot.
         emit shadow->assetDropped(m_blurFont, QStringLiteral("te_dv-Blur-2"));
         QTRY_VERIFY_WITH_TIMEOUT(geom(QStringLiteral("DROP_SHADOW*FONT GET")) != ownHandle, 5000);
         QCOMPARE(geom(QStringLiteral("FONT GET")), ownHandle);
         QCOMPARE(sync(geom(QStringLiteral("DROP_SHADOW*FONT GET")) + QStringLiteral("*UUID GET")), m_blurFont);
         QVERIFY(settle(e));
-        QTRY_COMPARE_WITH_TIMEOUT(shadow->assetUuid(), m_blurFont, 5000);
-        QCOMPARE(own->assetUuid(), m_font);
+        QTRY_COMPARE_WITH_TIMEOUT(shadow->assetRef(), m_blurFont, 5000);
+        QCOMPARE(own->assetRef(), m_font);
         // Undo: the text's font again.
         sync(QStringLiteral("UNDOREDO UNDO"));
         QCOMPARE(geom(QStringLiteral("DROP_SHADOW*FONT GET")), ownHandle);
         QVERIFY(refresh(*e.model));
-        QTRY_COMPARE_WITH_TIMEOUT(shadow->assetUuid(), m_font, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(shadow->assetRef(), m_font, 5000);
     }
 
     // Everything set through the widgets is in the saved scene: a second editor on the loaded
@@ -737,7 +737,7 @@ private slots:
         cur.setPosition(2);
         e.form->findChild<ui::CommitTextEdit *>()->setTextCursor(cur);
         QVERIFY(settle(e));
-        QTRY_VERIFY_WITH_TIMEOUT(!e.form->findChildren<ui::AssetSlot *>().last()->assetUuid().isEmpty(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!e.form->findChildren<ui::AssetSlot *>().last()->assetRef().isEmpty(), 5000);
         const char *names[] = {"basic", "orientation", "shadow", "special"};
         for (int t = 0; t < 4; ++t) {
             e.form->tabBar()->button(t)->click();

@@ -356,9 +356,14 @@ void MainWindow::saveDocShots(const QString &dir, std::function<void()> done)
                                    return;
                                if (auto *tabs = tab >= 0 ? p->findChild<QTabWidget *>(QStringLiteral("pluginTabs")) : nullptr)
                                    tabs->setCurrentIndex(tab);
+                               // `{firstContainer}`: the tree's first container (as a drop on a container slot).
+                               const QList<int> all = m_engine.sceneTree()->handlesInOrder();
+                               const QString first = all.isEmpty() ? QString() : QStringLiteral("#%1").arg(all.first());
                                if (props::PluginEditorModel *pm = p->pluginModel())
                                    for (const auto &[name, value] : values)
-                                       pm->commit(name, value == QLatin1String("{demoImage}") ? *demoImage : value);
+                                       pm->commit(name, value == QLatin1String("{demoImage}")        ? *demoImage
+                                                        : value == QLatin1String("{firstContainer}") ? first
+                                                                                                     : value);
                            }});
         steps->append({1800, [this, save, cropTo, shot] {
                            ads::CDockWidget *d = m_docks.value(QStringLiteral("Container"));
@@ -469,7 +474,8 @@ void MainWindow::saveDocShots(const QString &dir, std::function<void()> done)
     makeContainer(QStringLiteral("doc_plugins"),
                   {QStringLiteral("BUILT_IN*GEOM*Noggi"), QStringLiteral("BUILT_IN*FUNCTION*Autofollow")});
     shotPage(QStringLiteral("editor-plugins-page-geometry"), QStringLiteral("doc_plugins"), QStringLiteral("GEOM"));
-    shotPage(QStringLiteral("editor-plugins-page-function"), QStringLiteral("doc_plugins"), QStringLiteral("FUNCTION*Autofollow"));
+    shotPage(QStringLiteral("editor-plugins-page-function"), QStringLiteral("doc_plugins"), QStringLiteral("FUNCTION*Autofollow"), -1,
+             {{QStringLiteral("WHICH_CONTAINER"), QStringLiteral("2")}, {QStringLiteral("REFER_CONTAINER"), QStringLiteral("{firstContainer}")}});
     // The custom pages: curves and a colour ramp (CFX++), the tabs of Particle System on its Alpha
     // curve, the Wave envelope (particles.md §6.2, b4b.md PB4B§8).
     makeContainer(QStringLiteral("doc_curves"),

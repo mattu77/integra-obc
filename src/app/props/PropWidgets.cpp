@@ -6,6 +6,7 @@
 #include "assets/ServerTreeModel.h"
 #include "gh/GhRecords.h"
 #include "model/PropertyValues.h"
+#include "model/SceneTree.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -21,6 +22,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStyle>
@@ -658,6 +660,7 @@ AssetSlot::AssetSlot(Accept accept, QWidget *parent)
     m_info = new QLabel(this);
     m_info->setObjectName(QStringLiteral("assetInfo"));
     m_name->setMaximumWidth(140);
+    m_name->setTextFormat(Qt::PlainText);
     lay->addWidget(m_name);
     lay->addWidget(m_info);
     const QString tip = accept == Accept::Container ? tr("Drop a container from the Scene Tree")
@@ -665,20 +668,23 @@ AssetSlot::AssetSlot(Accept accept, QWidget *parent)
                         : accept == Accept::ClassicFont ? tr("Drop a classic font from the Asset View")
                         : accept == Accept::Font        ? tr("Drop a font from the Asset View")
                                                    : tr("Drop an image from the Asset View");
-    m_box->setToolTip(tip + tr("; right-click to clear"));
+    m_box->setToolTip(tip + (accept == Accept::Container ? tr("; double-click to select it there; right-click to clear")
+                                                          : tr("; double-click to show it there; right-click to clear")));
     setContent({}, {});
 }
 
 void AssetSlot::setContent(const QString &name, const QString &info)
 {
     m_hasContent = !name.isEmpty();
+    m_containerRef.clear();
     m_name->setText(name);
+    m_name->setToolTip(name); // a long name is cut
     m_info->setText(info);
     m_name->setVisible(!name.isEmpty());
     m_info->setVisible(!info.isEmpty());
     if (!m_hasContent) {
         m_thumbKey.clear();
-        setAssetUuid({});
+        setAssetRef({});
     }
     showIcon();
     m_icon->setText(m_hasContent ? QString() : QStringLiteral("+"));
@@ -692,28 +698,95 @@ std::function<void(const QString &)> &revealHandler()
     static std::function<void(const QString &)> h;
     return h;
 }
+std::function<void(int)> &containerHandler()
+{
+    static std::function<void(int)> h;
+    return h;
+}
+QPointer<SceneTreeModel> &sceneTree()
+{
+    static QPointer<SceneTreeModel> t;
+    return t;
+}
 } // namespace
 
-void AssetSlot::setRevealHandler(std::function<void(const QString &uuid)> handler)
+void AssetSlot::setSceneTree(SceneTreeModel *tree)
+{
+    sceneTree() = tree;
+}
+
+void AssetSlot::setContainerHandler(std::function<void(int handle)> handler)
+{
+    containerHandler() = std::move(handler);
+}
+
+void AssetSlot::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    const int handle = m_containerRef.startsWith(u'#') ? m_containerRef.section(u' ', 0, 0).mid(1).toInt() : 0;
+    if (e->button() == Qt::LeftButton && handle > 0 && m_box->geometry().contains(e->position().toPoint()) && containerHandler()) {
+        QMetaObject::invokeMethod(qApp, [handle] {
+            if (containerHandler())
+                containerHandler()(handle);
+        }, Qt::QueuedConnection);
+        e->accept();
+        return;
+    }
+    if (e->button() == Qt::LeftButton && m_hasContent && !m_assetRef.isEmpty() && m_box->geometry().contains(e->position().toPoint())
+        && revealHandler()) {
+        QMetaObject::invokeMethod(qApp, [ref = m_assetRef] {
+            if (revealHandler())
+                revealHandler()(ref);
+        }, Qt::QueuedConnection);
+        e->accept();
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(e);
+}
+
+void AssetSlot::setContainer(const QString &ref)
+{
+    SceneTreeModel *tree = sceneTree();
+    if (tree && !m_treeConnected) {
+        m_treeConnected = true;
+        connect(tree, &QAbstractItemModel::dataChanged, this, &AssetSlot::showContainer);
+        connect(tree, &QAbstractItemModel::modelReset, this, &AssetSlot::showContainer);
+    }
+    m_containerRef = ref.trimmed();
+    if (m_containerRef.isEmpty())
+        setContent({}, {});
+    else
+        showContainer();
+}
+
+void AssetSlot::showContainer()
+{
+    if (m_containerRef.isEmpty())
+        return;
+    const QString ref = m_containerRef;
+    const QString handle = ref.section(u' ', 0, 0);
+    QString name = ref.section(u' ', 1).trimmed();
+    if (sceneTree() && handle.startsWith(u'#'))
+        if (const SceneTreeRow *r = sceneTree()->row(handle.mid(1).toInt()); r && !r->name.isEmpty())
+            name = r->name;
+    const QString shown = name.isEmpty() ? ref : name;
+    const QString info = name.isEmpty() ? QString() : handle;
+    if (m_name->text() != shown || m_info->text() != info || !m_hasContent)
+        setContent(shown, info);
+    m_containerRef = ref; // setContent forgets it
+}
+
+void AssetSlot::setRevealHandler(std::function<void(const QString &ref)> handler)
 {
     revealHandler() = std::move(handler);
 }
 
-void AssetSlot::setAssetUuid(const QString &uuid)
+void AssetSlot::setAssetRef(const QString &refIn)
 {
-    m_assetUuid = uuid;
-    m_box->setCursor(uuid.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
-}
-
-void AssetSlot::mouseReleaseEvent(QMouseEvent *e)
-{
-    if (e->button() == Qt::LeftButton && m_hasContent && !m_assetUuid.isEmpty()
-        && m_box->geometry().contains(e->position().toPoint()) && revealHandler()) {
-        revealHandler()(m_assetUuid);
-        e->accept();
-        return;
-    }
-    QWidget::mouseReleaseEvent(e);
+    const QString ref = refIn.trimmed();
+    const bool uuid = ref.startsWith(u'<') && !ref.startsWith(QLatin1String("<00000000-0000-0000-0000"));
+    const bool path = ref.startsWith(QLatin1String("IMAGE*")) && ref.size() > 6 && ref.at(6) != u'#';
+    m_assetRef = uuid || path ? ref : QString();
+    m_box->setCursor(m_assetRef.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
 }
 
 void AssetSlot::setThumbnailKey(const QString &key)
@@ -749,6 +822,7 @@ void AssetSlot::showIcon()
 void AssetSlot::setMixed()
 {
     setContent(QStringLiteral("-"), {});
+    setAssetRef({});
 }
 
 void AssetSlot::setDropEnabled(bool on)

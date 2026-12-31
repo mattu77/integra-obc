@@ -472,6 +472,7 @@ ScenePlugin decodePlugin(Element *e) // 0524 or 04E1
     ScenePlugin p;
     p.el = e;
     p.name = field<QByteArray>(kid(e, 0x0623));
+    p.active = field<quint8>(kid(e, 0x0621));
     p.params = decodeParams(kid(e, 0x0624));
     p.channels = decodeChannels(kid(e, 0x0223));
     return p;
@@ -480,6 +481,7 @@ ScenePlugin decodePlugin(Element *e) // 0524 or 04E1
 void syncPlugin(const ScenePlugin &p)
 {
     put(p.name);
+    put(p.active);
     syncParams(p.params);
     syncChannels(p.channels);
 }

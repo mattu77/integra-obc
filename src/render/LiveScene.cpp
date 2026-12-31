@@ -967,6 +967,7 @@ InstancePtr LiveScene::instantiate(const ClassRecord *cls, const codec::ScenePlu
     p->owner = owner;
     p->stored = stored;
     p->function = function;
+    p->active = !function || !stored || !stored->active.present() || stored->active.value != 0;
     // A deterministic random stream per instance (SKA§4.1): owner path, kind, class, slot.
     {
         QByteArray seed = (owner ? owner->treePath() : QStringLiteral("scene")).toUtf8() + '\0' + QByteArray::number(cls->kind) + '\0'
@@ -1563,6 +1564,42 @@ void LiveScene::setGeometryParam(LiveNode &node, const QString &name, double val
     m_writeBytes.truncate(mark);
 }
 
+// The classes that act while drawing, from what their last run computed.
+bool LiveScene::drawHooks(const InstanceRecord &p)
+{
+    const auto &cb = p.pluginClass().cb;
+    return cb.adjust_matrix || cb.adjust_alpha || cb.adjust_color || cb.adjust_texture;
+}
+
+void LiveScene::restoreFrozen(LiveNode &n, const codec::ScenePlugin &was)
+{
+    const ClassRecord *cls = pluginHost().findClass(OBC_KIND_CONTAINER_FUNCTION, codec::fieldText(was.name));
+    InstanceRecord *target = nullptr;
+    for (const InstancePtr &f : n.functions)
+        if (f && f->classRecord() == cls && !f->active && !f->hasRun)
+            target = f.get();
+    if (!target || !cls->alive())
+        return;
+    InstancePtr p = instantiate(cls, &was, &n, true);
+    if (!p)
+        return;
+    callLoad(*p);
+    m_onlyCharEffects = true; // its other results are stored values
+    const bool tracking = std::exchange(m_trackResults, false);
+    runPlugin(*p, false, nullptr);
+    m_trackResults = tracking;
+    m_onlyCharEffects = false;
+    if (p->hasRun && drawHooks(*p)) {
+        std::swap(p->self, target->self);
+        target->hasRun = true;
+    }
+    if (m_charWriters.contains(p.get()))
+        m_charWriters.insert(target);
+    removeInstance(p.get());
+    p.reset();
+    callLoad(*target);
+}
+
 void LiveScene::refresh(LiveNode &n)
 {
     carryTimes(n);
@@ -1597,12 +1634,27 @@ void LiveScene::refresh(LiveNode &n)
     m_anims.removeIf([&](const Anim &a) { return a.node == &n; });
     LiveGeometry old = std::move(n.geometry);
     n.geometry = LiveGeometry{};
-    n.functions.clear();
+    // Kept until the end: an inactive function takes over the state its predecessor computed.
+    const std::vector<InstancePtr> before = std::exchange(n.functions, {});
     n.shader.reset();
     n.rendererShader.reset();
     n.alphaOn = false;
     n.alpha = 1;
     readNode(n);
+    bool frozenCharWriter = false;
+    for (const InstancePtr &f : n.functions) {
+        if (!f || f->active)
+            continue;
+        for (const InstancePtr &b : before)
+            if (b && b->hasRun && drawHooks(*f) && b->classRecord() == f->classRecord()) {
+                std::swap(f->self, b->self); // the results of the last run stay (PL§3.5)
+                f->hasRun = true;
+            }
+        if (charWriters.contains(f->classRecord())) {
+            m_charWriters.insert(f.get());
+            frozenCharWriter = true;
+        }
+    }
     // Paths of the subtree (a rename).
     std::function<void(LiveNode &)> paths = [&](LiveNode &k) {
         k.drawPath = k.parent ? k.parent->drawPath + u'/' + k.name : k.name;
@@ -1630,6 +1682,17 @@ void LiveScene::refresh(LiveNode &n)
     } else {
         n.geometry.generation = old.generation + 1;
         n.geometry.revision = old.revision; // readNode started again from 0: the next change would repeat a revision
+        if (frozenCharWriter && n.geometry.isText() && !old.charFx.isEmpty()) {
+            // An edited text keeps the effect of a switched-off TFx plugin (PL§3.5 [V]); further
+            // characters get the last one's [I].
+            const CharFx last = old.charFx.last();
+            const qsizetype had = old.charFx.size();
+            n.geometry.charFx = old.charFx;
+            n.geometry.charFx.resize(std::max(had, n.geometry.text.size()));
+            for (qsizetype i = had; i < n.geometry.charFx.size(); ++i)
+                n.geometry.charFx[i] = last;
+            n.geometry.charFxRevision = old.charFxRevision + 1;
+        }
         geometryChanged(n);
         if (!n.assetChildren.isEmpty() || n.geometry.source == LiveGeometry::Asset || n.geometry.source == LiveGeometry::Custom) {
             dropAssetNodes(n);
@@ -1643,7 +1706,7 @@ void LiveScene::refresh(LiveNode &n)
         if (s->owner == &n) {
             addAnimations(*s);
             for (qsizetype i = 0; i < baselines.size(); ++i)
-                if (baselines[i].cls == &s->pluginClass()) {
+                if (s->active && baselines[i].cls == &s->pluginClass()) {
                     // The new instance's revision starts again at 0: with other parameter values
                     // than the scene as loaded (an editor SET reaching a view as the whole container,
                     // TextBG margins PTX§3.2) its reads would still match the baseline and the gate
@@ -2431,6 +2494,7 @@ bool LiveScene::runPlugin(InstanceRecord &s, bool baselineOnly, int *changes)
         s.slowFrames = 0;
     }
     s.lastReads = ctx.reads;
+    s.hasRun = true;
     if (baselineOnly) {
         s.baseline = ctx.reads;
         s.baselineValues = s.valuesHash();
@@ -2459,13 +2523,54 @@ bool LiveScene::runPlugin(InstanceRecord &s, bool baselineOnly, int *changes)
     // through applyWrite at once), so iterate over a stable copy-free index.
     for (qsizetype i = 0; i < m_writes.size(); ++i) {
         const PendingWrite w = m_writes[i];
+        if (m_onlyCharEffects && w.kind != PendingWrite::CharEffect && w.kind != PendingWrite::CharEffectReset)
+            continue;
         if (applyWrite(w)) {
             any = true;
+            if (m_trackResults)
+                trackResult(s, w);
             if (changes)
                 ++*changes;
         }
     }
     return any;
+}
+
+void LiveScene::trackResult(const InstanceRecord &p, const PendingWrite &w)
+{
+    if (w.kind == PendingWrite::Param || w.kind == PendingWrite::ParamText || w.kind == PendingWrite::ParamColor) {
+        LiveNode *n = w.plugin ? static_cast<LiveNode *>(w.plugin->owner) : nullptr;
+        if (!n)
+            return;
+        const bool geometry = n->geometry.instance.get() == w.plugin;
+        if (geometry || w.plugin->function)
+            m_results[{p.owner, p.classRecord()}][n].pluginParams.insert(
+                {geometry ? QStringLiteral("GEOM") : QStringLiteral("FUNCTION*") + w.plugin->pluginClass().name, w.index});
+        return;
+    }
+    if (!w.node)
+        return;
+    FunctionResults &r = m_results[{p.owner, p.classRecord()}][w.node];
+    switch (w.kind) {
+    case PendingWrite::Position: r.position = true; break;
+    case PendingWrite::Rotation: r.rotation = true; break;
+    case PendingWrite::Scaling: r.scaling = true; break;
+    case PendingWrite::Center: r.center = true; break;
+    case PendingWrite::RotationOrder: r.rotationOrder = true; break;
+    case PendingWrite::Active: r.active = true; break;
+    case PendingWrite::Alpha: r.alpha = true; break;
+    case PendingWrite::Text: r.text = true; break;
+    case PendingWrite::GeometryParam: r.geometryParams.insert(arenaText(w.nameOff, w.nameLen)); break;
+    default: break;
+    }
+}
+
+QHash<LiveNode *, LiveScene::FunctionResults> LiveScene::functionResults(const LiveNode &owner, const QString &className) const
+{
+    const ClassRecord *cls = pluginHost().findClass(OBC_KIND_CONTAINER_FUNCTION, className);
+    QHash<LiveNode *, FunctionResults> r = m_results.value({&owner, cls});
+    r.removeIf([&](const auto &it) { return !m_order.contains(it.key()); }); // removed since
+    return r;
 }
 
 int LiveScene::runFunctionPass()
@@ -2504,7 +2609,7 @@ const QList<InstanceRecord *> &LiveScene::passList()
     if (m_passDirty) {
         m_pass.clear();
         for (InstanceRecord *p : std::as_const(m_slots))
-            if (p->function)
+            if (p->function && p->active)
                 m_pass.append(p);
         m_passDirty = false;
     }
@@ -4002,11 +4107,14 @@ QHash<QString, double> LiveScene::shaderSavedNumbers(const LiveNode &n, const Ca
 // OBC_CLASS_ADJUST_CHILDREN) those of its parent that ask for every child (SK-Q16).
 template<typename F> void LiveScene::forHooks(const LiveNode &n, F &&call)
 {
+    // An inactive one keeps drawing what its last run computed; without a run it does nothing (PL§3.5).
+    auto acts = [](const InstanceRecord &f) { return f.active || f.hasRun; };
     for (const auto &f : n.functions)
-        call(*f);
+        if (acts(*f))
+            call(*f);
     if (n.parent)
         for (const auto &f : n.parent->functions)
-            if (f->pluginClass().flags & OBC_CLASS_ADJUST_CHILDREN)
+            if ((f->pluginClass().flags & OBC_CLASS_ADJUST_CHILDREN) && acts(*f))
                 call(*f);
 }
 
@@ -4095,13 +4203,13 @@ quint64 LiveScene::textureHookState(const LiveNode &n) const
     quint64 h = 0;
     for (const auto &f : n.functions)
         if (f->pluginClass().cb.adjust_texture || f->pluginClass().cb.adjust_color)
-            h = h * 1099511628211ull + f->revision() + 1;
+            h = h * 1099511628211ull + f->revision() + (f->active ? 1 : f->hasRun ? 2 : 3);
     // The colour hooks of the parent's child-adjusting functions (CFxColor, ABI 1.3) re-colour the
     // drawing when their parameters change.
     if (n.parent)
         for (const auto &f : n.parent->functions)
             if ((f->pluginClass().flags & OBC_CLASS_ADJUST_CHILDREN) && f->pluginClass().cb.adjust_color)
-                h = h * 1099511628211ull + f->revision() + 7;
+                h = h * 1099511628211ull + f->revision() + (f->active ? 7 : f->hasRun ? 8 : 9);
     return h;
 }
 
